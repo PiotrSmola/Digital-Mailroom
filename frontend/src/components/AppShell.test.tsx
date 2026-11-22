@@ -1,0 +1,176 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { changeLanguage } from '../lib/i18n';
+import { setThemePreference } from '../lib/theme';
+import { routes } from '../routes';
+
+function renderAt(path = '/') {
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  return render(<RouterProvider router={router} />);
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  setThemePreference('system');
+});
+
+afterEach(async () => {
+  await changeLanguage('pl');
+  window.localStorage.clear();
+  setThemePreference('system');
+});
+
+describe('skip link', () => {
+  it('is the first focusable element and targets <main>', async () => {
+    const user = userEvent.setup();
+    renderAt();
+    await screen.findByRole('heading', { level: 1 });
+
+    await user.tab();
+
+    const skip = screen.getByRole('link', { name: 'Przejdź do treści' });
+    expect(document.activeElement).toBe(skip);
+    const target = skip.getAttribute('href');
+    expect(target).toMatch(/^#.+/);
+    const main = screen.getByRole('main');
+    expect(main.id).toBe(target?.slice(1));
+    expect(main.tagName).toBe('MAIN');
+  });
+
+  it('is announced in the current language', async () => {
+    await changeLanguage('en');
+    renderAt();
+
+    expect(await screen.findByRole('link', { name: 'Skip to content' })).toBeInTheDocument();
+  });
+});
+
+describe('landmarks', () => {
+  it('has a header landmark and exactly one main landmark and one h1', async () => {
+    renderAt();
+    await screen.findByRole('heading', { level: 1 });
+
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(screen.getAllByRole('banner').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+});
+
+describe('theme switcher', () => {
+  it('is a named group with three options and system selected by default', async () => {
+    renderAt();
+    const group = await screen.findByRole('group', { name: 'Motyw' });
+
+    const radios = within(group).getAllByRole('radio');
+    expect(radios.map((radio) => radio.getAttribute('value'))).toEqual([
+      'system',
+      'light',
+      'dark',
+    ]);
+    expect(within(group).getByRole('radio', { name: 'Systemowy' })).toBeChecked();
+    expect(within(group).getByRole('radio', { name: 'Jasny' })).not.toBeChecked();
+    expect(within(group).getByRole('radio', { name: 'Ciemny' })).not.toBeChecked();
+  });
+
+  it('can be operated with the keyboard only and exposes the selected state', async () => {
+    const user = userEvent.setup();
+    renderAt();
+    await screen.findByRole('group', { name: 'Motyw' });
+
+    // Skip link, brand link, then the checked theme radio.
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Systemowy' }));
+
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('radio', { name: 'Jasny' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Systemowy' })).not.toBeChecked();
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(window.localStorage.getItem('dm.theme')).toBe('light');
+
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('radio', { name: 'Ciemny' })).toBeChecked();
+    expect(document.documentElement.dataset.theme).toBe('dark');
+  });
+
+  it('can be changed with the mouse and survives a remount', async () => {
+    const user = userEvent.setup();
+    const first = renderAt();
+    await user.click(await screen.findByRole('radio', { name: 'Ciemny' }));
+    first.unmount();
+
+    renderAt();
+
+    expect(await screen.findByRole('radio', { name: 'Ciemny' })).toBeChecked();
+  });
+});
+
+describe('language switcher', () => {
+  it('is a named group with PL selected by default and full language names for screen readers', async () => {
+    renderAt();
+    const group = await screen.findByRole('group', { name: 'Język' });
+
+    expect(within(group).getByRole('radio', { name: /^PL, polski$/ })).toBeChecked();
+    expect(within(group).getByRole('radio', { name: /^EN, English$/ })).not.toBeChecked();
+  });
+
+  it('can be operated with the keyboard only', async () => {
+    const user = userEvent.setup();
+    renderAt();
+    await screen.findByRole('group', { name: 'Język' });
+
+    // Skip link, brand link, theme radio, language radio.
+    for (let i = 0; i < 4; i++) await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: /^PL/ }));
+
+    await user.keyboard('{ArrowRight}');
+
+    expect(screen.getByRole('radio', { name: /^EN/ })).toBeChecked();
+    expect(document.documentElement.lang).toBe('en');
+    expect(window.localStorage.getItem('dm.language')).toBe('en');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Language' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Theme' })).toBeInTheDocument();
+  });
+
+  it('marks each option with its own language', async () => {
+    renderAt();
+    const english = await screen.findByRole('radio', { name: /^EN/ });
+
+    expect(english.closest('label')).toHaveAttribute('lang', 'en');
+  });
+
+  it('both switchers sit inside one named settings group', async () => {
+    renderAt();
+
+    const settings = await screen.findByRole('group', { name: 'Ustawienia wyświetlania' });
+
+    expect(within(settings).getByRole('group', { name: 'Motyw' })).toBeInTheDocument();
+    expect(within(settings).getByRole('group', { name: 'Język' })).toBeInTheDocument();
+  });
+});
+
+describe('not found route', () => {
+  it('renders the 404 page with a link back to the inbox', async () => {
+    renderAt('/definitely/not/here');
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Nie znaleziono strony' }),
+    ).toBeInTheDocument();
+    const back = screen.getByRole('link', { name: 'Wróć do skrzynki' });
+    expect(back).toHaveAttribute('href', '/');
+    expect(screen.getByRole('main')).toContainElement(back);
+  });
+
+  it('keeps the shell (skip link and switchers) on the 404 page', async () => {
+    renderAt('/nope');
+    await screen.findByRole('heading', { level: 1 });
+
+    expect(screen.getByRole('link', { name: 'Przejdź do treści' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Motyw' })).toBeInTheDocument();
+  });
+});
