@@ -31,6 +31,10 @@ Object.defineProperty(window, 'scrollTo', { writable: true, value: vi.fn() });
 afterEach(async () => {
   cleanup();
   window.localStorage.clear();
+  window.sessionStorage.clear();
+  document.title = '';
+  document.documentElement.removeAttribute('data-theme');
+  document.documentElement.style.colorScheme = '';
   await i18n.changeLanguage('pl');
   resetThemeStore();
 });
