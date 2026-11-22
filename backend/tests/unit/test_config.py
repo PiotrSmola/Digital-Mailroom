@@ -157,3 +157,11 @@ def test_settings_are_frozen() -> None:
 
     with pytest.raises(ValidationError):
         settings.llm_provider = "ollama"  # type: ignore[misc]
+
+
+def test_both_llm_base_urls_default_to_openai_compatible_v1_endpoints() -> None:
+    settings = Settings()
+
+    assert settings.lmstudio_base_url.endswith("/v1")
+    assert settings.ollama_base_url.endswith("/v1")
+    assert settings.ollama_base_url == "http://host.docker.internal:11434/v1"

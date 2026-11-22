@@ -1,0 +1,138 @@
+import json
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from digital_mailroom.tools.llm_probe import main, probe
+
+REQUESTED_PATHS: list[str] = []
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        REQUESTED_PATHS.append(self.path)
+        if self.path == "/v1/models":
+            body = json.dumps({"data": [{"id": "a"}, {"id": "b"}]}).encode()
+            self.send_response(200)
+        else:
+            body = b"{}"
+            self.send_response(404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def model_server() -> Iterator[str]:
+    """A fake OpenAI-compatible server; yields its base URL (with /v1)."""
+    REQUESTED_PATHS.clear()
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.fixture
+def unreachable_url() -> str:
+    return "http://127.0.0.1:1/v1"
+
+
+def test_probe_counts_models_from_the_openai_models_list(model_server: str) -> None:
+    result = probe(f"{model_server}/models", "data")
+
+    assert result.reachable
+    assert "2 model(s)" in result.detail
+
+
+def test_both_providers_are_probed_at_slash_v1_models(
+    monkeypatch: pytest.MonkeyPatch, model_server: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "lmstudio")
+    monkeypatch.setenv("LMSTUDIO_BASE_URL", model_server)
+    monkeypatch.setenv("OLLAMA_BASE_URL", model_server)
+
+    assert main([]) == 0
+
+    assert REQUESTED_PATHS == ["/v1/models", "/v1/models"]
+    out = capsys.readouterr().out
+    assert f"LM Studio at {model_server}/models" in out
+    assert f"Ollama at {model_server}/models" in out
+    assert "api/tags" not in out
+
+
+def test_only_limits_the_probe_to_the_chosen_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    model_server: str,
+    unreachable_url: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "fake")
+    monkeypatch.setenv("LMSTUDIO_BASE_URL", unreachable_url)
+    monkeypatch.setenv("OLLAMA_BASE_URL", model_server)
+
+    assert main(["--only", "ollama"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Ollama" in out
+    assert "LM Studio" not in out
+    assert REQUESTED_PATHS == ["/v1/models"]
+    assert "needs no model server" not in out
+
+
+def test_only_is_repeatable(
+    monkeypatch: pytest.MonkeyPatch, model_server: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LMSTUDIO_BASE_URL", model_server)
+    monkeypatch.setenv("OLLAMA_BASE_URL", model_server)
+
+    assert main(["--only", "ollama", "--only", "lmstudio"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Ollama" in out
+    assert "LM Studio" in out
+
+
+def test_only_rejects_unknown_provider() -> None:
+    with pytest.raises(SystemExit) as raised:
+        main(["--only", "openai"])
+
+    assert raised.value.code == 2
+
+
+def test_selected_provider_unreachable_fails_but_unselected_only_warns(
+    monkeypatch: pytest.MonkeyPatch,
+    model_server: str,
+    unreachable_url: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("LMSTUDIO_BASE_URL", model_server)
+    monkeypatch.setenv("OLLAMA_BASE_URL", unreachable_url)
+
+    monkeypatch.setenv("LLM_PROVIDER", "lmstudio")
+    assert main([]) == 0
+    assert "WARN" in capsys.readouterr().out
+
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    assert main([]) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_ollama_hint_mentions_v1_base_url(
+    monkeypatch: pytest.MonkeyPatch, unreachable_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OLLAMA_BASE_URL", unreachable_url)
+
+    main(["--only", "ollama"])
+
+    assert "http://ollama:11434/v1" in capsys.readouterr().out
