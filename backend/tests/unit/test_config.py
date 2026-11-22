@@ -1,0 +1,159 @@
+import pytest
+from pydantic import ValidationError
+
+from digital_mailroom.config import Settings
+
+LONG_SECRET = "x" * 32
+
+REQUIRED_ENV = {
+    "POSTGRES_PASSWORD": "pg-pass",
+    "RABBITMQ_PASSWORD": "mq-pass",
+    "JWT_SECRET": LONG_SECRET,
+    "WEBHOOK_HMAC_SECRET": LONG_SECRET,
+}
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test from an environment that holds only the required secrets."""
+    for name in (
+        "LOG_LEVEL",
+        "DATA_DIR",
+        "ALLOWED_ORIGINS",
+        "POSTGRES_HOST",
+        "POSTGRES_PORT",
+        "POSTGRES_DB",
+        "POSTGRES_USER",
+        "RABBITMQ_HOST",
+        "RABBITMQ_PORT",
+        "RABBITMQ_USER",
+        "RABBITMQ_VHOST",
+        "LLM_PROVIDER",
+        "LMSTUDIO_BASE_URL",
+        "OLLAMA_BASE_URL",
+        "LLM_TEXT_MODEL",
+        "LLM_VISION_MODEL",
+        "DEMO_USER_PASSWORD",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in REQUIRED_ENV.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_defaults_when_only_required_secrets_are_set() -> None:
+    settings = Settings()
+
+    assert settings.llm_provider == "fake"
+    assert settings.log_level == "INFO"
+    assert settings.postgres_host == "postgres"
+    assert settings.postgres_port == 5432
+    assert settings.rabbitmq_host == "rabbitmq"
+    assert settings.rabbitmq_port == 5672
+    assert settings.rabbitmq_vhost == "/"
+    assert settings.demo_user_password is None
+    assert settings.allowed_origins == ["http://localhost:8080", "http://127.0.0.1:8080"]
+
+
+@pytest.mark.parametrize("provider", ["fake", "lmstudio", "ollama"])
+def test_valid_llm_providers_are_accepted(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+
+    assert Settings().llm_provider == provider
+
+
+@pytest.mark.parametrize("provider", ["openai", "", "FAKE", "invalid-provider"])
+def test_invalid_llm_provider_is_rejected(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", provider)
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert "llm_provider" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "missing", ["POSTGRES_PASSWORD", "RABBITMQ_PASSWORD", "JWT_SECRET", "WEBHOOK_HMAC_SECRET"]
+)
+def test_missing_required_secret_fails_naming_the_field(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.delenv(missing)
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    errors = excinfo.value.errors()
+    assert [error["loc"] for error in errors] == [(missing.lower(),)]
+    assert errors[0]["type"] == "missing"
+
+
+@pytest.mark.parametrize("name", ["JWT_SECRET", "WEBHOOK_HMAC_SECRET"])
+def test_short_signing_secret_is_rejected(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv(name, "x" * 31)
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert "at least 32 characters" in str(excinfo.value)
+
+
+def test_signing_secret_of_exactly_32_characters_is_accepted() -> None:
+    assert Settings().jwt_secret.get_secret_value() == LONG_SECRET
+
+
+def test_secrets_are_not_leaked_by_repr() -> None:
+    text = repr(Settings())
+
+    assert LONG_SECRET not in text
+    assert "pg-pass" not in text
+    assert "mq-pass" not in text
+
+
+def test_log_level_is_case_insensitive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+
+    assert Settings().log_level == "DEBUG"
+
+
+def test_invalid_log_level_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOG_LEVEL", "verbose")
+
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_allowed_origins_are_split_trimmed_and_stripped_of_trailing_slash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ALLOWED_ORIGINS", " http://a.example/ , http://b.example:8080 ,,")
+
+    assert Settings().allowed_origins == ["http://a.example", "http://b.example:8080"]
+
+
+def test_database_url_keeps_special_characters_in_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("POSTGRES_PASSWORD", "p@ss:w/rd#?")
+
+    url = Settings().database_url
+
+    assert url.drivername == "postgresql+asyncpg"
+    assert url.password == "p@ss:w/rd#?"  # noqa: S105
+    assert url.host == "postgres"
+    assert url.database == "mailroom"
+    # The rendered form must percent-encode the special characters.
+    assert "p@ss:w/rd#?" not in url.render_as_string(hide_password=False)
+
+
+def test_rabbitmq_url_escapes_credentials_and_vhost(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RABBITMQ_PASSWORD", "p@ss/word")
+    monkeypatch.setenv("RABBITMQ_VHOST", "/")
+
+    assert Settings().rabbitmq_url == "amqp://mailroom:p%40ss%2Fword@rabbitmq:5672/%2F"
+
+
+def test_settings_are_frozen() -> None:
+    settings = Settings()
+
+    with pytest.raises(ValidationError):
+        settings.llm_provider = "ollama"  # type: ignore[misc]
