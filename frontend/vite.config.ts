@@ -52,6 +52,8 @@ export default defineConfig({
     proxy,
   },
   test: {
+    // Vitest's module cache does not follow `cacheDir`; keep it out of the source too.
+    ...(depsDir ? { fsModuleCachePath: `${depsDir}/.vitest-cache` } : {}),
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,

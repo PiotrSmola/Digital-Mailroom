@@ -1,10 +1,12 @@
 {
-  // Vitest files run in Node with jsdom: DOM and Node.js types.
+  // Vitest files run in Node with jsdom: DOM and Node.js types. Only the test files,
+  // the test setup and the type declarations are listed; the app modules they import
+  // are pulled in through those imports (and are owned by tsconfig.app.json).
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "types": ["vite/client", "node"]
   },
-  "include": ["src"]
+  "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test", "src/**/*.d.ts"]
 }
