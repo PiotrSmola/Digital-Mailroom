@@ -230,7 +230,7 @@ async def test_lifespan_shutdown_closes_the_connection(settings: Settings) -> No
     assert not broker.is_connected
 
 
-# ------------------------------------------------------------------ heartbeat and back-off
+# ---------------------------------------------------------------------------- heartbeat
 
 
 def _heartbeat_timeout(connection: Any) -> int:
@@ -251,9 +251,9 @@ async def test_heartbeat_is_negotiated_with_the_broker(settings: Settings) -> No
         assert await broker.wait_connected(wait_seconds=10)
         connection = broker.connection
         assert connection is not None
-        assert connection.url.query["heartbeat"] == "4"
+        assert connection.url.query["heartbeat"] == "15"
         assert connection.transport is not None
-        assert _heartbeat_timeout(connection) == 4
+        assert _heartbeat_timeout(connection) == 15
     finally:
         await broker.close()
 
@@ -274,125 +274,6 @@ async def test_heartbeat_is_configurable_and_keeps_other_query_parameters(
         assert _heartbeat_timeout(connection) == 7
     finally:
         await broker.close()
-
-
-class AttemptRecorder:
-    """A listener that records when each connection attempt arrives, then hangs up."""
-
-    def __init__(self) -> None:
-        self.arrivals: list[float] = []
-        self.port = 0
-        self._server: asyncio.Server | None = None
-
-    async def start(self) -> None:
-        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
-        self.port = self._server.sockets[0].getsockname()[1]
-
-    async def stop(self) -> None:
-        server, self._server = self._server, None
-        if server is not None:
-            server.close()
-
-    async def _handle(self, _reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        self.arrivals.append(time.monotonic())
-        writer.close()
-
-
-async def test_reconnect_attempts_back_off_up_to_the_maximum(settings: Settings) -> None:
-    recorder = AttemptRecorder()
-    await recorder.start()
-    broker = BrokerConnection(
-        _via(settings, recorder.port).rabbitmq_url,
-        reconnect_interval=0.1,
-        max_reconnect_interval=0.4,
-        connect_timeout=1,
-    )
-    broker.start()
-    try:
-        assert await _wait_for(lambda: len(recorder.arrivals) >= 8, limit_seconds=15)
-    finally:
-        await broker.close()
-        await recorder.stop()
-
-    pairs = zip(recorder.arrivals, recorder.arrivals[1:], strict=False)
-    gaps = [later - earlier for earlier, later in pairs]
-    # Starts at the minimum interval, grows, and settles at the maximum (no flat 0.1 s hammering).
-    assert gaps[0] < 0.25
-    assert max(gaps) >= 0.35
-    assert gaps[-1] >= 0.35
-    assert max(gaps) < 0.9
-    assert gaps[-1] > 2 * gaps[0]
-
-
-async def test_back_off_interval_doubles_and_is_capped(settings: Settings) -> None:
-    recorder = AttemptRecorder()
-    await recorder.start()
-    broker = BrokerConnection(
-        _via(settings, recorder.port).rabbitmq_url,
-        reconnect_interval=0.05,
-        max_reconnect_interval=0.4,
-        connect_timeout=1,
-    )
-    broker.start()
-    connection = broker.connection
-    assert connection is not None
-    seen: list[float] = []
-    try:
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            interval = connection.reconnect_interval
-            if not seen or seen[-1] != interval:
-                seen.append(interval)
-            await asyncio.sleep(0.01)
-    finally:
-        await broker.close()
-        await recorder.stop()
-
-    assert seen == pytest.approx([0.05, 0.1, 0.2, 0.4])
-
-
-async def test_back_off_is_reset_once_the_connection_is_up(
-    settings: Settings, proxy: BrokerProxy, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr("digital_mailroom.messaging.connection._BACKOFF_POLL_SECONDS", 0.05)
-    await proxy.stop()
-    broker = BrokerConnection(
-        _via(settings, proxy.port).rabbitmq_url,
-        reconnect_interval=0.05,
-        max_reconnect_interval=0.4,
-        connect_timeout=1,
-    )
-    broker.start()
-    connection = broker.connection
-    assert connection is not None
-    try:
-        assert await _wait_for(lambda: connection.reconnect_interval >= 0.4, limit_seconds=10)
-
-        await proxy.start()
-        assert await broker.wait_connected(wait_seconds=15)
-        assert await _wait_for(lambda: connection.reconnect_interval == 0.05, limit_seconds=5)
-    finally:
-        await broker.close()
-
-
-async def test_max_interval_below_the_minimum_does_not_shrink_it(settings: Settings) -> None:
-    recorder = AttemptRecorder()
-    await recorder.start()
-    broker = BrokerConnection(
-        _via(settings, recorder.port).rabbitmq_url,
-        reconnect_interval=0.3,
-        max_reconnect_interval=0.1,
-        connect_timeout=1,
-    )
-    broker.start()
-    connection = broker.connection
-    assert connection is not None
-    try:
-        await asyncio.sleep(1.0)
-        assert connection.reconnect_interval >= 0.3
-    finally:
-        await broker.close()
-        await recorder.stop()
 
 
 # ----------------------------------------------------------------------------------- ready()
@@ -497,7 +378,6 @@ async def test_an_outage_logs_little_and_nothing_below_warning_from_the_client_l
     broker = BrokerConnection(
         _via(settings, 1).rabbitmq_url,
         reconnect_interval=0.1,
-        max_reconnect_interval=0.4,
         connect_timeout=1,
     )
     try:
@@ -516,5 +396,6 @@ async def test_an_outage_logs_little_and_nothing_below_warning_from_the_client_l
     from_aio_pika = [r for r in caplog.records if r.name.startswith("aio_pika")]
     assert from_aiormq == []
     assert all(r.levelno >= logging.WARNING for r in from_aio_pika)
-    # Roughly 8 attempts in 3 s at 0.1 -> 0.4 s intervals, one warning each, nothing else.
+    # About 30 attempts in 3 s at 0.1 s intervals: the per-attempt noise is filtered or
+    # rate-limited (see log.ReconnectNoiseFilter), so only a handful of records remain.
     assert len(caplog.records) <= 12
