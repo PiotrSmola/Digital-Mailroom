@@ -185,13 +185,13 @@ describe('focus on navigation', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it('moves focus to <main> after client-side navigation', async () => {
+  it('moves focus to the page heading after client-side navigation', async () => {
     const user = userEvent.setup();
     renderAt('/nope');
     await user.click(await screen.findByRole('link', { name: 'Wróć do skrzynki' }));
 
-    await screen.findByRole('heading', { level: 1, name: 'Skrzynka' });
-    expect(document.activeElement).toBe(screen.getByRole('main'));
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Skrzynka' });
+    expect(document.activeElement).toBe(heading);
   });
 });
 
@@ -230,20 +230,21 @@ describe('focus management details', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it('moves focus to <main> on every path change, also after the user focused elsewhere', async () => {
+  it('moves focus to the page heading on every path change, also after the user focused elsewhere', async () => {
     const user = userEvent.setup();
     const router = createMemoryRouter(routes, { initialEntries: ['/'] });
     render(<RouterProvider router={router} />);
     await screen.findByRole('heading', { level: 1 });
+    const pageHeading = () => screen.getByRole('heading', { level: 1 });
 
     await act(() => router.navigate('/a'));
-    expect(document.activeElement).toBe(screen.getByRole('main'));
+    expect(document.activeElement).toBe(pageHeading());
 
     await user.click(screen.getByRole('radio', { name: 'Ciemny' }));
-    expect(document.activeElement).not.toBe(screen.getByRole('main'));
+    expect(document.activeElement).not.toBe(pageHeading());
 
     await act(() => router.navigate('/b'));
-    expect(document.activeElement).toBe(screen.getByRole('main'));
+    expect(document.activeElement).toBe(pageHeading());
   });
 
   it('keeps <main> programmatically focusable but not in the tab order', async () => {

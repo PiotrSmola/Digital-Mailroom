@@ -47,17 +47,20 @@ describe('RouteErrorPage inside the shell', () => {
     expect(screen.getByRole('link', { name: 'Przejdź do treści' })).toBeInTheDocument();
   });
 
-  it('is announced as an alert and does not expose the technical message', async () => {
+  it('is a labelled region, not a live alert, and does not expose the technical message', async () => {
     renderBrokenPage();
 
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveAccessibleName('Coś poszło nie tak');
+    // No role=alert: a live region around buttons and links is announced twice (the
+    // heading also receives focus on navigation). The section is labelled by its heading.
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Coś poszło nie tak' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(heading.closest('section')).toHaveAttribute('aria-labelledby', heading.id);
     expect(screen.queryByText(/render failure/)).not.toBeInTheDocument();
   });
 
   it('logs the underlying error for developers', async () => {
     renderBrokenPage();
-    await screen.findByRole('alert');
+    await screen.findByRole('heading', { level: 1 });
 
     expect(consoleError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'render failure' }),
@@ -66,7 +69,7 @@ describe('RouteErrorPage inside the shell', () => {
 
   it('sets a translated document title', async () => {
     renderBrokenPage();
-    await screen.findByRole('alert');
+    await screen.findByRole('heading', { level: 1 });
 
     expect(document.title).toBe('Coś poszło nie tak · Digital Mailroom');
   });
