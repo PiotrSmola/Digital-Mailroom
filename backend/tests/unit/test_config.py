@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from digital_mailroom.config import Settings
+from digital_mailroom.config import BUILTIN_ALLOWED_HOSTS, Settings, normalise_host
 
 LONG_SECRET = "x" * 32
 
@@ -192,3 +192,97 @@ def test_extra_allowed_hosts_extend_the_built_in_names(monkeypatch: pytest.Monke
     monkeypatch.setenv("EXTRA_ALLOWED_HOSTS", "only.example")
 
     assert Settings().allowed_hosts == ["127.0.0.1", "localhost", "api", "web", "only.example"]
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ("Panel.LAN", "panel.lan"),
+        ("http://panel.lan:8080/", "panel.lan"),
+        ("https://Panel.LAN/some/path", "panel.lan"),
+        ("panel.lan:8080", "panel.lan"),
+        ("192.168.1.20:8080", "192.168.1.20"),
+        ("fd00::5", "[fd00::5]"),
+        ("FD00::5", "[fd00::5]"),
+        ("[fd00::5]:8080", "[fd00::5]"),
+        ("http://[fd00::5]:8080/", "[fd00::5]"),
+        ("*.example.com", "*.example.com"),
+        ("*.Example.com:8080", "*.example.com"),
+        ("  localhost  ", "localhost"),
+        ("", ""),
+        ("   ", ""),
+    ],
+)
+def test_normalise_host(entry: str, expected: str) -> None:
+    assert normalise_host(entry) == expected
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "*",
+        "a*.example.com",
+        "*.*.example.com",
+        "exam*ple.com",
+        "bad host",
+        "host:abc",
+        "-bad.example.com",
+        "bad_host",
+        "[fd00::5",
+        "[nonsense]",
+        "fd00::zz",
+    ],
+)
+def test_normalise_host_rejects_what_cannot_be_a_host(entry: str) -> None:
+    with pytest.raises(ValueError):
+        normalise_host(entry)
+
+
+@pytest.mark.parametrize("entry", ["*", "a*.example.com", "bad host", "host:abc"])
+def test_a_bad_extra_allowed_host_fails_settings_naming_the_variable(
+    monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    monkeypatch.setenv("EXTRA_ALLOWED_HOSTS", f"good.example,{entry}")
+
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+
+    assert "extra_allowed_hosts" in str(caught.value).lower()
+    assert entry.split(":")[0] in str(caught.value) or entry in str(caught.value)
+
+
+def test_extra_allowed_hosts_are_normalised_and_deduplicated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "EXTRA_ALLOWED_HOSTS",
+        "http://Panel.lan:8080, panel.lan, fd00::5, *.example.com, WEB, 127.0.0.1",
+    )
+
+    settings = Settings()
+
+    assert settings.extra_allowed_hosts == [
+        "panel.lan",
+        "[fd00::5]",
+        "*.example.com",
+        "web",
+        "127.0.0.1",
+    ]
+    # Built-ins come first, are never repeated, and extras keep their order.
+    assert settings.allowed_hosts == [
+        "127.0.0.1",
+        "localhost",
+        "api",
+        "web",
+        "panel.lan",
+        "[fd00::5]",
+        "*.example.com",
+    ]
+
+
+def test_an_empty_extra_allowed_hosts_keeps_only_the_built_in_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EXTRA_ALLOWED_HOSTS", " , ,")
+
+    assert Settings().allowed_hosts == list(BUILTIN_ALLOWED_HOSTS)

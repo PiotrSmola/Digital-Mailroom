@@ -399,3 +399,232 @@ async def test_an_outage_logs_little_and_nothing_below_warning_from_the_client_l
     # About 30 attempts in 3 s at 0.1 s intervals: the per-attempt noise is filtered or
     # rate-limited (see log.ReconnectNoiseFilter), so only a handful of records remain.
     assert len(caplog.records) <= 12
+
+
+# ----------------------------------------------- link-change logging, restart, ready() in outages
+
+
+class _EventLog:
+    """Stands in for the module logger of `messaging.connection` and records events."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str, dict[str, Any]]] = []
+
+    def _record(self, level: str, event: str, **fields: Any) -> None:
+        self.events.append((level, event, fields))
+
+    def info(self, event: str, **fields: Any) -> None:
+        self._record("info", event, **fields)
+
+    def warning(self, event: str, **fields: Any) -> None:
+        self._record("warning", event, **fields)
+
+    def names(self) -> list[str]:
+        return [event for _, event, _ in self.events]
+
+
+def _reconnects_reach(events: _EventLog, count: int) -> Callable[[], bool]:
+    return lambda: events.names().count("broker_reconnected") >= count
+
+
+@pytest.fixture
+def events(monkeypatch: pytest.MonkeyPatch) -> _EventLog:
+    recorder = _EventLog()
+    monkeypatch.setattr("digital_mailroom.messaging.connection.logger", recorder)
+    return recorder
+
+
+async def test_defaults_are_a_five_second_reconnect_interval_and_a_15_second_heartbeat(
+    settings: Settings,
+) -> None:
+    broker = BrokerConnection(_via(settings, 1).rabbitmq_url)
+    broker.start()
+    try:
+        connection = broker.connection
+        assert connection is not None
+        assert connection.reconnect_interval == 5.0
+        assert connection.url.query["heartbeat"] == "15"
+        assert connection.fail_fast is False
+    finally:
+        await broker.close()
+
+
+async def test_each_outage_logs_one_disconnect_and_one_reconnect(
+    settings: Settings, proxy: BrokerProxy, events: _EventLog
+) -> None:
+    broker = BrokerConnection(
+        _via(settings, proxy.port).rabbitmq_url, reconnect_interval=0.1, connect_timeout=1
+    )
+    broker.start()
+    try:
+        assert await broker.wait_connected(wait_seconds=10)
+        assert await _wait_for(lambda: events.names() == ["broker_connected"], limit_seconds=2)
+
+        for outage in (1, 2):
+            reconnects_so_far = outage - 1
+            await proxy.stop()
+            assert await _wait_for(lambda: not broker.is_connected, limit_seconds=10)
+            # Ten or so refused attempts: aio-pika calls the close callbacks on each one.
+            await asyncio.sleep(1.5)
+            assert events.names().count("broker_disconnected") == outage
+            assert events.names().count("broker_reconnected") == reconnects_so_far
+
+            await proxy.start()
+            assert await _wait_for(lambda: broker.is_connected, limit_seconds=30)
+            expected = outage  # bind now: the predicate below runs inside this iteration
+            assert await _wait_for(_reconnects_reach(events, expected), limit_seconds=5)
+
+        disconnects = [(lvl, f) for lvl, name, f in events.events if name == "broker_disconnected"]
+        assert [lvl for lvl, _ in disconnects] == ["warning", "warning"]
+        assert all(f["retry_every_seconds"] == 0.1 for _, f in disconnects)
+        assert [n for n in events.names() if n != "broker_connected"] == [
+            "broker_disconnected",
+            "broker_reconnected",
+            "broker_disconnected",
+            "broker_reconnected",
+        ]
+    finally:
+        await broker.close()
+
+
+async def test_a_broker_that_never_came_up_logs_no_disconnect(
+    settings: Settings, events: _EventLog
+) -> None:
+    broker = BrokerConnection(
+        _via(settings, 1).rabbitmq_url, reconnect_interval=0.1, connect_timeout=1
+    )
+    broker.start()
+    await asyncio.sleep(1)
+    await broker.close()
+
+    assert events.names() == []
+
+
+async def test_close_does_not_log_a_disconnect(settings: Settings, events: _EventLog) -> None:
+    broker = BrokerConnection(settings.rabbitmq_url)
+    broker.start()
+    assert await broker.wait_connected(wait_seconds=10)
+    assert await _wait_for(lambda: events.names() == ["broker_connected"], limit_seconds=2)
+    await broker.close()
+    await asyncio.sleep(0.2)
+
+    assert events.names() == ["broker_connected"]
+
+
+async def test_ready_during_an_outage_waits_for_the_link_that_is_open_again(
+    settings: Settings, proxy: BrokerProxy
+) -> None:
+    """A consumer started while the broker is down must get a usable connection."""
+    broker = BrokerConnection(
+        _via(settings, proxy.port).rabbitmq_url, reconnect_interval=0.1, connect_timeout=1
+    )
+    broker.start()
+    waiter: asyncio.Future[Any] | None = None
+    try:
+        first = await asyncio.wait_for(broker.ready(), timeout=10)
+        await proxy.stop()
+        assert await _wait_for(lambda: not broker.is_connected, limit_seconds=10)
+
+        waiter = asyncio.ensure_future(broker.ready())
+        done, _ = await asyncio.wait({waiter}, timeout=1)
+        assert not done  # it does not hand out the dead connection
+
+        await proxy.start()
+        connection = await asyncio.wait_for(waiter, timeout=30)
+        assert connection is first  # the same robust connection, healed
+        assert broker.is_connected
+        channel = await connection.channel()  # and it is genuinely usable
+        await channel.close()
+    finally:
+        if waiter is not None:
+            waiter.cancel()
+        await broker.close()
+
+
+async def test_ready_raises_when_closed_while_waiting_out_an_outage(
+    settings: Settings, proxy: BrokerProxy
+) -> None:
+    broker = BrokerConnection(
+        _via(settings, proxy.port).rabbitmq_url, reconnect_interval=0.1, connect_timeout=1
+    )
+    broker.start()
+    await asyncio.wait_for(broker.ready(), timeout=10)
+    await proxy.stop()
+    assert await _wait_for(lambda: not broker.is_connected, limit_seconds=10)
+    waiter = asyncio.ensure_future(broker.ready())
+    await asyncio.sleep(0.3)
+    assert not waiter.done()
+
+    await broker.close()
+
+    with pytest.raises(RuntimeError, match="closed"):
+        await asyncio.wait_for(waiter, timeout=5)
+
+
+async def test_ready_error_messages_tell_not_started_from_closed(settings: Settings) -> None:
+    broker = BrokerConnection(settings.rabbitmq_url)
+    with pytest.raises(RuntimeError, match=r"start\(\) has not been called"):
+        await broker.ready()
+
+    broker.start()
+    await broker.close()
+
+    with pytest.raises(RuntimeError, match="has been closed") as caught:
+        await broker.ready()
+    assert "start() has not been called" not in str(caught.value)
+
+
+async def test_close_before_any_start_keeps_the_not_started_message(settings: Settings) -> None:
+    broker = BrokerConnection(settings.rabbitmq_url)
+    await broker.close()
+
+    with pytest.raises(RuntimeError, match=r"start\(\) has not been called"):
+        await broker.ready()
+
+
+async def test_start_after_close_starts_fresh_and_ready_works_again(
+    settings: Settings, events: _EventLog
+) -> None:
+    broker = BrokerConnection(settings.rabbitmq_url)
+    broker.start()
+    first = await asyncio.wait_for(broker.ready(), timeout=10)
+    await broker.close()
+    assert first.is_closed
+
+    broker.start()
+    try:
+        second = await asyncio.wait_for(broker.ready(), timeout=10)
+        assert second is not first
+        assert broker.is_connected
+        assert await _wait_for(lambda: len(events.names()) == 2, limit_seconds=2)
+        assert events.names() == ["broker_connected", "broker_connected"]
+        assert broker.connection is second
+    finally:
+        await broker.close()
+    assert second.is_closed
+    with pytest.raises(RuntimeError, match="has been closed"):
+        await broker.ready()
+
+
+async def test_an_outage_after_a_restart_still_logs_the_disconnect(
+    settings: Settings, proxy: BrokerProxy, events: _EventLog
+) -> None:
+    broker = BrokerConnection(
+        _via(settings, proxy.port).rabbitmq_url, reconnect_interval=0.1, connect_timeout=1
+    )
+    broker.start()
+    assert await broker.wait_connected(wait_seconds=10)
+    assert await _wait_for(lambda: "broker_connected" in events.names(), limit_seconds=2)
+    await broker.close()
+    events.events.clear()
+
+    broker.start()
+    try:
+        assert await broker.wait_connected(wait_seconds=10)
+        await proxy.stop()
+        assert await _wait_for(lambda: "broker_disconnected" in events.names(), limit_seconds=10)
+        await proxy.start()
+        assert await _wait_for(lambda: broker.is_connected, limit_seconds=30)
+        assert events.names().count("broker_disconnected") == 1
+    finally:
+        await broker.close()

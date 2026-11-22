@@ -208,3 +208,39 @@ def test_wrong_base_url_on_an_unselected_provider_is_a_warning_without_hint(
     assert "WARN" in out
     assert "ending in /v1" in out
     assert "hint:" not in out
+
+
+def test_404_with_v1_already_present_does_not_advise_adding_v1(model_server: str) -> None:
+    base_with_v1 = f"{model_server}/wrong-prefix/v1"  # /v1/wrong-prefix/v1/models -> 404
+
+    result = probe(f"{base_with_v1}/models", "data")
+
+    assert not result.reachable
+    assert result.server_answered
+    assert "404" in result.detail
+    assert "right service and port" in result.detail
+    assert "ending in /v1" not in result.detail
+
+
+def test_main_reports_a_404_with_v1_as_wrong_service_not_missing_v1(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A server that answers 404 at <base>/v1/models: the URL has /v1, so no /v1 advice.
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("LLM_PROVIDER", "ollama")
+        monkeypatch.setenv("OLLAMA_BASE_URL", f"http://127.0.0.1:{server.server_port}/other/v1")
+
+        assert main(["--only", "ollama"]) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    out = capsys.readouterr().out
+    assert "FAIL" in out
+    assert "right service and port" in out
+    assert "ending in /v1" not in out
+    assert "hint:" not in out
