@@ -30,7 +30,8 @@ services:
       - /var/lib/postgresql/data
     command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mailroom_test -d mailroom_test"]
+      # Over TCP: the Unix socket already answers during the image's init phase.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U mailroom_test -d mailroom_test"]
       <<: *test-healthcheck-timing
 
   rabbitmq:
@@ -42,7 +43,8 @@ services:
     tmpfs:
       - /var/lib/rabbitmq:uid=100,gid=101,mode=0700
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # Proves the AMQP listener accepts connections, not only that the node runs.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       <<: *test-healthcheck-timing
 
   # Backend: ruff, ruff format --check, mypy, migrations, pytest.
@@ -71,7 +73,7 @@ services:
       rabbitmq:
         condition: service_healthy
 
-  # Frontend: eslint, tsc --noEmit, vitest.
+  # Frontend: eslint, tsc (app, tests, node configs), vitest.
   web-tests:
     build:
       context: ./frontend
