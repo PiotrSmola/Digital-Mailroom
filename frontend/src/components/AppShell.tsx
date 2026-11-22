@@ -1,15 +1,36 @@
 import { Mail } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, Outlet } from 'react-router';
+import { Link, Outlet, ScrollRestoration, useLocation } from 'react-router';
 
 import { ORGANIZATION_NAME } from '../config/organization';
 import { LanguageSwitcher } from './LanguageSwitcher';
+import { MAIN_CONTENT_ID } from './layout';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
-export const MAIN_CONTENT_ID = 'main-content';
+/**
+ * After client-side navigation, move focus to <main> so keyboard and screen-reader users
+ * start at the new content instead of on the link they activated. The initial page load
+ * keeps the browser's default focus (comparing paths also survives StrictMode's double
+ * effect run).
+ */
+function useFocusMainOnNavigation() {
+  const { pathname } = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  const previousPathname = useRef(pathname);
+
+  useEffect(() => {
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
+    mainRef.current?.focus({ preventScroll: true });
+  }, [pathname]);
+
+  return mainRef;
+}
 
 export function AppShell() {
   const { t } = useTranslation();
+  const mainRef = useFocusMainOnNavigation();
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -35,7 +56,8 @@ export function AppShell() {
             </span>
             <span className="flex min-w-0 flex-col leading-tight">
               <span className="font-semibold">{t('app.name')}</span>
-              <span className="truncate text-sm text-fg-muted">{ORGANIZATION_NAME}</span>
+              {/* Wraps instead of truncating: narrow screens and enlarged text keep it all. */}
+              <span className="text-sm break-words text-fg-muted">{ORGANIZATION_NAME}</span>
             </span>
           </Link>
 
@@ -51,12 +73,16 @@ export function AppShell() {
       </header>
 
       <main
+        ref={mainRef}
         id={MAIN_CONTENT_ID}
         tabIndex={-1}
         className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 focus:outline-none sm:px-6 sm:py-8"
       >
         <Outlet />
       </main>
+
+      {/* Scroll to the top on navigation; restore the position on back/forward. */}
+      <ScrollRestoration />
     </div>
   );
 }

@@ -1,8 +1,10 @@
 import '@testing-library/jest-dom/vitest';
-import '../lib/i18n';
 
 import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+
+import i18n from '../lib/i18n';
+import { resetThemeStore } from '../lib/theme';
 
 // jsdom has no matchMedia; the theme code needs it to read the OS colour scheme.
 if (typeof window.matchMedia !== 'function') {
@@ -21,6 +23,14 @@ if (typeof window.matchMedia !== 'function') {
   });
 }
 
-afterEach(() => {
+// jsdom does not implement scrolling; ScrollRestoration calls window.scrollTo.
+Object.defineProperty(window, 'scrollTo', { writable: true, value: vi.fn() });
+
+// Tests share module-level state (i18n instance, theme store, storage): start each test
+// from the defaults. i18n.changeLanguage (not the app's changeLanguage) does not persist.
+afterEach(async () => {
   cleanup();
+  window.localStorage.clear();
+  await i18n.changeLanguage('pl');
+  resetThemeStore();
 });

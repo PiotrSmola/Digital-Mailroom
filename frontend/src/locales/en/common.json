@@ -27,5 +27,11 @@
     "title": "Page not found",
     "body": "There is no page at this address, or it has been moved.",
     "backToInbox": "Back to the inbox"
+  },
+  "error": {
+    "title": "Something went wrong",
+    "body": "This page could not be displayed. Reload it or go back to the inbox. If the problem persists, report it to your administrator.",
+    "reload": "Reload the page",
+    "home": "Back to the inbox"
   }
 }
