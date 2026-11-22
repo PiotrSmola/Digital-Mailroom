@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     allowed_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:8080", "http://127.0.0.1:8080"]
     )
+    # Host header values the API accepts (port ignored). The defaults cover the browser
+    # on this machine and the Compose service names used inside the network: `api`
+    # (healthcheck, direct calls) and `web` (requests forwarded by nginx or Vite, e.g. a
+    # containerised Playwright at http://web:8080). Add a LAN name or IP to use the panel
+    # from another machine.
+    allowed_hosts: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["127.0.0.1", "localhost", "api", "web"]
+    )
 
     # PostgreSQL
     postgres_host: str = "postgres"
@@ -67,6 +75,13 @@ class Settings(BaseSettings):
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
             return [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+        return value
+
+    @field_validator("allowed_hosts", mode="before")
+    @classmethod
+    def _split_hosts(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [host.strip().lower() for host in value.split(",") if host.strip()]
         return value
 
     @field_validator("jwt_secret", "webhook_hmac_secret")

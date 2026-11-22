@@ -67,6 +67,8 @@ services:
       WEBHOOK_HMAC_SECRET: test-webhook-secret-not-for-production-0123456789
       DEMO_USER_PASSWORD: test-demo-password
       LLM_PROVIDER: fake
+      # httpx test clients send Host: testserver.
+      ALLOWED_HOSTS: 127.0.0.1,localhost,api,web,testserver
     depends_on:
       postgres:
         condition: service_healthy

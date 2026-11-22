@@ -21,6 +21,9 @@ def create_engine(settings: Settings) -> AsyncEngine:
         pool_size=5,
         max_overflow=5,
         connect_args={"timeout": 5},
+        # Keep bound parameters (password hashes, document data) out of exception
+        # messages and therefore out of the logs.
+        hide_parameters=True,
     )
 
 

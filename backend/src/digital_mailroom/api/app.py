@@ -3,10 +3,12 @@
 Run with `uvicorn digital_mailroom.api.app:create_app --factory`.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from digital_mailroom import __version__
 from digital_mailroom.api.health import router as health_router
@@ -17,6 +19,8 @@ from digital_mailroom.log import configure_logging, get_logger
 from digital_mailroom.messaging.connection import BrokerConnection
 
 logger = get_logger(__name__)
+
+SHUTDOWN_TIMEOUT_SECONDS = 5.0
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,9 +40,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
-            await broker.close()
-            await engine.dispose()
-            logger.info("api_stopped")
+            # Each resource is released on its own: a hanging or failing broker close
+            # must not keep the database pool open (or block shutdown forever).
+            try:
+                await asyncio.wait_for(broker.close(), timeout=SHUTDOWN_TIMEOUT_SECONDS)
+            except Exception as exc:  # shutdown continues whatever happened
+                logger.warning("broker_close_failed", error=repr(exc))
+            finally:
+                await engine.dispose()
+                logger.info("api_stopped")
 
     app = FastAPI(
         title="Digital Mailroom API",
@@ -49,6 +59,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json",
         lifespan=lifespan,
     )
+    # Reject requests whose Host header is not ours (400) instead of reflecting it into
+    # redirects and absolute URLs (e.g. /docs/ -> http://evil.example/docs).
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.include_router(health_router)
     app.include_router(api_router)
     return app
