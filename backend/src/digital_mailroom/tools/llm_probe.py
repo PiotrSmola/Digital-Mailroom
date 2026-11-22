@@ -81,11 +81,15 @@ def probe(url: str, list_key: str) -> ProbeResult:
         payload = _get_json(url)
     except urllib.error.HTTPError as exc:
         if exc.code == HTTPStatus.NOT_FOUND:
-            # Typically an .env from before the /v1 convention (OLLAMA_BASE_URL without it).
+            base_url = url.removesuffix("/models")
+            if not base_url.endswith("/v1"):
+                # Typically an .env from before the /v1 convention (OLLAMA_BASE_URL).
+                advice = "the base URL must be the OpenAI-compatible endpoint ending in /v1"
+            else:
+                advice = "is this the right service and port for the model server?"
             return ProbeResult(
                 False,
-                f"the server answers, but {url} returned 404; "
-                "the base URL must be the OpenAI-compatible endpoint ending in /v1",
+                f"the server answers, but {url} returned 404; {advice}",
                 server_answered=True,
             )
         return ProbeResult(
