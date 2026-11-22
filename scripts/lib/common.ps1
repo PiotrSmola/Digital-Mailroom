@@ -21,16 +21,55 @@ function Write-Info([string]$Message) { Write-Host $Message }
 function Write-Warn([string]$Message) { Write-Host "WARN  $Message" -ForegroundColor Yellow }
 function Write-Fail([string]$Message) { Write-Host "ERROR $Message" -ForegroundColor Red }
 
-# Value of KEY from .env (last occurrence wins), or Default when absent or empty.
+# Keys that compose.yaml requires (`${VAR:?}`); `down` fails without them.
+$script:RequiredSecretKeys = @('POSTGRES_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SECRET', 'WEBHOOK_HMAC_SECRET', 'DEMO_USER_PASSWORD')
+
+# Regex matching the line that assigns KEY, the way Compose reads .env files: optional
+# leading whitespace and `export`, optional spaces around `=`. Group 2 is the raw value.
+function Get-EnvKeyPattern([string]$Key) {
+    return ('^\s*(export\s+)?' + [regex]::Escape($Key) + '\s*=(.*)$')
+}
+
+# True when .env assigns KEY (even to an empty value).
+function Test-EnvKey([string]$Key) {
+    if (-not (Test-Path -LiteralPath $script:EnvPath)) { return $false }
+    $pattern = Get-EnvKeyPattern $Key
+    foreach ($line in [System.IO.File]::ReadAllLines($script:EnvPath)) {
+        if ($line -match $pattern) { return $true }
+    }
+    return $false
+}
+
+# Decode the raw text after '=' like Compose does for the cases that matter here
+# (scripts/lib/common.sh decode_env_value implements the same rules):
+#   "value" / 'value'   one pair of surrounding quotes is removed; text after the
+#                       closing quote (e.g. a comment) is ignored
+#   value # comment     unquoted: an inline comment starts at " #" (a space, not a tab)
+#   surrounding whitespace and a trailing CR are dropped
+function ConvertFrom-EnvValue([string]$Raw) {
+    $value = $Raw.TrimEnd("`r").TrimStart()
+    if ($value.Length -gt 0 -and ($value[0] -eq '"' -or $value[0] -eq "'")) {
+        $quote = $value[0]
+        $rest = $value.Substring(1)
+        $end = $rest.IndexOf($quote)
+        if ($end -ge 0) { return $rest.Substring(0, $end) }
+        return $rest
+    }
+    $value = $value -replace ' +#.*$', ''
+    return $value.TrimEnd()
+}
+
+# Value of KEY from .env (last occurrence wins, as in Compose), or Default when the key
+# is absent or empty.
 function Get-EnvValue([string]$Key, [string]$Default = '') {
     $value = ''
     if (Test-Path -LiteralPath $script:EnvPath) {
+        $pattern = Get-EnvKeyPattern $Key
         foreach ($line in [System.IO.File]::ReadAllLines($script:EnvPath)) {
-            if ($line -match ('^\s*' + [regex]::Escape($Key) + '=(.*)$')) {
-                $value = $Matches[1].Trim()
+            if ($line -match $pattern) {
+                $value = ConvertFrom-EnvValue $Matches[2]
             }
         }
-        $value = $value.Trim('"').Trim("'")
     }
     if ($value) { return $value }
     return $Default

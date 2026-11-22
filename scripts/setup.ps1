@@ -10,7 +10,10 @@
 
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
 
-$SecretKeys = @('POSTGRES_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SECRET', 'WEBHOOK_HMAC_SECRET', 'DEMO_USER_PASSWORD')
+$SecretKeys = $RequiredSecretKeys
+# Set by Show-LlmSuggestion: true when the server answers on this machine.
+$script:HostLmStudio = $false
+$script:HostOllama = $false
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 function Get-SecretLength([string]$Key) {
@@ -74,16 +77,12 @@ function Initialize-EnvFile {
 
     Write-Info 'Keeping the existing .env (values are never overwritten)'
     $existing = [System.IO.File]::ReadAllText($EnvPath)
-    $existingKeys = @{}
-    foreach ($line in ($existing -split "`r?`n")) {
-        if ($line -match '^\s*([A-Za-z0-9_]+)=') { $existingKeys[$Matches[1]] = $true }
-    }
 
     $additions = New-Object System.Collections.Generic.List[string]
     foreach ($line in $exampleLines) {
         if ($line -match '^([A-Z0-9_]+)=') {
             $key = $Matches[1]
-            if (-not $existingKeys.ContainsKey($key)) {
+            if (-not (Test-EnvKey $key)) {
                 $additions.Add((Format-EnvLine $line))
                 Write-Info "  added missing key $key"
             }
@@ -107,17 +106,19 @@ function Show-LlmSuggestion {
     $current = Get-EnvValue 'LLM_PROVIDER' 'fake'
     Write-Info ''
     Write-Info 'Looking for a local language model on this machine'
-    $lmstudio = Test-HttpOk 'http://localhost:1234/v1/models'
-    $ollama = Test-HttpOk 'http://localhost:11434/api/tags'
+    $lmstudio = Test-HttpOk 'http://127.0.0.1:1234/v1/models'
+    $ollama = Test-HttpOk 'http://127.0.0.1:11434/v1/models'
+    $script:HostLmStudio = $lmstudio
+    $script:HostOllama = $ollama
     if ($lmstudio) {
-        Write-Info '  LM Studio: found at http://localhost:1234'
+        Write-Info '  LM Studio: found at http://127.0.0.1:1234'
     } else {
-        Write-Info '  LM Studio: not running (no answer on http://localhost:1234)'
+        Write-Info '  LM Studio: not running (no answer on http://127.0.0.1:1234)'
     }
     if ($ollama) {
-        Write-Info '  Ollama:    found at http://localhost:11434'
+        Write-Info '  Ollama:    found at http://127.0.0.1:11434'
     } else {
-        Write-Info '  Ollama:    not running (no answer on http://localhost:11434)'
+        Write-Info '  Ollama:    not running (no answer on http://127.0.0.1:11434)'
     }
 
     $suggestion = 'fake'
@@ -151,6 +152,29 @@ function Start-Stack {
     }
 }
 
+# A model server that answers on this machine may still be unreachable from containers
+# (LM Studio without "Serve on Local Network", Ollama bound to 127.0.0.1). Check from
+# inside the api container and print the hint when that is the case.
+function Test-ContainerReach {
+    $probeArgs = @()
+    if ($script:HostLmStudio) { $probeArgs += @('--only', 'lmstudio') }
+    if ($script:HostOllama) { $probeArgs += @('--only', 'ollama') }
+    if ($probeArgs.Count -eq 0) { return }
+
+    Write-Info ''
+    Write-Info 'Checking that the containers can reach the model server(s) found on this machine'
+    $output = @(& docker compose exec -T api python -m digital_mailroom.tools.llm_probe @probeArgs)
+    $unreachable = $false
+    foreach ($line in $output) {
+        if ($line -like 'LLM_PROVIDER=*') { continue }
+        Write-Host $line
+        if ($line -like 'WARN*' -or $line -like 'FAIL*') { $unreachable = $true }
+    }
+    if ($unreachable) {
+        Write-Warn 'A model server runs on this machine but the containers cannot reach it; see the hint above.'
+    }
+}
+
 function Show-Summary {
     $webPort = Get-EnvValue 'WEB_PORT' '8080'
     $rabbitPort = Get-EnvValue 'RABBITMQ_MANAGEMENT_PORT' '15672'
@@ -176,5 +200,6 @@ Assert-Docker
 Initialize-EnvFile
 Show-LlmSuggestion
 Start-Stack
+Test-ContainerReach
 Show-Summary
 exit 0

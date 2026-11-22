@@ -85,13 +85,32 @@ done
 
 section "Language model (checked from inside a container)"
 info "LLM_PROVIDER=$(env_value LLM_PROVIDER fake) in .env"
+can_probe=0
 if [ "$have_env" -eq 1 ] && [ "$daemon_up" -eq 1 ]; then
+    # Compose must be able to load the configuration first (all ${VAR:?} set).
+    if ! config_error=$(docker compose config --quiet 2>&1); then
+        problem "Compose cannot load the configuration: $(printf '%s' "$config_error" | tail -n 1)"
+        if [[ $config_error == *"is not set"* ]]; then
+            hint "a required secret is missing or empty in .env; run scripts/setup.sh (it adds missing keys) or fill in the empty value"
+        else
+            hint "check .env and compose.yaml"
+        fi
+    elif ! docker image inspect "${project}-backend" >/dev/null 2>&1; then
+        warning "skipped: the backend image ${project}-backend is not built yet"
+        hint "run scripts/setup.sh first (doctor does not build images)"
+    else
+        can_probe=1
+    fi
+else
+    warning "skipped (needs .env and a running Docker daemon)"
+fi
+if [ "$can_probe" -eq 1 ]; then
     probe_output=$(docker compose --progress quiet run --rm --no-deps -T api \
         python -m digital_mailroom.tools.llm_probe)
     probe_status=$?
     if [ -z "$probe_output" ] && [ "$probe_status" -ne 0 ]; then
         problem "could not run the probe container (exit code $probe_status)"
-        hint "run scripts/setup.sh first so the backend image exists"
+        hint "see the error above; 'docker compose logs' may help"
     else
         printf '%s\n' "$probe_output" | sed '/^LLM_PROVIDER=/d'
         warnings=$((warnings + $(printf '%s\n' "$probe_output" | grep -c '^WARN' || true)))
@@ -99,8 +118,6 @@ if [ "$have_env" -eq 1 ] && [ "$daemon_up" -eq 1 ]; then
             problems=$((problems + 1))
         fi
     fi
-else
-    warning "skipped (needs .env and a running Docker daemon)"
 fi
 
 section "GPU"

@@ -23,10 +23,12 @@ if (-not $Force) {
     }
 }
 
-# 'down' needs the variables that compose.yaml requires; without a .env (already deleted)
-# use placeholders, they are not used for anything when removing containers.
-if (-not (Test-Path -LiteralPath $EnvPath)) {
-    foreach ($key in @('POSTGRES_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SECRET', 'WEBHOOK_HMAC_SECRET', 'DEMO_USER_PASSWORD')) {
+# 'down' still interpolates compose.yaml, so every ${VAR:?} must have a value. For each
+# required key that is missing or empty (no .env, a deleted line, 'KEY='), set a
+# placeholder; 'down' never uses these values for anything.
+foreach ($key in $RequiredSecretKeys) {
+    $fromEnvironment = [System.Environment]::GetEnvironmentVariable($key)
+    if ((-not $fromEnvironment) -and (-not (Get-EnvValue $key))) {
         Set-Item -Path "Env:$key" -Value 'unused-during-reset'
     }
 }
