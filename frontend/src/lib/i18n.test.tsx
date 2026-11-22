@@ -136,6 +136,18 @@ describe('cross-tab language sync', () => {
     expect(document.documentElement.lang).toBe('pl');
   });
 
+  it('resets to Polish when another tab runs localStorage.clear() (event without a key)', async () => {
+    await i18n.changeLanguage('en');
+    expect(document.documentElement.lang).toBe('en');
+
+    window.dispatchEvent(new StorageEvent('storage', { key: null, newValue: null }));
+
+    await vi.waitFor(() => {
+      expect(i18n.resolvedLanguage).toBe('pl');
+    });
+    expect(document.documentElement.lang).toBe('pl');
+  });
+
   it('ignores storage events for other keys', async () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'dm.theme', newValue: 'dark' }));
     window.dispatchEvent(new StorageEvent('storage', { key: 'other', newValue: 'en' }));

@@ -70,6 +70,27 @@ describe('TypeScript projects', () => {
     expect(messages.join('\n')).toContain("Cannot find name 'document'");
   });
 
+  it('the test project lists only tests, the test setup and type declarations', () => {
+    const read = ts.readConfigFile(resolve(root, 'tsconfig.test.json'), (path) =>
+      ts.sys.readFile(path),
+    );
+    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, root);
+    const files = parsed.fileNames.map((name) =>
+      name.replaceAll('\\', '/').replace(/^.*\/src\//, 'src/'),
+    );
+
+    expect(files.length).toBeGreaterThan(5);
+    for (const file of files) {
+      expect(file).toMatch(/\.test\.tsx?$|^src\/test\/|\.d\.ts$/);
+    }
+    expect(files).toContain('src/test/setup.ts');
+    expect(files).toContain('src/tooling.test.ts');
+    expect(files).toContain('src/i18next.d.ts');
+    for (const appFile of ['src/main.tsx', 'src/routes.tsx', 'src/components/AppShell.tsx']) {
+      expect(files).not.toContain(appFile);
+    }
+  });
+
   it('the solution file references all three projects', () => {
     const read = ts.readConfigFile(resolve(root, 'tsconfig.json'), (path) =>
       ts.sys.readFile(path),
@@ -98,6 +119,7 @@ describe('Vite dev server configuration', () => {
     const module = (await import('../vite.config')) as { default: Record<string, unknown> };
     return module.default as {
       cacheDir: string;
+      test: { fsModuleCachePath?: string };
       server: {
         allowedHosts: string[];
         hmr?: unknown;
@@ -125,6 +147,18 @@ describe('Vite dev server configuration', () => {
     expect(config.server.fs.allow).toContain('/workspace/node_modules');
     expect(config.server.fs.allow.length).toBeGreaterThanOrEqual(2);
     expect(config.cacheDir).toBe('/workspace/node_modules/.vite');
+  });
+
+  it('keeps the Vitest module cache next to the dependencies in Docker', async () => {
+    const config = await loadConfig({ VITE_DEPS_DIR: '/workspace/node_modules' });
+
+    expect(config.test.fsModuleCachePath).toBe('/workspace/node_modules/.vitest-cache');
+  });
+
+  it('leaves the Vitest cache at its default outside Docker', async () => {
+    const config = await loadConfig({ VITE_DEPS_DIR: '' });
+
+    expect(config.test.fsModuleCachePath).toBeUndefined();
   });
 
   it('adds nothing extra to fs.allow outside Docker', async () => {
@@ -192,6 +226,26 @@ describe('focus ring tokens', () => {
     expect(focus.dark).toMatch(/^#[0-9a-f]{6}$/);
     expect(focus.light).not.toBe(focus.dark);
   });
+
+  it('is what the global :focus-visible rule draws, with a 2px offset', () => {
+    const rule = /:focus-visible\s*\{([^}]*)\}/.exec(
+      readFileSync(resolve(root, 'src/styles/index.css'), 'utf8'),
+    );
+
+    expect(rule?.[1]).toContain('outline: 2px solid var(--dm-color-focus)');
+    expect(rule?.[1]).toContain('outline-offset: 2px');
+  });
+
+  it.each(['canvas', 'surface', 'surface-muted'])(
+    'differs from the %s background in both themes',
+    (name) => {
+      const focus = token('focus');
+      const background = token(name);
+
+      expect(focus.light).not.toBe(background.light);
+      expect(focus.dark).not.toBe(background.dark);
+    },
+  );
 
   it('differs from the accent fill it surrounds, in both themes', () => {
     const focus = token('focus');
