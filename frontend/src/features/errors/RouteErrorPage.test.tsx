@@ -145,9 +145,18 @@ describe('RouteErrorPage when the shell itself fails', () => {
 });
 
 describe('route table', () => {
-  it('wires an error element at both the shell and the page level', () => {
+  // `standalone` makes the page render its own <main>: right only for the shell level.
+  // Swapped, a page error would nest a second <main> and a shell error would lose it.
+  function standaloneOf(element: unknown): unknown {
+    return (element as { props: { standalone?: boolean } }).props.standalone;
+  }
+
+  it('uses the standalone error page for the shell and the in-shell one for pages', () => {
     const shell = routes[0];
+    const page = shell?.children?.[0];
     expect(shell?.errorElement).toBeDefined();
-    expect(shell?.children?.[0]?.errorElement).toBeDefined();
+    expect(page?.errorElement).toBeDefined();
+    expect(standaloneOf(shell?.errorElement)).toBe(true);
+    expect(standaloneOf(page?.errorElement)).toBeFalsy();
   });
 });

@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import en from '../locales/en/common.json';
 import pl from '../locales/pl/common.json';
@@ -169,23 +169,54 @@ describe('cross-tab language sync', () => {
 });
 
 describe('initial language', () => {
+  // vi.resetModules() re-evaluates ./i18n, but i18next itself is externalised, so the
+  // re-imported default export is the SAME shared instance: each import re-initialises it
+  // and adds another `languageChanged` handler and window `storage` listener. Track what
+  // the import adds and remove it afterwards so later tests see exactly one of each.
+  const addedStorageListeners: EventListenerOrEventListenerObject[] = [];
+  const addedLanguageHandlers: Parameters<typeof i18n.on>[1][] = [];
+
+  beforeEach(() => {
+    const addListener = window.addEventListener.bind(window);
+    vi.spyOn(window, 'addEventListener').mockImplementation(
+      (type: string, listener: EventListenerOrEventListenerObject, options?: unknown) => {
+        if (type === 'storage') addedStorageListeners.push(listener);
+        addListener(type, listener, options as AddEventListenerOptions);
+      },
+    );
+    const on = i18n.on.bind(i18n);
+    vi.spyOn(i18n, 'on').mockImplementation((event, handler) => {
+      addedLanguageHandlers.push(handler);
+      return on(event, handler);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const listener of addedStorageListeners.splice(0)) {
+      window.removeEventListener('storage', listener);
+    }
+    for (const handler of addedLanguageHandlers.splice(0)) {
+      i18n.off('languageChanged', handler);
+    }
+  });
+
   it('is read from storage when the user chose one earlier', async () => {
     window.localStorage.setItem('dm.language', 'en');
     vi.resetModules();
 
-    const fresh = (await import('./i18n')).default;
+    const reloaded = (await import('./i18n')).default;
 
-    expect(fresh.resolvedLanguage).toBe('en');
+    expect(reloaded.resolvedLanguage).toBe('en');
     expect(document.documentElement.lang).toBe('en');
-    document.documentElement.lang = 'pl'; // the fresh module instance is not the shared one
   });
 
   it('ignores an invalid stored value', async () => {
     window.localStorage.setItem('dm.language', 'klingon');
     vi.resetModules();
 
-    const fresh = (await import('./i18n')).default;
+    const reloaded = (await import('./i18n')).default;
 
-    expect(fresh.resolvedLanguage).toBe('pl');
+    expect(reloaded.resolvedLanguage).toBe('pl');
   });
 });

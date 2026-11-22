@@ -1,11 +1,10 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { RouteErrorPage } from '../features/errors/RouteErrorPage';
 import { changeLanguage } from '../lib/i18n';
-import { setThemePreference } from '../lib/theme';
 import { routes } from '../routes';
 import { AppShell } from './AppShell';
 import { PageHeading } from './PageHeading';
@@ -17,13 +16,11 @@ function renderAt(path = '/') {
 
 beforeEach(() => {
   window.localStorage.clear();
-  setThemePreference('system');
 });
 
 afterEach(async () => {
   await changeLanguage('pl');
   window.localStorage.clear();
-  setThemePreference('system');
 });
 
 describe('skip link', () => {
@@ -326,11 +323,13 @@ describe('focus management details', () => {
       outside.tabIndex = -1;
       outside.textContent = 'Outside';
       document.body.append(outside);
+      onTestFinished(() => {
+        outside.remove();
+      });
 
       await act(() => router.navigate('/headless'));
 
       expect(document.activeElement).toBe(screen.getByRole('main'));
-      outside.remove();
     });
   });
 
