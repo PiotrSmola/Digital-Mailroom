@@ -26,6 +26,7 @@ $script:RequiredSecretKeys = @('POSTGRES_PASSWORD', 'RABBITMQ_PASSWORD', 'JWT_SE
 
 # Regex matching the line that assigns KEY, the way Compose reads .env files: optional
 # leading whitespace and `export`, optional spaces around `=`. Group 2 is the raw value.
+# Keys are case-sensitive, as in bash and Compose: match with -cmatch, never -match.
 function Get-EnvKeyPattern([string]$Key) {
     return ('^\s*(export\s+)?' + [regex]::Escape($Key) + '\s*=(.*)$')
 }
@@ -35,7 +36,7 @@ function Test-EnvKey([string]$Key) {
     if (-not (Test-Path -LiteralPath $script:EnvPath)) { return $false }
     $pattern = Get-EnvKeyPattern $Key
     foreach ($line in [System.IO.File]::ReadAllLines($script:EnvPath)) {
-        if ($line -match $pattern) { return $true }
+        if ($line -cmatch $pattern) { return $true }
     }
     return $false
 }
@@ -66,7 +67,7 @@ function Get-EnvValue([string]$Key, [string]$Default = '') {
     if (Test-Path -LiteralPath $script:EnvPath) {
         $pattern = Get-EnvKeyPattern $Key
         foreach ($line in [System.IO.File]::ReadAllLines($script:EnvPath)) {
-            if ($line -match $pattern) {
+            if ($line -cmatch $pattern) {
                 $value = ConvertFrom-EnvValue $Matches[2]
             }
         }
