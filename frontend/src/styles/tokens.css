@@ -30,14 +30,12 @@
   --dm-color-on-accent: light-dark(#ffffff, #0c1a2e);
   --dm-color-accent-subtle: light-dark(#e8f0fa, #1c2a3d);
   /*
-   * Focus ring: deliberately not the accent, so a focused accent-filled control (skip
-   * link, selected segment) shows a ring that is clearly separate from its fill.
-   * Light: >= 18:1 on canvas/surface/surface-muted and 3.26:1 against the accent fill.
-   * Dark: >= 14:1 on the dark backgrounds; against the light-blue accent no colour can
-   * also reach 3:1 on dark backgrounds, so the 2px outline offset (background-coloured
-   * gap) separates ring and fill there (white vs accent: 2.27:1).
+   * Focus ring: the accent hue, one step further from the background than the accent
+   * itself (a deeper blue in light, a paler blue in dark). It is always drawn with a
+   * 2px offset, so a background-coloured gap separates it from an accent-filled control
+   * (skip link, selected segment, primary button).
    */
-  --dm-color-focus: light-dark(#000000, #ffffff);
+  --dm-color-focus: light-dark(#163f73, #c6dcff);
 
   /* Status (always paired with an icon and text, never colour alone) */
   --dm-color-success: light-dark(#1d6b3a, #5cc98a);

@@ -47,7 +47,8 @@ void i18n.use(initReactI18next).init({
 
 // Follow a language switch made in another tab (the storage event only fires there).
 window.addEventListener('storage', (event) => {
-  if (event.key !== LANGUAGE_STORAGE_KEY) return;
+  // key === null: localStorage.clear() in another tab, i.e. back to the default.
+  if (event.key !== null && event.key !== LANGUAGE_STORAGE_KEY) return;
   const language = isLanguage(event.newValue) ? event.newValue : DEFAULT_LANGUAGE;
   if (language !== i18n.resolvedLanguage) void i18n.changeLanguage(language);
 });

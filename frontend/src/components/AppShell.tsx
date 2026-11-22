@@ -9,12 +9,13 @@ import { MAIN_CONTENT_ID } from './layout';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
 /**
- * After client-side navigation, move focus to <main> so keyboard and screen-reader users
- * start at the new content instead of on the link they activated. The initial page load
- * keeps the browser's default focus (comparing paths also survives StrictMode's double
- * effect run).
+ * After client-side navigation, move focus to the new page's <h1> (see PageHeading), so
+ * screen readers announce the page and keyboard users continue from its top. Falls back
+ * to <main> when a view has no focusable heading. Only path changes count (not query or
+ * hash), and the initial page load keeps the browser's default focus; comparing paths
+ * also survives StrictMode's double effect run.
  */
-function useFocusMainOnNavigation() {
+function useFocusPageOnNavigation() {
   const { pathname } = useLocation();
   const mainRef = useRef<HTMLElement>(null);
   const previousPathname = useRef(pathname);
@@ -22,7 +23,10 @@ function useFocusMainOnNavigation() {
   useEffect(() => {
     if (previousPathname.current === pathname) return;
     previousPathname.current = pathname;
-    mainRef.current?.focus({ preventScroll: true });
+    const main = mainRef.current;
+    if (!main) return;
+    const heading = main.querySelector<HTMLElement>('h1[tabindex="-1"]');
+    (heading ?? main).focus({ preventScroll: true });
   }, [pathname]);
 
   return mainRef;
@@ -30,7 +34,7 @@ function useFocusMainOnNavigation() {
 
 export function AppShell() {
   const { t } = useTranslation();
-  const mainRef = useFocusMainOnNavigation();
+  const mainRef = useFocusPageOnNavigation();
 
   return (
     <div className="flex min-h-dvh flex-col">

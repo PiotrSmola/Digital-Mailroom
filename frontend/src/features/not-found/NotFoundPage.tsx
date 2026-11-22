@@ -2,6 +2,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
+import { PageHeading } from '../../components/PageHeading';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 export function NotFoundPage() {
@@ -11,9 +12,7 @@ export function NotFoundPage() {
   return (
     <section aria-labelledby="not-found-heading" className="flex max-w-prose flex-col gap-3">
       <p className="font-mono text-sm text-fg-muted">404</p>
-      <h1 id="not-found-heading" className="text-2xl font-semibold tracking-tight text-fg">
-        {t('notFound.title')}
-      </h1>
+      <PageHeading id="not-found-heading">{t('notFound.title')}</PageHeading>
       <p className="text-fg-muted">{t('notFound.body')}</p>
       <p>
         <Link

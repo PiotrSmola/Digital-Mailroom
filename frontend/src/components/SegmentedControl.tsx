@@ -35,7 +35,8 @@ export function SegmentedControl<T extends string>({
   return (
     <fieldset className="m-0 min-w-0 border-0 p-0">
       <legend className="sr-only">{legend}</legend>
-      <div className="inline-flex rounded-md border border-border-strong bg-surface p-0.5">
+      {/* p-1: room for the 2px-offset focus ring inside the frame, clear of its border. */}
+      <div className="inline-flex rounded-md border border-border-strong bg-surface p-1">
         {options.map((option) => {
           const Icon = option.icon;
           const checked = option.value === value;
@@ -45,17 +46,23 @@ export function SegmentedControl<T extends string>({
               lang={option.lang}
               className={[
                 'relative inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center',
-                'gap-1.5 rounded-sm px-2.5 text-sm font-medium transition-colors select-none',
+                // Only colours transition: a transitioning outline would fade the focus
+                // ring in from the text colour.
+                'gap-1.5 rounded-sm px-2.5 text-sm font-medium select-none',
+                'transition-[background-color,color]',
                 'has-focus-visible:outline-2 has-focus-visible:outline-offset-2',
                 'has-focus-visible:z-10 has-focus-visible:outline-focus',
                 // In forced-colors mode (Windows contrast themes) backgrounds are replaced
                 // by system colours, which would hide the selection: paint the checked
-                // option with the system Highlight pair instead.
+                // option with the system Highlight pair instead. That needs
+                // forced-color-adjust: none, which would also keep the authored ring
+                // colour, so the ring is set to a system colour explicitly.
                 checked
                   ? [
                       'bg-accent text-on-accent',
                       'forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]',
                       'forced-colors:forced-color-adjust-none',
+                      'forced-colors:has-focus-visible:outline-[CanvasText]',
                     ].join(' ')
                   : 'text-fg-muted hover:bg-surface-muted hover:text-fg',
               ].join(' ')}
