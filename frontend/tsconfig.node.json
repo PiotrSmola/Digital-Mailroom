@@ -1,0 +1,9 @@
+{
+  // Build tooling that runs in Node.js (vite.config.ts): Node.js types, no DOM.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"]
+  },
+  "include": ["vite.config.ts"]
+}

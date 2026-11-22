@@ -11,7 +11,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint . --max-warnings 0",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "npm run --silent typecheck:app && npm run --silent typecheck:test && npm run --silent typecheck:node",
+    "typecheck:app": "tsc -p tsconfig.app.json",
+    "typecheck:test": "tsc -p tsconfig.test.json",
+    "typecheck:node": "tsc -p tsconfig.node.json",
     "test": "vitest run"
   },
   "dependencies": {

@@ -20,7 +20,9 @@ step() {
 }
 
 step "eslint" npm run --silent lint
-step "tsc --noEmit" npm run --silent typecheck
+step "tsc (app: browser code, no Node types)" npm run --silent typecheck:app
+step "tsc (tests)" npm run --silent typecheck:test
+step "tsc (node: vite.config.ts)" npm run --silent typecheck:node
 step "vitest run" npm run --silent test
 
 echo ""
