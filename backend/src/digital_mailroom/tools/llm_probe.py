@@ -1,13 +1,14 @@
 """Check, from inside a container, whether the local language-model servers are reachable.
 
-Used by `scripts/doctor`. It reads the same environment variables as the application, so
-it tests exactly the URLs the pipeline will use. It does not need database or broker
-credentials.
+Used by `scripts/doctor` and `scripts/setup`. It reads the same environment variables as
+the application, so it tests exactly the URLs the pipeline will use. It does not need
+database or broker credentials.
 
 Exit code: 1 when the provider selected by LLM_PROVIDER is unreachable, otherwise 0.
 Unreachable servers that are not selected are only reported as warnings.
 """
 
+import argparse
 import json
 import os
 import socket
@@ -82,30 +83,42 @@ def probe(url: str, list_key: str) -> ProbeResult:
     return ProbeResult(True, f"reachable, {count} model(s) available")
 
 
-def main() -> int:
-    provider = os.environ.get("LLM_PROVIDER", "fake").strip().lower()
-    lmstudio_url = _setting("lmstudio_base_url")
-    ollama_url = _setting("ollama_base_url")
+PROVIDERS = ("lmstudio", "ollama")
+LABELS = {"lmstudio": "LM Studio", "ollama": "Ollama"}
+HINTS = {
+    "lmstudio": (
+        "start the server in LM Studio (Developer tab) and enable "
+        "'Serve on Local Network' so containers can reach it"
+    ),
+    "ollama": (
+        "on the host, start Ollama listening on all interfaces (OLLAMA_HOST=0.0.0.0) so "
+        "containers can reach it; or run it in Docker with "
+        "'docker compose --profile ollama up -d ollama' and set "
+        "OLLAMA_BASE_URL=http://ollama:11434/v1"
+    ),
+}
 
-    checks = {
-        "lmstudio": ("LM Studio", f"{lmstudio_url}/models", "data"),
-        "ollama": ("Ollama", f"{ollama_url}/api/tags", "models"),
-    }
-    hints = {
-        "lmstudio": (
-            "start the server in LM Studio (Developer tab) and enable "
-            "'Serve on Local Network' so containers can reach it"
-        ),
-        "ollama": (
-            "start Ollama on the host, or run it in Docker with "
-            "'docker compose --profile ollama up -d' and set OLLAMA_BASE_URL=http://ollama:11434"
-        ),
-    }
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Check LM Studio / Ollama reachability.")
+    parser.add_argument(
+        "--only",
+        choices=PROVIDERS,
+        action="append",
+        help="check only this provider (repeatable); default: all",
+    )
+    args = parser.parse_args(argv)
+    selected_providers: tuple[str, ...] = tuple(args.only) if args.only else PROVIDERS
+
+    provider = os.environ.get("LLM_PROVIDER", "fake").strip().lower()
+    # Both base URLs are OpenAI-compatible (they end in /v1), so /models lists the models.
+    urls = {key: f"{_setting(f'{key}_base_url')}/models" for key in selected_providers}
 
     failed = False
     print(f"LLM_PROVIDER={provider}")
-    for key, (label, url, list_key) in checks.items():
-        result = probe(url, list_key)
+    for key in selected_providers:
+        label, url = LABELS[key], urls[key]
+        result = probe(url, "data")
         selected = key == provider
         if result.reachable:
             level = "OK"
@@ -116,8 +129,8 @@ def main() -> int:
             level = "WARN"
         print(f"{level:<4}  {label} at {url}: {result.detail}")
         if not result.reachable:
-            print(f"      hint: {hints[key]}")
-    if provider == "fake":
+            print(f"      hint: {HINTS[key]}")
+    if provider == "fake" and not args.only:
         print("      note: LLM_PROVIDER=fake needs no model server; warnings are informational")
     return 1 if failed else 0
 

@@ -46,10 +46,11 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr
     webhook_hmac_secret: SecretStr
 
-    # Language model
+    # Language model. Both base URLs are OpenAI-compatible endpoints including the /v1
+    # suffix, so one OpenAI client works for either provider.
     llm_provider: LlmProvider = "fake"
     lmstudio_base_url: str = "http://host.docker.internal:1234/v1"
-    ollama_base_url: str = "http://host.docker.internal:11434"
+    ollama_base_url: str = "http://host.docker.internal:11434/v1"
     llm_text_model: str = "google/gemma-4-12b-qat"
     llm_vision_model: str = "google/gemma-4-12b-qat"
 
