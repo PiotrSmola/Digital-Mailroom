@@ -1,0 +1,51 @@
+# Development overlay: live reload for backend and frontend.
+#
+#   docker compose -f compose.yaml -f compose.dev.yaml up --build     (or scripts/dev)
+#
+# Source code is bind-mounted from the host; dependencies are not:
+#   - backend: the virtual environment is in /opt/venv inside the image, outside the mount;
+#     the entrypoint runs `uv sync` when pyproject.toml or uv.lock changed.
+#   - frontend: node_modules is the named volume `web_node_modules` at
+#     /workspace/node_modules, outside the mount; the entrypoint runs `npm ci` when
+#     package-lock.json changed.
+# Bind mounts from Windows do not deliver file-change events, so both watchers poll.
+# Dev images get their own names, so they never replace the production-like images.
+
+x-backend-dev: &backend-dev
+  image: ${COMPOSE_PROJECT_NAME}-backend-dev
+  build:
+    context: ./backend
+    target: dev
+  volumes:
+    - ./backend:/app
+
+services:
+  migrate:
+    <<: *backend-dev
+
+  seed:
+    <<: *backend-dev
+
+  api:
+    <<: *backend-dev
+    volumes:
+      - ./backend:/app
+      - data:/data
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+
+  web:
+    image: ${COMPOSE_PROJECT_NAME}-web-dev
+    build:
+      context: ./frontend
+      target: dev
+    environment:
+      VITE_API_PROXY_TARGET: http://api:8000
+      VITE_USE_POLLING: "true"
+      VITE_HMR_CLIENT_PORT: ${WEB_PORT:-8080}
+    volumes:
+      - ./frontend:/workspace/app
+      - web_node_modules:/workspace/node_modules
+
+volumes:
+  web_node_modules:

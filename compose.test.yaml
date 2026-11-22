@@ -1,0 +1,79 @@
+# Quality gate in containers: throwaway PostgreSQL and RabbitMQ (in memory) plus one-shot
+# runners for the backend and frontend checks. Self-contained: use it on its own.
+#
+#   scripts/check            (recommended: builds, runs both suites, always tears down)
+#
+#   docker compose -f compose.test.yaml run --rm tests
+#   docker compose -f compose.test.yaml run --rm web-tests
+#   docker compose -f compose.test.yaml down -v
+#
+# It has its own project name and fixed throwaway credentials, so it never touches the
+# volumes of the dev or production-like stack. scripts/check passes `-p <project>-test`
+# explicitly, so a COMPOSE_PROJECT_NAME in .env cannot redirect it to another stack.
+name: digital-mailroom-test
+
+x-test-healthcheck-timing: &test-healthcheck-timing
+  interval: 5s
+  timeout: 5s
+  retries: 20
+  start_period: 30s
+  start_interval: 1s
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_DB: mailroom_test
+      POSTGRES_USER: mailroom_test
+      POSTGRES_PASSWORD: mailroom_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailroom_test -d mailroom_test"]
+      <<: *test-healthcheck-timing
+
+  rabbitmq:
+    image: rabbitmq:4.4-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: mailroom_test
+      RABBITMQ_DEFAULT_PASS: mailroom_test
+    tmpfs:
+      - /var/lib/rabbitmq:uid=100,gid=101,mode=0700
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      <<: *test-healthcheck-timing
+
+  # Backend: ruff, ruff format --check, mypy, migrations, pytest.
+  tests:
+    build:
+      context: ./backend
+      target: dev
+    command: ["sh", "docker/check.sh"]
+    environment:
+      LOG_LEVEL: WARNING
+      DATA_DIR: /tmp/data
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: mailroom_test
+      POSTGRES_USER: mailroom_test
+      POSTGRES_PASSWORD: mailroom_test
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: mailroom_test
+      RABBITMQ_PASSWORD: mailroom_test
+      JWT_SECRET: test-jwt-secret-not-for-production-0123456789
+      WEBHOOK_HMAC_SECRET: test-webhook-secret-not-for-production-0123456789
+      DEMO_USER_PASSWORD: test-demo-password
+      LLM_PROVIDER: fake
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # Frontend: eslint, tsc --noEmit, vitest.
+  web-tests:
+    build:
+      context: ./frontend
+      target: dev
+    command: ["sh", "docker/check.sh"]
