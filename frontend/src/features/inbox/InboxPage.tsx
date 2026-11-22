@@ -10,7 +10,7 @@ export function InboxPage() {
 
   return (
     <section aria-labelledby="inbox-heading" className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1">
+      <header className="flex flex-col gap-2">
         <PageHeading id="inbox-heading">{t('inbox.title')}</PageHeading>
         <p className="text-fg-muted">{t('inbox.description')}</p>
       </header>
