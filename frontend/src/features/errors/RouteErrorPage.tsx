@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useRouteError } from 'react-router';
 
 import { MAIN_CONTENT_ID } from '../../components/layout';
+import { PageHeading } from '../../components/PageHeading';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 interface RouteErrorPageProps {
@@ -29,20 +30,19 @@ export function RouteErrorPage({ standalone = false }: RouteErrorPageProps) {
     <section
       aria-labelledby="route-error-heading"
       className="flex max-w-prose flex-col gap-3"
-      role="alert"
     >
       <TriangleAlert aria-hidden="true" className="size-8 text-danger" />
-      <h1 id="route-error-heading" className="text-2xl font-semibold tracking-tight text-fg">
-        {t('error.title')}
-      </h1>
+      <PageHeading id="route-error-heading">{t('error.title')}</PageHeading>
       <p className="text-fg-muted">{t('error.body')}</p>
       <div className="flex flex-wrap items-center gap-3">
+        {/* The transparent border shows as the button outline in forced-colours mode,
+            where the accent fill is removed. */}
         <button
           type="button"
           onClick={() => {
             window.location.reload();
           }}
-          className="inline-flex min-h-11 items-center gap-2 rounded-md bg-accent px-4 font-medium text-on-accent hover:bg-accent-hover"
+          className="inline-flex min-h-11 items-center gap-2 rounded-md border border-transparent bg-accent px-4 font-medium text-on-accent hover:bg-accent-hover"
         >
           <RotateCw aria-hidden="true" className="size-4" />
           {t('error.reload')}

@@ -1,6 +1,7 @@
 import { Inbox } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { PageHeading } from '../../components/PageHeading';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 export function InboxPage() {
@@ -10,9 +11,7 @@ export function InboxPage() {
   return (
     <section aria-labelledby="inbox-heading" className="flex flex-col gap-6">
       <header className="flex flex-col gap-1">
-        <h1 id="inbox-heading" className="text-2xl font-semibold tracking-tight text-fg">
-          {t('inbox.title')}
-        </h1>
+        <PageHeading id="inbox-heading">{t('inbox.title')}</PageHeading>
         <p className="text-fg-muted">{t('inbox.description')}</p>
       </header>
 

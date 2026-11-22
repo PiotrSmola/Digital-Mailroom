@@ -76,7 +76,8 @@ export function initTheme(): () => void {
     }
   };
   const onStorage = (event: StorageEvent): void => {
-    if (event.key !== THEME_STORAGE_KEY) return;
+    // key === null: localStorage.clear() in another tab, i.e. back to the default.
+    if (event.key !== null && event.key !== THEME_STORAGE_KEY) return;
     currentPreference = isThemePreference(event.newValue) ? event.newValue : 'system';
     applyTheme(resolveTheme(currentPreference));
     emit();
