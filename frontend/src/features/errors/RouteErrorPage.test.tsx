@@ -1,0 +1,122 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { AppShell } from '../../components/AppShell';
+import { changeLanguage } from '../../lib/i18n';
+import { routes } from '../../routes';
+import { RouteErrorPage } from './RouteErrorPage';
+
+function Broken(): never {
+  throw new Error('render failure');
+}
+
+let consoleError: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('RouteErrorPage inside the shell', () => {
+  function renderBrokenPage() {
+    const router = createMemoryRouter([
+      {
+        element: <AppShell />,
+        errorElement: <RouteErrorPage standalone />,
+        children: [
+          { errorElement: <RouteErrorPage />, children: [{ index: true, element: <Broken /> }] },
+        ],
+      },
+    ]);
+    return render(<RouterProvider router={router} />);
+  }
+
+  it('keeps the header, skip link and a single <main> landmark', async () => {
+    renderBrokenPage();
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Coś poszło nie tak' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(screen.getByRole('banner')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Przejdź do treści' })).toBeInTheDocument();
+  });
+
+  it('is announced as an alert and does not expose the technical message', async () => {
+    renderBrokenPage();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveAccessibleName('Coś poszło nie tak');
+    expect(screen.queryByText(/render failure/)).not.toBeInTheDocument();
+  });
+
+  it('logs the underlying error for developers', async () => {
+    renderBrokenPage();
+    await screen.findByRole('alert');
+
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'render failure' }),
+    );
+  });
+
+  it('sets a translated document title', async () => {
+    renderBrokenPage();
+    await screen.findByRole('alert');
+
+    expect(document.title).toBe('Coś poszło nie tak · Digital Mailroom');
+  });
+
+  it('is translated to English', async () => {
+    await changeLanguage('en');
+    renderBrokenPage();
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Something went wrong' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload the page' })).toBeInTheDocument();
+    expect(document.title).toBe('Something went wrong · Digital Mailroom');
+  });
+
+  it('offers a full reload and a full-page link home', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload });
+    const user = userEvent.setup();
+    renderBrokenPage();
+
+    await user.click(await screen.findByRole('button', { name: 'Odśwież stronę' }));
+    expect(reload).toHaveBeenCalledOnce();
+
+    const home = screen.getByRole('link', { name: 'Wróć do skrzynki' });
+    expect(home).toHaveAttribute('href', '/');
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('RouteErrorPage when the shell itself fails', () => {
+  it('renders its own <main> with the skip-link target id', async () => {
+    function BrokenShell(): never {
+      throw new Error('shell failure');
+    }
+    const router = createMemoryRouter([
+      { element: <BrokenShell />, errorElement: <RouteErrorPage standalone />, children: [] },
+    ]);
+    render(<RouterProvider router={router} />);
+
+    const main = await screen.findByRole('main');
+    expect(main).toHaveAttribute('id', 'main-content');
+    expect(screen.getByRole('heading', { level: 1, name: 'Coś poszło nie tak' })).toBeVisible();
+  });
+});
+
+describe('route table', () => {
+  it('wires an error element at both the shell and the page level', () => {
+    const shell = routes[0];
+    expect(shell?.errorElement).toBeDefined();
+    expect(shell?.children?.[0]?.errorElement).toBeDefined();
+  });
+});
