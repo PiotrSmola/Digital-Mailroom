@@ -181,6 +181,42 @@ describe('theme preference', () => {
   });
 });
 
+describe('cross-tab clear (storage event without a key)', () => {
+  it('resets an explicit choice to system when another tab runs localStorage.clear()', async () => {
+    const theme = await freshTheme();
+    theme.initTheme();
+    theme.setThemePreference('dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    window.localStorage.clear();
+    window.dispatchEvent(new StorageEvent('storage', { key: null, newValue: null }));
+
+    expect(theme.getThemePreference()).toBe('system');
+    expect(document.documentElement.dataset.theme).toBe('light');
+  });
+
+  it('follows the OS again after the clear', async () => {
+    const theme = await freshTheme();
+    theme.initTheme();
+    theme.setThemePreference('light');
+
+    window.dispatchEvent(new StorageEvent('storage', { key: null, newValue: null }));
+    setOsDark(true);
+
+    expect(document.documentElement.dataset.theme).toBe('dark');
+  });
+
+  it('still ignores events for unrelated keys', async () => {
+    const theme = await freshTheme();
+    theme.initTheme();
+    theme.setThemePreference('dark');
+
+    window.dispatchEvent(new StorageEvent('storage', { key: 'other', newValue: null }));
+
+    expect(theme.getThemePreference()).toBe('dark');
+  });
+});
+
 describe('inline script in index.html', () => {
   const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';

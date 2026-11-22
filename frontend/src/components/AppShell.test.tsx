@@ -8,6 +8,7 @@ import { changeLanguage } from '../lib/i18n';
 import { setThemePreference } from '../lib/theme';
 import { routes } from '../routes';
 import { AppShell } from './AppShell';
+import { PageHeading } from './PageHeading';
 
 function renderAt(path = '/') {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
@@ -245,6 +246,92 @@ describe('focus management details', () => {
 
     await act(() => router.navigate('/b'));
     expect(document.activeElement).toBe(pageHeading());
+  });
+
+  describe('heading target', () => {
+    function renderCustom(initial: string) {
+      const router = createMemoryRouter(
+        [
+          {
+            element: <AppShell />,
+            children: [
+              { index: true, element: <PageHeading id="home-heading">Home</PageHeading> },
+              { path: 'page', element: <PageHeading id="page-heading">Page</PageHeading> },
+              { path: 'plain', element: <h1>Plain heading</h1> },
+              { path: 'headless', element: <p>No heading at all</p> },
+            ],
+          },
+        ],
+        { initialEntries: [initial] },
+      );
+      render(<RouterProvider router={router} />);
+      return router;
+    }
+
+    it('focuses the h1 that PageHeading rendered', async () => {
+      const router = renderCustom('/');
+      await screen.findByRole('heading', { level: 1, name: 'Home' });
+
+      await act(() => router.navigate('/page'));
+
+      const heading = screen.getByRole('heading', { level: 1, name: 'Page' });
+      expect(heading).toHaveAttribute('tabindex', '-1');
+      expect(document.activeElement).toBe(heading);
+    });
+
+    it('does not focus the heading on the initial load, even when it starts on a view', async () => {
+      renderCustom('/page');
+      await screen.findByRole('heading', { level: 1, name: 'Page' });
+
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('does not pull focus back to the heading on query or hash changes', async () => {
+      const user = userEvent.setup();
+      const router = renderCustom('/');
+      await screen.findByRole('heading', { level: 1, name: 'Home' });
+      await act(() => router.navigate('/page'));
+      await user.click(screen.getByRole('radio', { name: 'Ciemny' }));
+      const radio = document.activeElement;
+      expect(radio).not.toBe(screen.getByRole('heading', { level: 1 }));
+
+      await act(() => router.navigate('/page?tab=2'));
+      await act(() => router.navigate('/page?tab=2#section'));
+
+      expect(document.activeElement).toBe(radio);
+    });
+
+    it('falls back to <main> when the view has an h1 that is not focusable', async () => {
+      const router = renderCustom('/');
+      await screen.findByRole('heading', { level: 1, name: 'Home' });
+
+      await act(() => router.navigate('/plain'));
+
+      expect(document.activeElement).toBe(screen.getByRole('main'));
+    });
+
+    it('falls back to <main> when the view has no heading at all', async () => {
+      const router = renderCustom('/');
+      await screen.findByRole('heading', { level: 1, name: 'Home' });
+
+      await act(() => router.navigate('/headless'));
+
+      expect(document.activeElement).toBe(screen.getByRole('main'));
+    });
+
+    it('ignores a focusable h1 outside <main>', async () => {
+      const router = renderCustom('/');
+      await screen.findByRole('heading', { level: 1, name: 'Home' });
+      const outside = document.createElement('h1');
+      outside.tabIndex = -1;
+      outside.textContent = 'Outside';
+      document.body.append(outside);
+
+      await act(() => router.navigate('/headless'));
+
+      expect(document.activeElement).toBe(screen.getByRole('main'));
+      outside.remove();
+    });
   });
 
   it('keeps <main> programmatically focusable but not in the tab order', async () => {

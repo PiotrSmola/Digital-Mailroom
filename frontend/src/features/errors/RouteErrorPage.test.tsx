@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -56,6 +56,34 @@ describe('RouteErrorPage inside the shell', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(heading.closest('section')).toHaveAttribute('aria-labelledby', heading.id);
     expect(screen.queryByText(/render failure/)).not.toBeInTheDocument();
+  });
+
+  it('gives the reload button a transparent border so it keeps an outline in forced colours', async () => {
+    renderBrokenPage();
+
+    const button = await screen.findByRole('button', { name: 'Odśwież stronę' });
+
+    expect(button).toHaveClass('border', 'border-transparent');
+  });
+
+  it('focuses the error heading after navigating to a view that fails', async () => {
+    const router = createMemoryRouter([
+      {
+        element: <AppShell />,
+        errorElement: <RouteErrorPage standalone />,
+        children: [
+          { index: true, element: <p>start</p> },
+          { path: 'boom', element: <Broken />, errorElement: <RouteErrorPage /> },
+        ],
+      },
+    ]);
+    render(<RouterProvider router={router} />);
+    await screen.findByText('start');
+
+    await act(() => router.navigate('/boom'));
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Coś poszło nie tak' });
+    expect(document.activeElement).toBe(heading);
   });
 
   it('logs the underlying error for developers', async () => {
