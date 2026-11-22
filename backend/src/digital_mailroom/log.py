@@ -11,9 +11,14 @@ from http import HTTPStatus
 from typing import Any
 
 import structlog
+from structlog.tracebacks import ExceptionDictTransformer
 
 _QUIET_ACCESS_PATHS = frozenset({"/health"})
 _ACCESS_ARGS_LENGTH = 5
+
+_exception_renderer = structlog.processors.ExceptionRenderer(
+    ExceptionDictTransformer(show_locals=False)
+)
 
 
 class _HealthAccessFilter(logging.Filter):
@@ -58,7 +63,11 @@ def configure_logging(level: str = "INFO") -> None:
         foreign_pre_chain=shared_processors,
         processors=[
             structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-            structlog.processors.dict_tracebacks,
+            # Structured tracebacks for both structlog and standard-library records
+            # (uvicorn's "Exception in ASGI application" included). Frame locals are never
+            # rendered: they can hold secrets such as the database password passed to
+            # asyncpg.connect().
+            _exception_renderer,
             structlog.processors.JSONRenderer(ensure_ascii=False),
         ],
     )

@@ -14,6 +14,7 @@ from digital_mailroom.api.rest import api_router
 from digital_mailroom.config import Settings, get_settings
 from digital_mailroom.db.session import create_engine
 from digital_mailroom.log import configure_logging, get_logger
+from digital_mailroom.messaging.connection import BrokerConnection
 
 logger = get_logger(__name__)
 
@@ -26,12 +27,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(settings)
+        broker = BrokerConnection(settings.rabbitmq_url)
+        broker.start()  # connects (and reconnects) in the background
         app.state.settings = settings
         app.state.engine = engine
+        app.state.broker = broker
         logger.info("api_started", version=__version__, llm_provider=settings.llm_provider)
         try:
             yield
         finally:
+            await broker.close()
             await engine.dispose()
             logger.info("api_stopped")
 

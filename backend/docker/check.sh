@@ -21,7 +21,7 @@ step() {
 
 step "ruff check" ruff check .
 step "ruff format --check" ruff format --check .
-step "mypy" mypy
+step "mypy (src, tests, alembic)" mypy
 step "alembic upgrade head" alembic upgrade head
 step "alembic check (models match migrations)" alembic check
 step "pytest" pytest
