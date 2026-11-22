@@ -35,8 +35,9 @@ export function SegmentedControl<T extends string>({
   return (
     <fieldset className="m-0 min-w-0 border-0 p-0">
       <legend className="sr-only">{legend}</legend>
-      {/* p-1: room for the 2px-offset focus ring inside the frame, clear of its border. */}
-      <div className="inline-flex rounded-md border border-border-strong bg-surface p-1">
+      {/* p-1.5: the 2px-offset, 2px-wide focus ring sits inside the frame with a 2px strip
+          of background left before the frame border. gap-1 keeps segments apart. */}
+      <div className="inline-flex gap-1 rounded-md border border-border-strong bg-surface p-1.5">
         {options.map((option) => {
           const Icon = option.icon;
           const checked = option.value === value;

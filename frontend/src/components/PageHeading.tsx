@@ -16,7 +16,10 @@ export function PageHeading({ id, children }: PageHeadingProps) {
     <h1
       id={id}
       tabIndex={-1}
-      className="w-fit max-w-full rounded-sm text-2xl font-semibold tracking-tight text-fg"
+      // px-1.5 with -mx-1.5 gives the focus ring room beside the text while the text stays
+      // aligned with the content below; offset 0 keeps the ring close above and below,
+      // clear of the next line.
+      className="-mx-1.5 w-fit max-w-full rounded-md px-1.5 text-2xl font-semibold tracking-tight text-fg focus-visible:outline-offset-0"
     >
       {children}
     </h1>
