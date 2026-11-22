@@ -100,12 +100,39 @@ foreach ($spec in @(@('WEB_PORT', '8080'), @('RABBITMQ_MANAGEMENT_PORT', '15672'
 
 Write-Section 'Language model (checked from inside a container)'
 Write-Info ('LLM_PROVIDER=' + (Get-EnvValue 'LLM_PROVIDER' 'fake') + ' in .env')
+$canProbe = $false
 if ($haveEnv -and $daemonUp) {
+    # Compose must be able to load the configuration first (all ${VAR:?} set).
+    $configOutput = @(& docker compose config --quiet 2>&1 | ForEach-Object { "$_" })
+    $configStatus = $LASTEXITCODE
+    $backendImage = "$project-backend"
+    if ($configStatus -ne 0) {
+        $lastLine = ''
+        if ($configOutput.Count -gt 0) { $lastLine = $configOutput[$configOutput.Count - 1] }
+        Write-Problem "Compose cannot load the configuration: $lastLine"
+        if (($configOutput -join ' ') -like '*is not set*') {
+            Write-Hint 'a required secret is missing or empty in .env; run scripts\setup.ps1 (it adds missing keys) or fill in the empty value'
+        } else {
+            Write-Hint 'check .env and compose.yaml'
+        }
+    } else {
+        & docker image inspect $backendImage *> $null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning2 "skipped: the backend image $backendImage is not built yet"
+            Write-Hint 'run scripts\setup.ps1 first (doctor does not build images)'
+        } else {
+            $canProbe = $true
+        }
+    }
+} else {
+    Write-Warning2 'skipped (needs .env and a running Docker daemon)'
+}
+if ($canProbe) {
     $probeOutput = @(& docker compose --progress quiet run --rm --no-deps -T api python -m digital_mailroom.tools.llm_probe)
     $probeStatus = $LASTEXITCODE
     if ($probeOutput.Count -eq 0 -and $probeStatus -ne 0) {
         Write-Problem "could not run the probe container (exit code $probeStatus)"
-        Write-Hint 'run scripts\setup.ps1 first so the backend image exists'
+        Write-Hint "see the error above; 'docker compose logs' may help"
     } else {
         foreach ($line in $probeOutput) {
             if ($line -like 'LLM_PROVIDER=*') { continue }
@@ -120,8 +147,6 @@ if ($haveEnv -and $daemonUp) {
         }
         if ($probeStatus -ne 0) { $script:Problems++ }
     }
-} else {
-    Write-Warning2 'skipped (needs .env and a running Docker daemon)'
 }
 
 Write-Section 'GPU'

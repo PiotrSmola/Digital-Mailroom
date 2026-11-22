@@ -11,7 +11,10 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
-SECRET_KEYS="POSTGRES_PASSWORD RABBITMQ_PASSWORD JWT_SECRET WEBHOOK_HMAC_SECRET DEMO_USER_PASSWORD"
+SECRET_KEYS=$REQUIRED_SECRET_KEYS
+# Set by suggest_llm_provider: 1 when the server answers on this machine.
+host_lmstudio=0
+host_ollama=0
 
 secret_length() {
     case $1 in
@@ -75,7 +78,7 @@ ensure_env_file() {
         line=${line%$'\r'}
         [[ $line =~ ^[A-Z0-9_]+= ]] || continue
         key=${line%%=*}
-        if ! grep -qE "^[[:space:]]*${key}=" .env; then
+        if ! env_has_key "$key"; then
             if [ "$added" -eq 0 ]; then
                 printf '\n# Added by scripts/setup on %s\n' "$(date -u +%Y-%m-%d)" >>.env
             fi
@@ -92,7 +95,7 @@ ensure_env_file() {
 }
 
 suggest_llm_provider() {
-    local current lmstudio=0 ollama=0
+    local current
     current=$(env_value LLM_PROVIDER fake)
     info ""
     info "Looking for a local language model on this machine"
@@ -100,23 +103,23 @@ suggest_llm_provider() {
         warn "curl is not available; skipping the check. Run scripts/doctor.sh later."
         return
     fi
-    if http_ok "http://localhost:1234/v1/models"; then
-        lmstudio=1
-        info "  LM Studio: found at http://localhost:1234"
+    if http_ok "http://127.0.0.1:1234/v1/models"; then
+        host_lmstudio=1
+        info "  LM Studio: found at http://127.0.0.1:1234"
     else
-        info "  LM Studio: not running (no answer on http://localhost:1234)"
+        info "  LM Studio: not running (no answer on http://127.0.0.1:1234)"
     fi
-    if http_ok "http://localhost:11434/api/tags"; then
-        ollama=1
-        info "  Ollama:    found at http://localhost:11434"
+    if http_ok "http://127.0.0.1:11434/v1/models"; then
+        host_ollama=1
+        info "  Ollama:    found at http://127.0.0.1:11434"
     else
-        info "  Ollama:    not running (no answer on http://localhost:11434)"
+        info "  Ollama:    not running (no answer on http://127.0.0.1:11434)"
     fi
 
     local suggestion=fake
-    if [ "$lmstudio" -eq 1 ]; then
+    if [ "$host_lmstudio" -eq 1 ]; then
         suggestion=lmstudio
-    elif [ "$ollama" -eq 1 ]; then
+    elif [ "$host_ollama" -eq 1 ]; then
         suggestion=ollama
     fi
     info "  LLM_PROVIDER in .env is '$current'."
@@ -136,6 +139,24 @@ start_stack() {
         docker compose ps --all
         fail "Inspect the logs with: docker compose logs <service>"
         exit 1
+    fi
+}
+
+# A model server that answers on this machine may still be unreachable from containers
+# (LM Studio without "Serve on Local Network", Ollama bound to 127.0.0.1). Check from
+# inside the api container and print the hint when that is the case.
+check_container_reach() {
+    local args=() output
+    [ "$host_lmstudio" -eq 1 ] && args+=(--only lmstudio)
+    [ "$host_ollama" -eq 1 ] && args+=(--only ollama)
+    [ "${#args[@]}" -gt 0 ] || return 0
+
+    info ""
+    info "Checking that the containers can reach the model server(s) found on this machine"
+    output=$(docker compose exec -T api python -m digital_mailroom.tools.llm_probe "${args[@]}" 2>&1 || true)
+    printf '%s\n' "$output" | sed '/^LLM_PROVIDER=/d'
+    if printf '%s\n' "$output" | grep -qE '^(WARN|FAIL)'; then
+        warn "A model server runs on this machine but the containers cannot reach it; see the hint above."
     fi
 }
 
@@ -165,4 +186,5 @@ require_docker
 ensure_env_file
 suggest_llm_provider
 start_stack
+check_container_reach
 print_summary

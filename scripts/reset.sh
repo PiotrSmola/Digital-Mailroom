@@ -32,13 +32,14 @@ if [ "$assume_yes" -ne 1 ]; then
     fi
 fi
 
-# `down` needs the variables that compose.yaml requires; without a .env (already deleted)
-# use placeholders, they are not used for anything when removing containers.
-if [ ! -f .env ]; then
-    for key in POSTGRES_PASSWORD RABBITMQ_PASSWORD JWT_SECRET WEBHOOK_HMAC_SECRET DEMO_USER_PASSWORD; do
+# `down` still interpolates compose.yaml, so every `${VAR:?}` must have a value. For each
+# required key that is missing or empty (no .env, a deleted line, `KEY=`), export a
+# placeholder; `down` never uses these values for anything.
+for key in $REQUIRED_SECRET_KEYS; do
+    if [ -z "${!key-}" ] && [ -z "$(env_value "$key")" ]; then
         export "$key=unused-during-reset"
-    done
-fi
+    fi
+done
 
 # Include the dev overlay and every profile, so their containers and volumes go too.
 docker compose -f compose.yaml -f compose.dev.yaml --profile '*' down --volumes --remove-orphans
