@@ -60,21 +60,29 @@ Run them as `bash scripts/<name>.sh` or `powershell -ExecutionPolicy Bypass -Fil
 
 `LLM_PROVIDER` in `.env` selects the model backend: `fake` (default), `lmstudio` or `ollama`.
 Restart the stack after changing it. (The setting is already read; the processing that uses the model
-is upcoming.)
+is upcoming.) `LMSTUDIO_BASE_URL` and `OLLAMA_BASE_URL` are OpenAI-compatible endpoints and end in
+`/v1`.
 
-- **Ollama in Docker:** `docker compose --profile ollama up -d ollama`, then set
-  `LLM_PROVIDER=ollama` and `OLLAMA_BASE_URL=http://ollama:11434`. The container uses an NVIDIA GPU
-  when Docker Desktop has GPU support.
-- **Ollama or LM Studio on the host:** containers reach the host as `host.docker.internal`.
-  `scripts/doctor` tells you whether that works.
+- **Ollama in Docker** (needs an NVIDIA GPU):
+  1. `docker compose --profile ollama up -d ollama`. The service reserves an NVIDIA GPU, so on a
+     machine without one (or without GPU support in Docker) this command fails. Use Ollama on the
+     host instead.
+  2. Download a model into the container's volume: `docker compose exec ollama ollama pull <model>`.
+  3. In `.env` set `LLM_PROVIDER=ollama`, `OLLAMA_BASE_URL=http://ollama:11434/v1`, and set
+     `LLM_TEXT_MODEL` / `LLM_VISION_MODEL` to Ollama model names (as shown by
+     `docker compose exec ollama ollama list`), not LM Studio identifiers.
+- **Ollama or LM Studio on the host:** containers reach the host as `host.docker.internal`. Both
+  must listen on more than `127.0.0.1`: in LM Studio enable "Serve on Local Network"; for Ollama set
+  `OLLAMA_HOST=0.0.0.0` before starting it. With Ollama, the model names rule above applies too.
+  `scripts/setup` and `scripts/doctor` check this from inside a container and print a hint.
 
 ### What cannot be automated
 
 - Installing Docker Desktop (and, on Windows, enabling WSL 2 when the installer asks for it).
 - Installing LM Studio or Ollama, downloading a model and starting its server. In LM Studio, start the
   server in the Developer tab and enable "Serve on Local Network", otherwise containers cannot reach it.
-- GPU support in Docker for the Ollama container: an NVIDIA driver on the host and GPU support enabled
-  in Docker Desktop.
+- GPU support in Docker for the Ollama container: an NVIDIA GPU, its driver on the host and GPU
+  support enabled in Docker Desktop.
 
 ## License
 
