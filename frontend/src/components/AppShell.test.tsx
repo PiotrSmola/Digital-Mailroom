@@ -1,11 +1,13 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { RouteErrorPage } from '../features/errors/RouteErrorPage';
 import { changeLanguage } from '../lib/i18n';
 import { setThemePreference } from '../lib/theme';
 import { routes } from '../routes';
+import { AppShell } from './AppShell';
 
 function renderAt(path = '/') {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
@@ -171,6 +173,48 @@ describe('not found route', () => {
     await screen.findByRole('heading', { level: 1 });
 
     expect(screen.getByRole('link', { name: 'Przejdź do treści' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Motyw' })).toBeInTheDocument();
+  });
+});
+
+describe('focus on navigation', () => {
+  it('leaves focus alone on the initial load', async () => {
+    renderAt();
+    await screen.findByRole('heading', { level: 1 });
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('moves focus to <main> after client-side navigation', async () => {
+    const user = userEvent.setup();
+    renderAt('/nope');
+    await user.click(await screen.findByRole('link', { name: 'Wróć do skrzynki' }));
+
+    await screen.findByRole('heading', { level: 1, name: 'Skrzynka' });
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  });
+});
+
+describe('route errors', () => {
+  function Broken(): never {
+    throw new Error('render failure');
+  }
+
+  it('shows a translated error page inside the shell instead of the router default', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const router = createMemoryRouter([
+      {
+        element: <AppShell />,
+        errorElement: <RouteErrorPage standalone />,
+        children: [{ errorElement: <RouteErrorPage />, children: [{ index: true, element: <Broken /> }] }],
+      },
+    ]);
+    render(<RouterProvider router={router} />);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Coś poszło nie tak' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Odśwież stronę' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Motyw' })).toBeInTheDocument();
   });
 });

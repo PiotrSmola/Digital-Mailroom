@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import en from '../locales/en/common.json';
 import pl from '../locales/pl/common.json';
@@ -66,6 +66,23 @@ describe('language handling', () => {
     expect(document.documentElement.lang).toBe('pl');
     expect(window.localStorage.getItem('dm.language')).toBe('pl');
     expect(i18n.t('inbox.title')).toBe('Skrzynka');
+  });
+
+  it('does not persist the language unless the user picks one', async () => {
+    await i18n.changeLanguage('pl'); // what initialisation and test resets do
+
+    expect(window.localStorage.getItem('dm.language')).toBeNull();
+  });
+
+  it('follows a language switch made in another tab', async () => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'dm.language', newValue: 'en' }));
+    await vi.waitFor(() => {
+      expect(i18n.resolvedLanguage).toBe('en');
+    });
+
+    expect(document.documentElement.lang).toBe('en');
+    // The other tab already stored it; this tab only follows.
+    expect(window.localStorage.getItem('dm.language')).toBeNull();
   });
 
   it('reports an unknown key as missing', () => {
