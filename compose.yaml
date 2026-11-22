@@ -28,7 +28,8 @@ x-backend-environment: &backend-environment
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   DATA_DIR: /data
   ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-8080},http://127.0.0.1:${WEB_PORT:-8080}}
-  ALLOWED_HOSTS: ${ALLOWED_HOSTS:-127.0.0.1,localhost,api,web}
+  # Added to the host names the API always accepts (127.0.0.1, localhost, api, web).
+  EXTRA_ALLOWED_HOSTS: ${EXTRA_ALLOWED_HOSTS:-}
   POSTGRES_HOST: postgres
   POSTGRES_PORT: "5432"
   POSTGRES_DB: ${POSTGRES_DB:-mailroom}

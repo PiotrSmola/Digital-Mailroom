@@ -4,6 +4,9 @@ Every value comes from the environment (Compose passes `.env` through); there ar
 hidden config files. Secrets are `SecretStr`, so they never end up in logs or reprs.
 """
 
+import contextlib
+import ipaddress
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -18,6 +21,57 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 MIN_SECRET_LENGTH = 32
 
+# Host names the API always accepts: the browser on this machine, and the Compose service
+# names used inside the network: `api` (healthcheck, direct calls) and `web` (requests
+# forwarded by nginx or Vite, e.g. a containerised Playwright at http://web:8080).
+BUILTIN_ALLOWED_HOSTS: tuple[str, ...] = ("127.0.0.1", "localhost", "api", "web")
+
+_LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+_HOST_PATTERN = re.compile(rf"^(\*\.)?{_LABEL}(\.{_LABEL})*$")
+
+
+def normalise_host(entry: str) -> str:
+    """Turn one configured host entry into the form Starlette compares Host headers with.
+
+    Accepts and normalises `http://panel.lan:8080/` -> `panel.lan`, `fd00::5` ->
+    `[fd00::5]`; returns "" for an empty entry. Raises ValueError for anything that
+    cannot be a host name, including wildcards other than a leading `*.`.
+    """
+    host = entry.strip().lower()
+    if not host:
+        return ""
+    if "://" in host:
+        host = host.split("://", 1)[1]
+    host = host.split("/", 1)[0]
+    if host == "*":
+        raise ValueError("'*' would accept any Host header; list the host names instead")
+    if host.startswith("["):
+        end = host.find("]")
+        if end == -1:
+            raise ValueError(f"invalid IPv6 host {entry!r}: missing ']'")
+        address = host[1:end]
+    elif host.count(":") >= 2:  # a bare IPv6 address (it cannot carry a port)
+        address = host
+    else:
+        address = ""
+        name, _, port = host.partition(":")
+        if port and not port.isdigit():
+            raise ValueError(f"invalid port in host {entry!r}")
+        if "*" in name and (not name.startswith("*.") or "*" in name[1:]):
+            raise ValueError(
+                f"invalid wildcard in host {entry!r}: only a leading '*.' is supported, "
+                "e.g. '*.example.com'"
+            )
+        with contextlib.suppress(ValueError):
+            return str(ipaddress.IPv4Address(name))
+        if not _HOST_PATTERN.match(name):
+            raise ValueError(f"invalid host name {entry!r}")
+        return name
+    try:
+        return f"[{ipaddress.IPv6Address(address)}]"
+    except ValueError:
+        raise ValueError(f"invalid IPv6 address in host {entry!r}") from None
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(case_sensitive=False, extra="ignore", frozen=True)
@@ -27,14 +81,10 @@ class Settings(BaseSettings):
     allowed_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:8080", "http://127.0.0.1:8080"]
     )
-    # Host header values the API accepts (port ignored). The defaults cover the browser
-    # on this machine and the Compose service names used inside the network: `api`
-    # (healthcheck, direct calls) and `web` (requests forwarded by nginx or Vite, e.g. a
-    # containerised Playwright at http://web:8080). Add a LAN name or IP to use the panel
-    # from another machine.
-    allowed_hosts: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["127.0.0.1", "localhost", "api", "web"]
-    )
+    # Host header values the API accepts IN ADDITION to BUILTIN_ALLOWED_HOSTS (which are
+    # always accepted; see `allowed_hosts`). Entries are normalised: a scheme, path or
+    # port is dropped and a bare IPv6 address is bracketed.
+    extra_allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
     # PostgreSQL
     postgres_host: str = "postgres"
@@ -77,12 +127,28 @@ class Settings(BaseSettings):
             return [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
         return value
 
-    @field_validator("allowed_hosts", mode="before")
+    @field_validator("extra_allowed_hosts", mode="before")
     @classmethod
     def _split_hosts(cls, value: object) -> object:
         if isinstance(value, str):
-            return [host.strip().lower() for host in value.split(",") if host.strip()]
+            return [host for host in value.split(",") if host.strip()]
         return value
+
+    @field_validator("extra_allowed_hosts")
+    @classmethod
+    def _normalise_hosts(cls, value: list[str]) -> list[str]:
+        hosts: list[str] = []
+        for entry in value:
+            host = normalise_host(entry)
+            if host and host not in hosts:
+                hosts.append(host)
+        return hosts
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        """Every Host the API accepts: the built-in names plus `extra_allowed_hosts`."""
+        extras = [host for host in self.extra_allowed_hosts if host not in BUILTIN_ALLOWED_HOSTS]
+        return [*BUILTIN_ALLOWED_HOSTS, *extras]
 
     @field_validator("jwt_secret", "webhook_hmac_secret")
     @classmethod
