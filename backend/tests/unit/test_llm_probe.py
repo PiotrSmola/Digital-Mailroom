@@ -16,6 +16,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/models":
             body = json.dumps({"data": [{"id": "a"}, {"id": "b"}]}).encode()
             self.send_response(200)
+        elif self.path == "/broken/models":
+            body = b"{}"
+            self.send_response(500)
         else:
             body = b"{}"
             self.send_response(404)
@@ -136,3 +139,72 @@ def test_ollama_hint_mentions_v1_base_url(
     main(["--only", "ollama"])
 
     assert "http://ollama:11434/v1" in capsys.readouterr().out
+
+
+def test_404_on_models_says_the_base_url_must_end_in_v1(model_server: str) -> None:
+    base_without_v1 = model_server.removesuffix("/v1")
+
+    result = probe(f"{base_without_v1}/models", "data")
+
+    assert not result.reachable
+    assert result.server_answered
+    assert "404" in result.detail
+    assert "must be the OpenAI-compatible endpoint ending in /v1" in result.detail
+    assert "not reachable" not in result.detail
+
+
+def test_wrong_base_url_gives_no_start_the_server_hint(
+    monkeypatch: pytest.MonkeyPatch, model_server: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", model_server.removesuffix("/v1"))
+
+    assert main(["--only", "ollama"]) == 1
+
+    out = capsys.readouterr().out
+    assert "FAIL" in out
+    assert "ending in /v1" in out
+    assert "hint:" not in out
+
+
+def test_other_http_errors_name_the_status_and_give_no_hint(
+    monkeypatch: pytest.MonkeyPatch, model_server: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", model_server.removesuffix("/v1") + "/broken")
+
+    assert main(["--only", "ollama"]) == 1
+
+    out = capsys.readouterr().out
+    assert "HTTP 500" in out
+    assert "ending in /v1" not in out
+    assert "hint:" not in out
+
+
+def test_an_unreachable_server_still_gets_the_hint(
+    monkeypatch: pytest.MonkeyPatch, unreachable_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", unreachable_url)
+
+    assert main(["--only", "ollama"]) == 1
+
+    out = capsys.readouterr().out
+    assert "not reachable" in out
+    assert "hint:" in out
+    assert "answers" not in out
+
+
+def test_wrong_base_url_on_an_unselected_provider_is_a_warning_without_hint(
+    monkeypatch: pytest.MonkeyPatch, model_server: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "lmstudio")
+    monkeypatch.setenv("LMSTUDIO_BASE_URL", model_server)
+    monkeypatch.setenv("OLLAMA_BASE_URL", model_server.removesuffix("/v1"))
+
+    assert main([]) == 0
+
+    out = capsys.readouterr().out
+    assert "WARN" in out
+    assert "ending in /v1" in out
+    assert "hint:" not in out

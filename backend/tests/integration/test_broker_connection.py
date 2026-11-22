@@ -5,8 +5,10 @@ cut and restore the link without touching RabbitMQ itself.
 """
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 import httpx
 import pytest
@@ -14,6 +16,7 @@ from fastapi import FastAPI
 
 from digital_mailroom.api.app import create_app
 from digital_mailroom.config import Settings
+from digital_mailroom.log import configure_logging
 from digital_mailroom.messaging.connection import BrokerConnection
 
 
@@ -225,3 +228,293 @@ async def test_lifespan_shutdown_closes_the_connection(settings: Settings) -> No
     assert connection.is_closed
     assert broker.connection is None
     assert not broker.is_connected
+
+
+# ------------------------------------------------------------------ heartbeat and back-off
+
+
+def _heartbeat_timeout(connection: Any) -> int:
+    """The heartbeat the live aiormq connection runs with (typed loosely by aio-pika)."""
+    timeout: int = connection.transport.connection.heartbeat_timeout
+    return timeout
+
+
+async def test_heartbeat_is_negotiated_with_the_broker(settings: Settings) -> None:
+    """aiormq only honours the heartbeat from the URL query; a keyword argument is ignored.
+
+    The negotiated value on the live connection (not just the URL we built) is what counts:
+    were the heartbeat passed some other way again, the broker's default (60 s) would win.
+    """
+    broker = BrokerConnection(settings.rabbitmq_url)
+    broker.start()
+    try:
+        assert await broker.wait_connected(wait_seconds=10)
+        connection = broker.connection
+        assert connection is not None
+        assert connection.url.query["heartbeat"] == "4"
+        assert connection.transport is not None
+        assert _heartbeat_timeout(connection) == 4
+    finally:
+        await broker.close()
+
+
+async def test_heartbeat_is_configurable_and_keeps_other_query_parameters(
+    settings: Settings,
+) -> None:
+    url = f"{settings.rabbitmq_url}?frame_max=131072"
+    broker = BrokerConnection(url, heartbeat=7)
+    broker.start()
+    try:
+        assert await broker.wait_connected(wait_seconds=10)
+        connection = broker.connection
+        assert connection is not None
+        assert connection.url.query["heartbeat"] == "7"
+        assert connection.url.query["frame_max"] == "131072"
+        assert connection.transport is not None
+        assert _heartbeat_timeout(connection) == 7
+    finally:
+        await broker.close()
+
+
+class AttemptRecorder:
+    """A listener that records when each connection attempt arrives, then hangs up."""
+
+    def __init__(self) -> None:
+        self.arrivals: list[float] = []
+        self.port = 0
+        self._server: asyncio.Server | None = None
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        self.port = self._server.sockets[0].getsockname()[1]
+
+    async def stop(self) -> None:
+        server, self._server = self._server, None
+        if server is not None:
+            server.close()
+
+    async def _handle(self, _reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.arrivals.append(time.monotonic())
+        writer.close()
+
+
+async def test_reconnect_attempts_back_off_up_to_the_maximum(settings: Settings) -> None:
+    recorder = AttemptRecorder()
+    await recorder.start()
+    broker = BrokerConnection(
+        _via(settings, recorder.port).rabbitmq_url,
+        reconnect_interval=0.1,
+        max_reconnect_interval=0.4,
+        connect_timeout=1,
+    )
+    broker.start()
+    try:
+        assert await _wait_for(lambda: len(recorder.arrivals) >= 8, limit_seconds=15)
+    finally:
+        await broker.close()
+        await recorder.stop()
+
+    pairs = zip(recorder.arrivals, recorder.arrivals[1:], strict=False)
+    gaps = [later - earlier for earlier, later in pairs]
+    # Starts at the minimum interval, grows, and settles at the maximum (no flat 0.1 s hammering).
+    assert gaps[0] < 0.25
+    assert max(gaps) >= 0.35
+    assert gaps[-1] >= 0.35
+    assert max(gaps) < 0.9
+    assert gaps[-1] > 2 * gaps[0]
+
+
+async def test_back_off_interval_doubles_and_is_capped(settings: Settings) -> None:
+    recorder = AttemptRecorder()
+    await recorder.start()
+    broker = BrokerConnection(
+        _via(settings, recorder.port).rabbitmq_url,
+        reconnect_interval=0.05,
+        max_reconnect_interval=0.4,
+        connect_timeout=1,
+    )
+    broker.start()
+    connection = broker.connection
+    assert connection is not None
+    seen: list[float] = []
+    try:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            interval = connection.reconnect_interval
+            if not seen or seen[-1] != interval:
+                seen.append(interval)
+            await asyncio.sleep(0.01)
+    finally:
+        await broker.close()
+        await recorder.stop()
+
+    assert seen == pytest.approx([0.05, 0.1, 0.2, 0.4])
+
+
+async def test_back_off_is_reset_once_the_connection_is_up(
+    settings: Settings, proxy: BrokerProxy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("digital_mailroom.messaging.connection._BACKOFF_POLL_SECONDS", 0.05)
+    await proxy.stop()
+    broker = BrokerConnection(
+        _via(settings, proxy.port).rabbitmq_url,
+        reconnect_interval=0.05,
+        max_reconnect_interval=0.4,
+        connect_timeout=1,
+    )
+    broker.start()
+    connection = broker.connection
+    assert connection is not None
+    try:
+        assert await _wait_for(lambda: connection.reconnect_interval >= 0.4, limit_seconds=10)
+
+        await proxy.start()
+        assert await broker.wait_connected(wait_seconds=15)
+        assert await _wait_for(lambda: connection.reconnect_interval == 0.05, limit_seconds=5)
+    finally:
+        await broker.close()
+
+
+async def test_max_interval_below_the_minimum_does_not_shrink_it(settings: Settings) -> None:
+    recorder = AttemptRecorder()
+    await recorder.start()
+    broker = BrokerConnection(
+        _via(settings, recorder.port).rabbitmq_url,
+        reconnect_interval=0.3,
+        max_reconnect_interval=0.1,
+        connect_timeout=1,
+    )
+    broker.start()
+    connection = broker.connection
+    assert connection is not None
+    try:
+        await asyncio.sleep(1.0)
+        assert connection.reconnect_interval >= 0.3
+    finally:
+        await broker.close()
+        await recorder.stop()
+
+
+# ----------------------------------------------------------------------------------- ready()
+
+
+async def test_ready_before_start_is_an_error(settings: Settings) -> None:
+    broker = BrokerConnection(settings.rabbitmq_url)
+
+    with pytest.raises(RuntimeError, match="start"):
+        await broker.ready()
+
+
+async def test_ready_returns_the_connection_once_connected(settings: Settings) -> None:
+    broker = BrokerConnection(settings.rabbitmq_url)
+    broker.start()
+    try:
+        connection = await asyncio.wait_for(broker.ready(), timeout=10)
+
+        assert connection is broker.connection
+        assert not connection.is_closed
+        channel = await connection.channel()
+        await channel.close()
+        # Calling it again after the first connect returns at once.
+        assert await asyncio.wait_for(broker.ready(), timeout=1) is connection
+    finally:
+        await broker.close()
+
+
+async def test_ready_waits_without_a_time_limit_for_the_first_connect(
+    settings: Settings, proxy: BrokerProxy
+) -> None:
+    await proxy.stop()
+    broker = BrokerConnection(
+        _via(settings, proxy.port).rabbitmq_url, reconnect_interval=0.1, connect_timeout=1
+    )
+    broker.start()
+    waiter = asyncio.ensure_future(broker.ready())
+    try:
+        # Much longer than the connect timeout: it keeps waiting instead of giving up.
+        done, _ = await asyncio.wait({waiter}, timeout=2.5)
+        assert not done
+
+        await proxy.start()
+        connection = await asyncio.wait_for(waiter, timeout=30)
+        assert connection is broker.connection
+        assert broker.is_connected
+    finally:
+        waiter.cancel()
+        await broker.close()
+
+
+async def test_ready_raises_when_closed_before_the_first_connect(
+    settings: Settings, proxy: BrokerProxy
+) -> None:
+    await proxy.stop()
+    broker = BrokerConnection(
+        _via(settings, proxy.port).rabbitmq_url, reconnect_interval=0.1, connect_timeout=1
+    )
+    broker.start()
+    waiter = asyncio.ensure_future(broker.ready())
+    await asyncio.sleep(0.3)
+    assert not waiter.done()
+
+    await broker.close()
+
+    with pytest.raises(RuntimeError, match="closed before"):
+        await asyncio.wait_for(waiter, timeout=5)
+
+
+async def test_ready_does_not_leak_tasks_when_cancelled(
+    settings: Settings, proxy: BrokerProxy
+) -> None:
+    await proxy.stop()
+    broker = BrokerConnection(
+        _via(settings, proxy.port).rabbitmq_url, reconnect_interval=0.1, connect_timeout=1
+    )
+    broker.start()
+    await asyncio.sleep(0.1)
+    before = len(asyncio.all_tasks())
+    waiter = asyncio.ensure_future(broker.ready())
+    await asyncio.sleep(0.2)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    await asyncio.sleep(0.1)
+    try:
+        assert len(asyncio.all_tasks()) <= before
+    finally:
+        await broker.close()
+
+
+# ------------------------------------------------------------------------ outage log volume
+
+
+async def test_an_outage_logs_little_and_nothing_below_warning_from_the_client_libraries(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = logging.getLogger()
+    saved = (list(root.handlers), root.level)
+    names = ("aiormq.connection", "aio_pika.robust_connection")
+    saved_levels = {name: logging.getLogger(name).level for name in names}
+    broker = BrokerConnection(
+        _via(settings, 1).rabbitmq_url,
+        reconnect_interval=0.1,
+        max_reconnect_interval=0.4,
+        connect_timeout=1,
+    )
+    try:
+        configure_logging("INFO")
+        root.addHandler(caplog.handler)  # configure_logging replaced the root handlers
+        caplog.set_level(logging.INFO)
+        broker.start()
+        await asyncio.sleep(3)
+    finally:
+        await broker.close()
+        root.handlers, root.level = saved
+        for name, level in saved_levels.items():
+            logging.getLogger(name).setLevel(level)
+
+    from_aiormq = [r for r in caplog.records if r.name == "aiormq.connection"]
+    from_aio_pika = [r for r in caplog.records if r.name.startswith("aio_pika")]
+    assert from_aiormq == []
+    assert all(r.levelno >= logging.WARNING for r in from_aio_pika)
+    # Roughly 8 attempts in 3 s at 0.1 -> 0.4 s intervals, one warning each, nothing else.
+    assert len(caplog.records) <= 12
