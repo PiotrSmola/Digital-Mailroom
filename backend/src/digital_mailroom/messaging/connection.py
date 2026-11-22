@@ -2,19 +2,19 @@
 
 The API opens it at startup and closes it at shutdown. Startup does not wait for the
 broker: when RabbitMQ is not reachable yet, the connection keeps retrying in the
-background and `/health` reports it as not ready. After the first successful connect,
-aio-pika's robust connection restores the link (and its channels and consumers) whenever
-it drops. Later stages reuse the same connection for publishing and for consumers; see
-`BrokerConnection.ready()`.
+background and `/health` reports it as not ready. aio-pika's robust connection then
+restores the link (and its channels and consumers) whenever it drops, retrying every
+`reconnect_interval` seconds. Later stages reuse the same connection for publishing and
+for consumers; see `BrokerConnection.ready()`.
 
-While the broker is unreachable, reconnect attempts back off exponentially (from
-`reconnect_interval` up to `max_reconnect_interval`), so an outage does not flood the
-logs. Losing the link is still noticed quickly: a short AMQP heartbeat detects a dead
-peer (killed container, network partition) within a few heartbeats.
+A lost link is logged once (`broker_disconnected`) and its recovery once
+(`broker_reconnected`); see digital_mailroom.log for how the client libraries'
+per-attempt messages are kept from flooding the logs.
 """
 
 import asyncio
 import contextlib
+from typing import Any
 
 import aio_pika
 from yarl import URL
@@ -23,15 +23,14 @@ from digital_mailroom.log import get_logger
 
 logger = get_logger(__name__)
 
-DEFAULT_RECONNECT_INTERVAL_SECONDS = 1.0
-DEFAULT_MAX_RECONNECT_INTERVAL_SECONDS = 30.0
+DEFAULT_RECONNECT_INTERVAL_SECONDS = 5.0
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 5.0
-# AMQP heartbeat timeout in seconds. aiormq declares the peer dead after
-# (heartbeat + 1) * 3 seconds without traffic: the default 60 s would leave a dead link
-# (paused container, network partition) looking healthy for three minutes; 4 s means
-# about 15 s. A refused or reset connection (e.g. `docker kill`) is noticed at once.
-DEFAULT_HEARTBEAT_SECONDS = 4
-_BACKOFF_POLL_SECONDS = 1.0
+# AMQP heartbeat timeout in seconds, negotiated with the broker. aiormq treats the peer
+# as dead after about three missed heartbeats, so a silent link (paused container,
+# network partition) is noticed within roughly a minute instead of three with the 60 s
+# default. RabbitMQ advises against values below 5 s (false positives on busy hosts).
+# A refused or reset connection (e.g. `docker kill`) is noticed immediately anyway.
+DEFAULT_HEARTBEAT_SECONDS = 15
 
 
 class BrokerConnection:
@@ -40,18 +39,18 @@ class BrokerConnection:
         url: str,
         *,
         reconnect_interval: float = DEFAULT_RECONNECT_INTERVAL_SECONDS,
-        max_reconnect_interval: float = DEFAULT_MAX_RECONNECT_INTERVAL_SECONDS,
         connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
         heartbeat: int = DEFAULT_HEARTBEAT_SECONDS,
     ) -> None:
         self._url = url
-        self._min_interval = reconnect_interval
-        self._max_interval = max(max_reconnect_interval, reconnect_interval)
+        self._reconnect_interval = reconnect_interval
         self._connect_timeout = connect_timeout
         self._heartbeat = heartbeat
         self._connection: aio_pika.RobustConnection | None = None
-        self._tasks: list[asyncio.Task[None]] = []
-        self._first_connect: asyncio.Event = asyncio.Event()
+        self._connect_task: asyncio.Task[None] | None = None
+        self._closing = False
+        self._was_closed = False
+        self._link_up = False
 
     @property
     def connection(self) -> aio_pika.RobustConnection | None:
@@ -64,51 +63,55 @@ class BrokerConnection:
         return connection is not None and not connection.is_closed and connection.connected.is_set()
 
     def start(self) -> None:
-        """Begin connecting in the background. Returns immediately."""
+        """Begin connecting in the background. Returns immediately.
+
+        Calling it again while running does nothing; after `close()` it starts afresh.
+        """
         if self._connection is not None:
             return
+        self._closing = False
+        self._was_closed = False
+        self._link_up = False
+        # aiormq only reads the heartbeat from the URL query, not from keyword arguments.
         # fail_fast=False: keep retrying the first connect instead of raising, so the
         # process can start before the broker is up.
-        # aiormq only reads the heartbeat from the URL query, not from keyword arguments.
         connection = aio_pika.RobustConnection(
             URL(self._url).update_query(heartbeat=self._heartbeat),
-            reconnect_interval=self._min_interval,
+            reconnect_interval=self._reconnect_interval,
             fail_fast=False,
         )
+        connection.close_callbacks.add(self._on_close)
+        connection.reconnect_callbacks.add(self._on_reconnect)
         self._connection = connection
-        self._tasks = [
-            asyncio.create_task(self._connect(connection), name="broker-connect"),
-            asyncio.create_task(self._back_off(connection), name="broker-backoff"),
-        ]
+        self._connect_task = asyncio.create_task(self._connect(connection), name="broker-connect")
 
     async def _connect(self, connection: aio_pika.RobustConnection) -> None:
         await connection.connect(timeout=self._connect_timeout)
-        self._first_connect.set()
+        self._link_up = True
         logger.info("broker_connected")
 
-    async def _back_off(self, connection: aio_pika.RobustConnection) -> None:
-        """Grow aio-pika's retry interval while the link is down; reset it once it is up.
+    def _on_close(self, _sender: Any, exc: BaseException | None = None) -> None:
+        # aio-pika calls this when the link is lost, but also for every failed reconnect
+        # attempt and on our own close(): log only the transition from up to down.
+        if self._closing or not self._link_up:
+            return
+        self._link_up = False
+        logger.warning(
+            "broker_disconnected",
+            error=type(exc).__name__ if exc is not None else None,
+            retry_every_seconds=self._reconnect_interval,
+        )
 
-        aio-pika sleeps `reconnect_interval` between attempts and reads the attribute on
-        every attempt, so adjusting it here is enough.
-        """
-        interval = self._min_interval
-        while not connection.is_closed:
-            if connection.connected.is_set():
-                interval = self._min_interval
-                connection.reconnect_interval = interval
-                await asyncio.sleep(_BACKOFF_POLL_SECONDS)
-                continue
-            await asyncio.sleep(interval)
-            if not connection.connected.is_set():
-                interval = min(interval * 2, self._max_interval)
-                connection.reconnect_interval = interval
+    def _on_reconnect(self, _sender: Any) -> None:
+        self._link_up = True
+        logger.info("broker_reconnected")
 
     async def ready(self) -> aio_pika.RobustConnection:
-        """Wait, without a time limit, until the first connect has succeeded.
+        """Wait, without a time limit, until the link is open; return the connection.
 
-        Intended for long-lived users of the connection, e.g. the events consumer in a
-        later stage, started as a background task::
+        Waits for a *currently* open link, so a consumer started during an outage gets a
+        usable connection once the broker is back. Intended for long-lived users of the
+        connection, e.g. the events consumer in a later stage, run as a background task::
 
             connection = await broker.ready()
             channel = await connection.channel()  # a robust channel
@@ -116,22 +119,28 @@ class BrokerConnection:
             await queue.consume(on_message)
 
         Robust channels, queues and consumers created this way are restored by aio-pika
-        after every reconnect, so this setup runs once. Raises RuntimeError when the
-        connection is closed (application shutdown) before it was ever established.
+        after every reconnect, so this setup runs once. Raises RuntimeError if the
+        connection is not started or is closed (application shutdown) while waiting.
         """
-        connection = self._connection
-        if connection is None:
-            raise RuntimeError("BrokerConnection.start() has not been called")
-        closed = asyncio.ensure_future(connection.closed())
-        first = asyncio.ensure_future(self._first_connect.wait())
-        try:
-            await asyncio.wait({closed, first}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            for waiter in (closed, first):
-                waiter.cancel()
-        if not self._first_connect.is_set() or connection.is_closed:
-            raise RuntimeError("the broker connection was closed before it was established")
-        return connection
+        while True:
+            connection = self._connection
+            if connection is None:
+                if self._was_closed:
+                    raise RuntimeError("the broker connection has been closed")
+                raise RuntimeError("BrokerConnection.start() has not been called")
+            if connection.is_closed:
+                raise RuntimeError("the broker connection has been closed")
+            if connection.connected.is_set():
+                return connection
+            connected = asyncio.ensure_future(connection.connected.wait())
+            closed = asyncio.ensure_future(connection.closed())
+            try:
+                await asyncio.wait({connected, closed}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiter in (connected, closed):
+                    waiter.cancel()
+            if connection.is_closed:
+                raise RuntimeError("the broker connection was closed before it was established")
 
     async def wait_connected(self, wait_seconds: float) -> bool:
         """Wait up to `wait_seconds` for the link to be up; return whether it is."""
@@ -146,15 +155,15 @@ class BrokerConnection:
 
     async def close(self) -> None:
         """Stop reconnecting and close the connection. Safe to call more than once."""
-        tasks, self._tasks = self._tasks, []
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        for task in tasks:
+        self._closing = True
+        task, self._connect_task = self._connect_task, None
+        if task is not None and not task.done():
+            task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
         connection, self._connection = self._connection, None
         if connection is not None:
+            self._was_closed = True
             # Closing explicitly also stops aio-pika's __del__ from scheduling an
             # un-awaited close() when the object is garbage-collected.
             await connection.close()

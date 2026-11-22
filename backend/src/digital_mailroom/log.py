@@ -7,6 +7,7 @@ shows a single consistent format.
 
 import logging
 import sys
+import time
 from http import HTTPStatus
 from typing import Any
 
@@ -19,6 +20,44 @@ _ACCESS_ARGS_LENGTH = 5
 _exception_renderer = structlog.processors.ExceptionRenderer(
     ExceptionDictTransformer(show_locals=False)
 )
+
+
+class ReconnectNoiseFilter(logging.Filter):
+    """Thin out what the AMQP client libraries log on every failed reconnect attempt.
+
+    While the broker is down, each attempt (every few seconds) would log an aiormq ERROR
+    "error when creating transport" and an aio-pika WARNING "Connection attempt ...
+    failed", and losing the link adds an aio-pika INFO "closed. Reconnecting". The
+    application logs `broker_disconnected` / `broker_reconnected` itself, so:
+
+    - aiormq's "error when creating transport" is dropped (the aio-pika warning repeats it),
+    - aio-pika's "closed. Reconnecting" is dropped (duplicates `broker_disconnected`),
+    - aio-pika's per-attempt warning passes at most once a minute, keeping the reason
+      (e.g. connection refused, access refused) visible during a long outage.
+
+    Every other record (forced closes, blocked connections, heartbeat problems) passes.
+    """
+
+    ATTEMPT_WARNING_INTERVAL_SECONDS = 60.0
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._last_attempt_warning: float | None = None
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.msg if isinstance(record.msg, str) else ""
+        if record.name == "aiormq.connection":
+            return not message.startswith("error when creating transport")
+        if record.name == "aio_pika.robust_connection":
+            if message.startswith("Connection to %s closed. Reconnecting"):
+                return False
+            if message.startswith("Connection attempt to"):
+                now = time.monotonic()
+                last = self._last_attempt_warning
+                if last is not None and now - last < self.ATTEMPT_WARNING_INTERVAL_SECONDS:
+                    return False
+                self._last_attempt_warning = now
+        return True
 
 
 class _HealthAccessFilter(logging.Filter):
@@ -84,12 +123,14 @@ def configure_logging(level: str = "INFO") -> None:
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers.clear()
         uvicorn_logger.propagate = True
-    # A failed broker connect attempt is reported by aiormq (ERROR), and by aio-pika twice
-    # (INFO "closed, reconnecting" and WARNING "attempt failed"). Keep only aio-pika's
-    # warning, which carries the reason; together with the reconnect back-off in
-    # messaging.connection an outage logs a few lines a minute instead of three every 5 s.
-    logging.getLogger("aiormq.connection").setLevel(logging.CRITICAL)
-    logging.getLogger("aio_pika.robust_connection").setLevel(logging.WARNING)
+    # Broker outages: drop only the repetitive per-attempt records; everything else from
+    # aiormq / aio-pika (forced closes, resource alarms, heartbeat problems) still logs.
+    for name in ("aiormq.connection", "aio_pika.robust_connection"):
+        broker_logger = logging.getLogger(name)
+        for existing in list(broker_logger.filters):
+            if isinstance(existing, ReconnectNoiseFilter):
+                broker_logger.removeFilter(existing)
+        broker_logger.addFilter(ReconnectNoiseFilter())
 
     access_logger = logging.getLogger("uvicorn.access")
     for existing in list(access_logger.filters):

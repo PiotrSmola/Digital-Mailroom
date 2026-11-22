@@ -56,16 +56,30 @@ def restore_logging() -> Iterator[None]:
             logging.getLogger(name).setLevel(saved)
 
 
-@pytest.mark.usefixtures("restore_logging")
-def test_broker_client_loggers_are_quietened() -> None:
-    configure_logging("INFO")
+def _record(name: str, level: int, msg: str) -> logging.LogRecord:
+    return logging.LogRecord(name, level, __file__, 1, msg, (), None)
 
-    # aiormq reports every failed attempt at ERROR; aio-pika adds an INFO line per drop.
-    assert logging.getLogger("aiormq.connection").getEffectiveLevel() == logging.CRITICAL
-    assert logging.getLogger("aio_pika.robust_connection").getEffectiveLevel() == logging.WARNING
-    assert not logging.getLogger("aiormq.connection").isEnabledFor(logging.ERROR)
-    assert not logging.getLogger("aio_pika.robust_connection").isEnabledFor(logging.INFO)
-    assert logging.getLogger("aio_pika.robust_connection").isEnabledFor(logging.WARNING)
+
+@pytest.mark.usefixtures("restore_logging")
+def test_broker_client_loggers_keep_their_level_and_only_drop_per_attempt_noise() -> None:
+    configure_logging("INFO")
+    aiormq = logging.getLogger("aiormq.connection")
+    aio_pika = logging.getLogger("aio_pika.robust_connection")
+
+    # Levels are untouched: forced closes, resource alarms, heartbeat problems still log.
+    assert aiormq.isEnabledFor(logging.WARNING)
+    assert aio_pika.isEnabledFor(logging.INFO)
+
+    def passes(logger: logging.Logger, level: int, msg: str) -> bool:
+        return logger.filter(_record(logger.name, level, msg)) is not False
+
+    assert not passes(aiormq, logging.ERROR, "error when creating transport: %r")
+    assert passes(aiormq, logging.WARNING, "Connection %r was blocked by: %r")
+    assert not passes(aio_pika, logging.INFO, "Connection to %s closed. Reconnecting after %r s.")
+    # The per-attempt warning is rate-limited: the first passes, a repeat right after not.
+    attempt = 'Connection attempt to "%s" failed: %s. Reconnecting after %r seconds.'
+    assert passes(aio_pika, logging.WARNING, attempt)
+    assert not passes(aio_pika, logging.WARNING, attempt)
 
 
 @pytest.mark.usefixtures("restore_logging")
