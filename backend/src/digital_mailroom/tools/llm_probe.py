@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from http import HTTPStatus
 
 from digital_mailroom.config import Settings
 
@@ -27,6 +28,9 @@ TIMEOUT_SECONDS = 3.0
 class ProbeResult:
     reachable: bool
     detail: str
+    # True when a server answered but not with a model list (e.g. a wrong base URL);
+    # the "start the server" hint does not apply then.
+    server_answered: bool = False
 
 
 def _setting(name: str) -> str:
@@ -75,6 +79,18 @@ def probe(url: str, list_key: str) -> ProbeResult:
         return ProbeResult(False, f"not reachable ({tcp_error})")
     try:
         payload = _get_json(url)
+    except urllib.error.HTTPError as exc:
+        if exc.code == HTTPStatus.NOT_FOUND:
+            # Typically an .env from before the /v1 convention (OLLAMA_BASE_URL without it).
+            return ProbeResult(
+                False,
+                f"the server answers, but {url} returned 404; "
+                "the base URL must be the OpenAI-compatible endpoint ending in /v1",
+                server_answered=True,
+            )
+        return ProbeResult(
+            False, f"the server answers, but {url} returned HTTP {exc.code}", server_answered=True
+        )
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         reason = getattr(exc, "reason", exc)
         return ProbeResult(False, f"not reachable ({reason})")
@@ -128,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             level = "WARN"
         print(f"{level:<4}  {label} at {url}: {result.detail}")
-        if not result.reachable:
+        if not result.reachable and not result.server_answered:
             print(f"      hint: {HINTS[key]}")
     if provider == "fake" and not args.only:
         print("      note: LLM_PROVIDER=fake needs no model server; warnings are informational")
