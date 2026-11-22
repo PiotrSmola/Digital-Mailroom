@@ -135,11 +135,11 @@ if ($canProbe) {
         Write-Hint "see the error above; 'docker compose logs' may help"
     } else {
         foreach ($line in $probeOutput) {
-            if ($line -like 'LLM_PROVIDER=*') { continue }
-            if ($line -like 'WARN*') {
+            if ($line -clike 'LLM_PROVIDER=*') { continue }
+            if ($line -clike 'WARN*') {
                 Write-Host $line -ForegroundColor Yellow
                 $script:Warnings++
-            } elseif ($line -like 'FAIL*') {
+            } elseif ($line -clike 'FAIL*') {
                 Write-Host $line -ForegroundColor Red
             } else {
                 Write-Host $line

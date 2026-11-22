@@ -51,7 +51,7 @@ function Format-EnvLine([string]$Line) {
     $index = $Line.IndexOf('=')
     $key = $Line.Substring(0, $index)
     $value = $Line.Substring($index + 1)
-    if (($SecretKeys -contains $key) -and ($value -eq '')) {
+    if (($SecretKeys -ccontains $key) -and ($value -eq '')) {
         $value = New-RandomSecret (Get-SecretLength $key)
     }
     return "$key=$value"
@@ -64,7 +64,7 @@ function Initialize-EnvFile {
         Write-Info 'Creating .env from .env.example with random secrets'
         $output = New-Object System.Collections.Generic.List[string]
         foreach ($line in $exampleLines) {
-            if ($line -match '^[A-Z0-9_]+=') {
+            if ($line -cmatch '^[A-Z0-9_]+=') {
                 $output.Add((Format-EnvLine $line))
             } else {
                 $output.Add($line)
@@ -80,7 +80,7 @@ function Initialize-EnvFile {
 
     $additions = New-Object System.Collections.Generic.List[string]
     foreach ($line in $exampleLines) {
-        if ($line -match '^([A-Z0-9_]+)=') {
+        if ($line -cmatch '^([A-Z0-9_]+)=') {
             $key = $Matches[1]
             if (-not (Test-EnvKey $key)) {
                 $additions.Add((Format-EnvLine $line))
@@ -166,9 +166,9 @@ function Test-ContainerReach {
     $output = @(& docker compose exec -T api python -m digital_mailroom.tools.llm_probe @probeArgs)
     $unreachable = $false
     foreach ($line in $output) {
-        if ($line -like 'LLM_PROVIDER=*') { continue }
+        if ($line -clike 'LLM_PROVIDER=*') { continue }
         Write-Host $line
-        if ($line -like 'WARN*' -or $line -like 'FAIL*') { $unreachable = $true }
+        if ($line -clike 'WARN*' -or $line -clike 'FAIL*') { $unreachable = $true }
     }
     if ($unreachable) {
         Write-Warn 'A model server runs on this machine but the containers cannot reach it; see the hint above.'
