@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -216,5 +216,98 @@ describe('route errors', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Odśwież stronę' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Motyw' })).toBeInTheDocument();
+  });
+});
+
+describe('focus management details', () => {
+  it('does not move focus when only the query string or hash changes', async () => {
+    const router = createMemoryRouter(routes, { initialEntries: ['/'] });
+    render(<RouterProvider router={router} />);
+    await screen.findByRole('heading', { level: 1 });
+
+    await act(() => router.navigate('/?page=2#top'));
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('moves focus to <main> on every path change, also after the user focused elsewhere', async () => {
+    const user = userEvent.setup();
+    const router = createMemoryRouter(routes, { initialEntries: ['/'] });
+    render(<RouterProvider router={router} />);
+    await screen.findByRole('heading', { level: 1 });
+
+    await act(() => router.navigate('/a'));
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+
+    await user.click(screen.getByRole('radio', { name: 'Ciemny' }));
+    expect(document.activeElement).not.toBe(screen.getByRole('main'));
+
+    await act(() => router.navigate('/b'));
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  });
+
+  it('keeps <main> programmatically focusable but not in the tab order', async () => {
+    renderAt();
+
+    expect(await screen.findByRole('main')).toHaveAttribute('tabindex', '-1');
+  });
+});
+
+describe('scroll restoration', () => {
+  it('scrolls to the top after navigation', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo');
+    const router = createMemoryRouter(routes, { initialEntries: ['/'] });
+    render(<RouterProvider router={router} />);
+    await screen.findByRole('heading', { level: 1 });
+    scrollTo.mockClear();
+
+    await act(() => router.navigate('/elsewhere'));
+
+    expect(scrollTo).toHaveBeenCalledWith(0, 0);
+  });
+});
+
+describe('forced-colours styling of the checked segment', () => {
+  it('applies the system Highlight colours to the checked option only', async () => {
+    renderAt();
+    const theme = await screen.findByRole('group', { name: 'Motyw' });
+
+    const labelOf = (name: string) => {
+      const label = within(theme).getByRole('radio', { name }).closest('label');
+      if (!label) throw new Error(`no label for ${name}`);
+      return label;
+    };
+    const checked = labelOf('Systemowy');
+    expect(checked.className).toContain('forced-colors:bg-[Highlight]');
+    expect(checked.className).toContain('forced-colors:text-[HighlightText]');
+    expect(checked.className).toContain('forced-colors:forced-color-adjust-none');
+    expect(labelOf('Jasny').className).not.toContain('forced-colors:');
+  });
+});
+
+describe('document title', () => {
+  it('uses the translated application name, which follows the language', async () => {
+    renderAt();
+    await screen.findByRole('heading', { level: 1, name: 'Skrzynka' });
+    expect(document.title).toBe('Skrzynka · Digital Mailroom');
+
+    await act(() => changeLanguage('en'));
+    await screen.findByRole('heading', { level: 1, name: 'Inbox' });
+    expect(document.title).toBe('Inbox · Digital Mailroom');
+  });
+});
+
+describe('language switcher persistence', () => {
+  it('stores nothing until the user picks a language, then stores the pick', async () => {
+    const user = userEvent.setup();
+    renderAt();
+    await screen.findByRole('heading', { level: 1 });
+    expect(window.localStorage.getItem('dm.language')).toBeNull();
+
+    await user.click(screen.getByRole('radio', { name: /^EN/ }));
+
+    expect(window.localStorage.getItem('dm.language')).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+    expect(screen.getByRole('radio', { name: /^EN/ })).toBeChecked();
   });
 });

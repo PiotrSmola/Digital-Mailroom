@@ -114,3 +114,66 @@ describe('document title', () => {
     expect(document.title).toBe('Nie znaleziono strony · Digital Mailroom');
   });
 });
+
+describe('cross-tab language sync', () => {
+  function otherTabSets(newValue: string | null) {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'dm.language', newValue }));
+  }
+
+  it('falls back to Polish when the other tab stored an unknown value or cleared it', async () => {
+    await i18n.changeLanguage('en');
+
+    otherTabSets('de');
+    await vi.waitFor(() => {
+      expect(i18n.resolvedLanguage).toBe('pl');
+    });
+
+    await i18n.changeLanguage('en');
+    otherTabSets(null);
+    await vi.waitFor(() => {
+      expect(i18n.resolvedLanguage).toBe('pl');
+    });
+    expect(document.documentElement.lang).toBe('pl');
+  });
+
+  it('ignores storage events for other keys', async () => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'dm.theme', newValue: 'dark' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'other', newValue: 'en' }));
+    await Promise.resolve();
+
+    expect(i18n.resolvedLanguage).toBe('pl');
+  });
+
+  it('re-renders mounted components when another tab switches the language', async () => {
+    const router = createMemoryRouter(routes, { initialEntries: ['/'] });
+    render(<RouterProvider router={router} />);
+    await screen.findByRole('heading', { level: 1, name: 'Skrzynka' });
+
+    otherTabSets('en');
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /^EN/ })).toBeChecked();
+  });
+});
+
+describe('initial language', () => {
+  it('is read from storage when the user chose one earlier', async () => {
+    window.localStorage.setItem('dm.language', 'en');
+    vi.resetModules();
+
+    const fresh = (await import('./i18n')).default;
+
+    expect(fresh.resolvedLanguage).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+    document.documentElement.lang = 'pl'; // the fresh module instance is not the shared one
+  });
+
+  it('ignores an invalid stored value', async () => {
+    window.localStorage.setItem('dm.language', 'klingon');
+    vi.resetModules();
+
+    const fresh = (await import('./i18n')).default;
+
+    expect(fresh.resolvedLanguage).toBe('pl');
+  });
+});
