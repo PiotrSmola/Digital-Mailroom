@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-import { changeLanguage, isLanguage, type Language } from '../lib/i18n';
+import { changeLanguage, currentLanguage, type Language } from '../lib/i18n';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
 // Language names are written in their own language, so they are not translated.
@@ -10,14 +10,14 @@ const OPTIONS: readonly SegmentedOption<Language>[] = [
 ];
 
 export function LanguageSwitcher() {
-  const { t, i18n } = useTranslation();
-  const current = isLanguage(i18n.resolvedLanguage) ? i18n.resolvedLanguage : 'pl';
+  // useTranslation re-renders this component when the language changes.
+  const { t } = useTranslation();
 
   return (
     <SegmentedControl
       legend={t('language.label')}
       options={OPTIONS}
-      value={current}
+      value={currentLanguage()}
       onChange={(language) => {
         void changeLanguage(language);
       }}

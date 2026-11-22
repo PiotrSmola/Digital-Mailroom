@@ -46,10 +46,17 @@ export function SegmentedControl<T extends string>({
               className={[
                 'relative inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center',
                 'gap-1.5 rounded-sm px-2.5 text-sm font-medium transition-colors select-none',
-                'has-focus-visible:outline-2 has-focus-visible:outline-offset-1',
-                'has-focus-visible:outline-focus',
+                'has-focus-visible:outline-2 has-focus-visible:outline-offset-2',
+                'has-focus-visible:z-10 has-focus-visible:outline-focus',
+                // In forced-colors mode (Windows contrast themes) backgrounds are replaced
+                // by system colours, which would hide the selection: paint the checked
+                // option with the system Highlight pair instead.
                 checked
-                  ? 'bg-accent text-on-accent'
+                  ? [
+                      'bg-accent text-on-accent',
+                      'forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]',
+                      'forced-colors:forced-color-adjust-none',
+                    ].join(' ')
                   : 'text-fg-muted hover:bg-surface-muted hover:text-fg',
               ].join(' ')}
             >

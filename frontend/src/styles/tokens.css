@@ -24,12 +24,20 @@
   --dm-color-text: light-dark(#1a1e25, #e6e8eb);
   --dm-color-text-muted: light-dark(#4a5263, #a9b1bd);
 
-  /* Accent (one colour, used for primary actions, links, selection and focus) */
+  /* Accent (one colour, used for primary actions, links and selection) */
   --dm-color-accent: light-dark(#1f5fa8, #78aefc);
   --dm-color-accent-hover: light-dark(#194d8a, #9cc4ff);
   --dm-color-on-accent: light-dark(#ffffff, #0c1a2e);
   --dm-color-accent-subtle: light-dark(#e8f0fa, #1c2a3d);
-  --dm-color-focus: light-dark(#1f5fa8, #9cc4ff);
+  /*
+   * Focus ring: deliberately not the accent, so a focused accent-filled control (skip
+   * link, selected segment) shows a ring that is clearly separate from its fill.
+   * Light: >= 18:1 on canvas/surface/surface-muted and 3.26:1 against the accent fill.
+   * Dark: >= 14:1 on the dark backgrounds; against the light-blue accent no colour can
+   * also reach 3:1 on dark backgrounds, so the 2px outline offset (background-coloured
+   * gap) separates ring and fill there (white vs accent: 2.27:1).
+   */
+  --dm-color-focus: light-dark(#000000, #ffffff);
 
   /* Status (always paired with an icon and text, never colour alone) */
   --dm-color-success: light-dark(#1d6b3a, #5cc98a);

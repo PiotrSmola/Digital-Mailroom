@@ -91,6 +91,15 @@ export function initTheme(): () => void {
   };
 }
 
+/**
+ * Re-read the preference from storage and notify subscribers, without writing anything.
+ * For tests, which share this module-level store between cases.
+ */
+export function resetThemeStore(): void {
+  currentPreference = readThemePreference();
+  emit();
+}
+
 export function useThemePreference(): [ThemePreference, (preference: ThemePreference) => void] {
   const preference = useSyncExternalStore(subscribe, getThemePreference, getThemePreference);
   return [preference, setThemePreference];

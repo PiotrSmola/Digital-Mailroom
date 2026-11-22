@@ -13,7 +13,9 @@ export const DEFAULT_NAMESPACE = 'common';
 
 export type Language = (typeof LANGUAGES)[number];
 
-// Polish is the source of truth; `satisfies` makes tsc fail when English misses a key.
+// Polish is the source of truth for the key types. `satisfies` makes tsc fail when the
+// English file lacks a key that Polish has; it does not catch keys that exist only in
+// English. The parity test in i18n.test.tsx checks both directions.
 export const resources = {
   pl: { common: pl },
   en: { common: en satisfies typeof pl },
@@ -30,7 +32,6 @@ function initialLanguage(): Language {
 
 i18n.on('languageChanged', (language) => {
   document.documentElement.lang = language;
-  if (isLanguage(language)) writeStorage(LANGUAGE_STORAGE_KEY, language);
 });
 
 void i18n.use(initReactI18next).init({
@@ -44,11 +45,20 @@ void i18n.use(initReactI18next).init({
   initAsync: false,
 });
 
+// Follow a language switch made in another tab (the storage event only fires there).
+window.addEventListener('storage', (event) => {
+  if (event.key !== LANGUAGE_STORAGE_KEY) return;
+  const language = isLanguage(event.newValue) ? event.newValue : DEFAULT_LANGUAGE;
+  if (language !== i18n.resolvedLanguage) void i18n.changeLanguage(language);
+});
+
 export function currentLanguage(): Language {
   return isLanguage(i18n.resolvedLanguage) ? i18n.resolvedLanguage : DEFAULT_LANGUAGE;
 }
 
+/** Switch the language as an explicit user choice: applied and remembered. */
 export function changeLanguage(language: Language): Promise<unknown> {
+  writeStorage(LANGUAGE_STORAGE_KEY, language);
   return i18n.changeLanguage(language);
 }
 
