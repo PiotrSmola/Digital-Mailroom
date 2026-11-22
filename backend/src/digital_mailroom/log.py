@@ -84,6 +84,13 @@ def configure_logging(level: str = "INFO") -> None:
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers.clear()
         uvicorn_logger.propagate = True
+    # A failed broker connect attempt is reported by aiormq (ERROR), and by aio-pika twice
+    # (INFO "closed, reconnecting" and WARNING "attempt failed"). Keep only aio-pika's
+    # warning, which carries the reason; together with the reconnect back-off in
+    # messaging.connection an outage logs a few lines a minute instead of three every 5 s.
+    logging.getLogger("aiormq.connection").setLevel(logging.CRITICAL)
+    logging.getLogger("aio_pika.robust_connection").setLevel(logging.WARNING)
+
     access_logger = logging.getLogger("uvicorn.access")
     for existing in list(access_logger.filters):
         if isinstance(existing, _HealthAccessFilter):
