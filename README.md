@@ -43,6 +43,9 @@ overwritten; only missing keys are added), looks for LM Studio and Ollama and su
 - the demo logins and their password.
 
 Ports and all other settings live in `.env`; every key is documented in `.env.example`.
+Both ports are published on `127.0.0.1` only. To open the panel from another machine, change the
+`web` port mapping in `compose.yaml` and add the host name or IP you use to `EXTRA_ALLOWED_HOSTS`
+in `.env` (the API rejects unknown `Host` headers).
 
 ### Everyday commands
 

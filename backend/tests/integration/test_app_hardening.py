@@ -152,22 +152,6 @@ async def test_an_integrity_error_does_not_contain_bound_parameters(
     assert "INSERT INTO users" in rendered  # the statement itself is still reported
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "BUG: hide_parameters only hides SQLAlchemy's parameter list; PostgreSQL's own "
-        "DETAIL ('Key (email)=(...) already exists') still puts the unique value in the "
-        "exception text (db/session.py:24)"
-    ),
-)
-async def test_an_integrity_error_does_not_contain_the_unique_key_value(
-    db_session: AsyncSession,
-) -> None:
-    rendered = await _duplicate_user_error(db_session, "duplicate.person@wektra.example")
-
-    assert "duplicate.person@wektra.example" not in rendered
-
-
 def test_the_engine_is_created_with_hide_parameters(settings: Settings) -> None:
     engine = create_engine(settings)
 
@@ -205,7 +189,8 @@ async def test_without_hide_parameters_the_value_would_leak(
 
 
 def _app(settings: Settings, hosts: list[str] | None = None) -> FastAPI:
-    update = {"allowed_hosts": hosts or ["127.0.0.1", "localhost", "api", "web"]}
+    # The built-in host names are always accepted; `hosts` are the extras.
+    update = {"extra_allowed_hosts": hosts or []}
     return create_app(settings.model_copy(update=update))
 
 

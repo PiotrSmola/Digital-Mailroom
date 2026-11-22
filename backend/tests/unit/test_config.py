@@ -20,7 +20,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LOG_LEVEL",
         "DATA_DIR",
         "ALLOWED_ORIGINS",
-        "ALLOWED_HOSTS",
+        "EXTRA_ALLOWED_HOSTS",
         "POSTGRES_HOST",
         "POSTGRES_PORT",
         "POSTGRES_DB",
@@ -172,15 +172,23 @@ def test_allowed_hosts_default_to_local_names_and_compose_services() -> None:
     assert Settings().allowed_hosts == ["127.0.0.1", "localhost", "api", "web"]
 
 
-def test_allowed_hosts_are_split_trimmed_and_lowercased(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ALLOWED_HOSTS", " Panel.LAN ,192.168.1.20,, localhost ")
-
-    assert Settings().allowed_hosts == ["panel.lan", "192.168.1.20", "localhost"]
-
-
-def test_allowed_hosts_replace_the_defaults_instead_of_extending_them(
+def test_extra_allowed_hosts_are_split_trimmed_and_lowercased(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ALLOWED_HOSTS", "only.example")
+    monkeypatch.setenv("EXTRA_ALLOWED_HOSTS", " Panel.LAN ,192.168.1.20,, localhost ")
 
-    assert Settings().allowed_hosts == ["only.example"]
+    assert Settings().allowed_hosts == [
+        "127.0.0.1",
+        "localhost",
+        "api",
+        "web",
+        "panel.lan",
+        "192.168.1.20",
+    ]
+
+
+def test_extra_allowed_hosts_extend_the_built_in_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Replacing them would lock out the api healthcheck (Host 127.0.0.1:8000).
+    monkeypatch.setenv("EXTRA_ALLOWED_HOSTS", "only.example")
+
+    assert Settings().allowed_hosts == ["127.0.0.1", "localhost", "api", "web", "only.example"]

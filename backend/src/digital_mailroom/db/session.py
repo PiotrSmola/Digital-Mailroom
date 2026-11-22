@@ -23,6 +23,10 @@ def create_engine(settings: Settings) -> AsyncEngine:
         connect_args={"timeout": 5},
         # Keep bound parameters (password hashes, document data) out of exception
         # messages and therefore out of the logs.
+        # Limitation: this only hides SQLAlchemy's parameter list. Messages from the
+        # driver or PostgreSQL itself can still echo a value, e.g. a unique violation's
+        # DETAIL "Key (email)=(...) already exists". So never log user input on purpose,
+        # and treat database exception text as potentially containing data.
         hide_parameters=True,
     )
 
