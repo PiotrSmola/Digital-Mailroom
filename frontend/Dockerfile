@@ -28,7 +28,8 @@ RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 \
 
 # ----------------------------------------------------------------------------- dev
 FROM deps AS dev
-ENV VITE_CACHE_DIR=/workspace/node_modules/.vite
+# Tells vite.config.ts where the dependencies (and Vite's cache) live.
+ENV VITE_DEPS_DIR=/workspace/node_modules
 COPY --chmod=0755 docker/dev-entrypoint.sh /usr/local/bin/dev-entrypoint
 WORKDIR /workspace/app
 COPY --chown=node:node . .
@@ -37,7 +38,14 @@ ENTRYPOINT ["dev-entrypoint"]
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080", "--strictPort"]
 
 # --------------------------------------------------------------------------- build
-FROM dev AS build
+# Only what the bundle is made of, so editing nginx.conf, tests tooling or the Docker
+# scripts does not invalidate the build layer.
+FROM deps AS build
+ENV VITE_DEPS_DIR=/workspace/node_modules
+WORKDIR /workspace/app
+COPY --chown=node:node package.json package-lock.json index.html vite.config.ts tsconfig*.json ./
+COPY --chown=node:node public ./public
+COPY --chown=node:node src ./src
 RUN npm run build
 
 # ------------------------------------------------------------------------- runtime

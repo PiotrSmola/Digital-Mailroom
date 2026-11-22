@@ -41,7 +41,7 @@ x-backend-environment: &backend-environment
   WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:?WEBHOOK_HMAC_SECRET is not set; run scripts/setup to create .env}
   LLM_PROVIDER: ${LLM_PROVIDER:-fake}
   LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
-  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
   LLM_TEXT_MODEL: ${LLM_TEXT_MODEL:-google/gemma-4-12b-qat}
   LLM_VISION_MODEL: ${LLM_VISION_MODEL:-google/gemma-4-12b-qat}
 
@@ -56,7 +56,9 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      # -h 127.0.0.1: check over TCP. The Unix socket already answers while the image's
+      # init scripts run against a temporary, socket-only server.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       <<: *healthcheck-timing
 
   rabbitmq:
@@ -72,7 +74,9 @@ services:
     ports:
       - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # Proves the listeners (AMQP 5672 included) accept TCP connections, not only that the
+      # Erlang node runs.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       <<: *healthcheck-timing
 
   # One-shot: bring the database schema to the latest migration.
@@ -108,8 +112,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *backend-environment
-      # nginx in `web` is the only client; trust its X-Forwarded-* headers.
-      FORWARDED_ALLOW_IPS: "*"
+      # Trust X-Forwarded-* only from peers on private (Docker) networks. The proxy in
+      # front (nginx, or Vite in dev mode) is the edge and overwrites X-Forwarded-For with
+      # the address of its own client, so a browser cannot spoof request.client.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
     # The LLM runs on the host (LM Studio / Ollama); make the host reachable on Linux too.
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -150,7 +156,7 @@ services:
       <<: *healthcheck-timing
 
   # Optional: Ollama in Docker with the NVIDIA GPU (`--profile ollama`). Not started by
-  # default. Point the backend at it with OLLAMA_BASE_URL=http://ollama:11434.
+  # default. Point the backend at it with OLLAMA_BASE_URL=http://ollama:11434/v1.
   ollama:
     image: ollama/ollama:0.40.17
     profiles: ["ollama"]

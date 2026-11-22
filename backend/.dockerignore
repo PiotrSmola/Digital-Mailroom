@@ -8,3 +8,6 @@
 htmlcov
 Dockerfile
 .dockerignore
+# Never send local secrets into an image.
+**/.env
+**/.env.*
