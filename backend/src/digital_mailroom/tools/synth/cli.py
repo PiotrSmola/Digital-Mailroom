@@ -1,0 +1,325 @@
+"""Command line of the generator: records -> KSeF XML, PDF and image files + manifest.
+
+    docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
+    ... python -m digital_mailroom.tools.synth --count 30 --clean
+    ... python -m digital_mailroom.tools.synth --examples
+
+Every file gets its own invoice number (`sibling_numbers`: the XML keeps the record's
+number, the PDF and the image continue the seller's running number), so the forms of one
+record are not duplicates of each other. Every XML is validated against the bundled FA(3)
+schema; one invalid document fails the run and no manifest is written.
+
+The output depends only on the arguments: records, numbers, image seeds, profiles and the
+dev/test split all derive from `(seed, record index)`.
+"""
+
+import argparse
+import hashlib
+import shutil
+import sys
+import time
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Final
+
+from digital_mailroom.extraction.ksef import validate_fa3
+from digital_mailroom.tools.synth.degrade import IMAGE_PROFILES, pdf_to_image
+from digital_mailroom.tools.synth.ksef_xml import render_ksef_xml
+from digital_mailroom.tools.synth.manifest import (
+    DATASETS_DIR,
+    EXAMPLES_DIR,
+    GENERATED_DIR,
+    MANIFEST_NAME,
+    DocForm,
+    DocType,
+    ManifestEntry,
+    Split,
+    invoice_entry,
+    write_manifest,
+)
+from digital_mailroom.tools.synth.records import (
+    DEFAULT_SEED,
+    REFERENCE_DATE,
+    InvoiceRecord,
+    generate_invoice_records,
+    sibling_numbers,
+    with_number,
+)
+from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf
+
+DEFAULT_COUNT: Final = 30
+EXAMPLES_COUNT: Final = 3
+PDF_LAYOUT: Final = "basic"
+XML_LAYOUT: Final = "fa3"
+DEV_SHARE_PERCENT: Final = 70
+# Image profiles of the stage-1 data set, used in turn; stronger profiles (`phone_hard`)
+# are for the stage-7 evaluation set.
+GENERATOR_PROFILES: Final = ("scan", "phone")
+
+# Which of a record's sibling numbers each form carries (fixed, so a form's file does not
+# depend on which other forms are generated).
+_NUMBER_SLOT: Final = {DocForm.KSEF_XML: 0, DocForm.PDF: 1, DocForm.IMAGE: 2}
+_EXTENSION: Final = {DocForm.KSEF_XML: "xml", DocForm.PDF: "pdf", DocForm.IMAGE: "jpg"}
+
+_WRITE_HINT: Final = (
+    "The tools container runs as TOOLS_UID:TOOLS_GID (default 10001) and must be allowed "
+    "to write ./datasets; on Linux set both in .env to the output of `id -u` and `id -g` "
+    "(see .env.example). Files left by a run under another user must be removed by it."
+)
+
+
+if set(GENERATOR_PROFILES) - set(IMAGE_PROFILES):
+    raise RuntimeError(f"unknown image profile in {GENERATOR_PROFILES}")
+
+
+class GenerationError(RuntimeError):
+    """The run cannot produce a valid data set (invalid XML, unwritable output, ...)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Options:
+    out: Path
+    seed: int = DEFAULT_SEED
+    count: int = DEFAULT_COUNT
+    forms: tuple[DocForm, ...] = tuple(DocForm)
+    reference_date: date = REFERENCE_DATE
+    clean: bool = False
+
+
+# ------------------------------------------------------------------ derivations
+
+
+def _digest(*parts: object) -> bytes:
+    text = ":".join(["digital-mailroom", *map(str, parts)])
+    return hashlib.sha256(text.encode("utf-8")).digest()
+
+
+def split_for(seed: int, index: int) -> Split:
+    """About 70 % dev, 30 % test, fixed per (seed, record index)."""
+    bucket = int.from_bytes(_digest("split", seed, index)[:4], "big") % 100
+    return Split.DEV if bucket < DEV_SHARE_PERCENT else Split.TEST
+
+
+def image_seed_for(seed: int, index: int) -> int:
+    return int.from_bytes(_digest("image", seed, index)[:8], "big")
+
+
+def profile_for(index: int) -> str:
+    """`GENERATOR_PROFILES` in turn (scan, phone, scan, ...)."""
+    return GENERATOR_PROFILES[index % len(GENERATOR_PROFILES)]
+
+
+def file_path(form: DocForm, index: int, profile: str | None = None) -> str:
+    """Path relative to the output directory, e.g. `invoice/image/0001-phone.jpg`."""
+    stem = f"{index:04d}" if profile is None else f"{index:04d}-{profile}"
+    return f"{DocType.INVOICE.value}/{form.value}/{stem}.{_EXTENSION[form]}"
+
+
+# --------------------------------------------------------------------- rendering
+
+
+def _render(record: InvoiceRecord, form: DocForm, *, seed: int, index: int) -> bytes:
+    if form is DocForm.KSEF_XML:
+        xml = render_ksef_xml(record)
+        errors = validate_fa3(xml)
+        if errors:
+            raise GenerationError(
+                f"record {index} ({record.number}): invalid FA(3) XML: " + "; ".join(errors)
+            )
+        return xml
+    pdf = render_invoice_pdf(record, PDF_LAYOUT)
+    if form is DocForm.PDF:
+        return pdf
+    return pdf_to_image(pdf, seed=image_seed_for(seed, index), profile=profile_for(index))
+
+
+def generate_dataset(options: Options) -> list[ManifestEntry]:
+    """Render the files and write `manifest.jsonl` into `options.out`; returns the entries.
+
+    The manifest is removed first and written last, so a failed run never leaves a
+    manifest that disagrees with the files.
+    """
+    out = options.out
+    if options.clean:
+        _clean(out)
+    _prepare(out)
+    records = generate_invoice_records(options.seed, options.count, options.reference_date)
+    entries: list[ManifestEntry] = []
+    for index, record in enumerate(records):
+        numbers = sibling_numbers(record, len(_NUMBER_SLOT))
+        split = split_for(options.seed, index)
+        for form in options.forms:
+            file_record = with_number(record, numbers[_NUMBER_SLOT[form]])
+            data = _render(file_record, form, seed=options.seed, index=index)
+            profile = profile_for(index) if form is DocForm.IMAGE else None
+            relative = file_path(form, index, profile)
+            _write(out / relative, data)
+            entries.append(
+                invoice_entry(
+                    path=relative,
+                    data=data,
+                    record=file_record,
+                    form=form,
+                    layout=XML_LAYOUT if form is DocForm.KSEF_XML else PDF_LAYOUT,
+                    split=split,
+                    seed=options.seed,
+                    profile=profile,
+                )
+            )
+        if (index + 1) % 10 == 0 and index + 1 < len(records):
+            print(f"  {index + 1}/{len(records)} records", file=sys.stderr, flush=True)
+    write_manifest(out / MANIFEST_NAME, entries)
+    return entries
+
+
+# ---------------------------------------------------------------------- files
+
+
+def _clean(out: Path) -> None:
+    """Remove `out`; refused unless it lies strictly inside `datasets/`."""
+    root = DATASETS_DIR.resolve()
+    target = out.resolve()
+    if target == root or not target.is_relative_to(root):
+        raise GenerationError(f"--clean only works inside {DATASETS_DIR}/, not on {out}")
+    if target.exists():
+        try:
+            shutil.rmtree(target)
+        except PermissionError as error:
+            raise GenerationError(f"cannot delete {out}: {error}. {_WRITE_HINT}") from error
+
+
+def _prepare(out: Path) -> None:
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / MANIFEST_NAME).unlink(missing_ok=True)
+        probe = out / ".write-test"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except PermissionError as error:
+        raise GenerationError(f"cannot write to {out}: {error.strerror}. {_WRITE_HINT}") from error
+
+
+def _write(path: Path, data: bytes) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    except PermissionError as error:
+        raise GenerationError(f"cannot write {path}: {error.strerror}. {_WRITE_HINT}") from error
+
+
+# ----------------------------------------------------------------- command line
+
+
+def _forms(value: str) -> tuple[DocForm, ...]:
+    names = {name.strip() for name in value.split(",") if name.strip()}
+    valid = {form.value for form in DocForm}
+    unknown = sorted(names - valid)
+    if unknown or not names:
+        raise argparse.ArgumentTypeError(
+            f"unknown form(s) {', '.join(unknown) or '(none)'}; valid: {', '.join(valid)}"
+        )
+    return tuple(form for form in DocForm if form.value in names)
+
+
+def _count(value: str) -> int:
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return count
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m digital_mailroom.tools.synth",
+        description="Generate synthetic cost invoices (KSeF XML, PDF, scan/photo JPEG) "
+        "with a manifest of the expected extraction results.",
+    )
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="default: %(default)s")
+    parser.add_argument(
+        "--count",
+        type=_count,
+        default=None,
+        help=f"number of records (default: {DEFAULT_COUNT}, with --examples {EXAMPLES_COUNT})",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help=f"output directory (default: {GENERATED_DIR}, with --examples {EXAMPLES_DIR})",
+    )
+    parser.add_argument(
+        "--forms",
+        type=_forms,
+        default=tuple(DocForm),
+        help="comma-separated subset of " + ",".join(form.value for form in DocForm),
+    )
+    parser.add_argument(
+        "--reference-date",
+        type=date.fromisoformat,
+        default=REFERENCE_DATE,
+        help="issue dates fall within 60 days before it (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--clean",
+        action="store_true",
+        help=f"delete the output directory first (only inside {DATASETS_DIR}/)",
+    )
+    parser.add_argument(
+        "--examples",
+        action="store_true",
+        help=f"small committed preset: {EXAMPLES_COUNT} records into {EXAMPLES_DIR}, cleaned first",
+    )
+    return parser
+
+
+def options_from_args(argv: Sequence[str] | None = None) -> Options:
+    args = _parser().parse_args(argv)
+    examples: bool = args.examples
+    default_count = EXAMPLES_COUNT if examples else DEFAULT_COUNT
+    default_out = EXAMPLES_DIR if examples else GENERATED_DIR
+    return Options(
+        out=args.out if args.out is not None else default_out,
+        seed=args.seed,
+        count=args.count if args.count is not None else default_count,
+        forms=args.forms,
+        reference_date=args.reference_date,
+        clean=args.clean or examples,
+    )
+
+
+def summary(entries: Sequence[ManifestEntry], records: int, out: Path, elapsed: float) -> str:
+    by_form = Counter(entry.form.value for entry in entries)
+    by_split = Counter(entry.split.value for entry in entries)
+    by_profile = Counter(entry.profile for entry in entries if entry.profile is not None)
+    files_per_record = max(1, len(by_form))
+    lines = [
+        f"Wrote {len(entries)} files for {records} records to {out} "
+        f"(+ {MANIFEST_NAME}) in {elapsed:.1f} s",
+        "  files per form:   "
+        + ", ".join(f"{form} {count}" for form, count in sorted(by_form.items())),
+        "  records by split: "
+        + ", ".join(
+            f"{name} {count // files_per_record}" for name, count in sorted(by_split.items())
+        ),
+    ]
+    if by_profile:
+        lines.append(
+            "  image profiles:   "
+            + ", ".join(f"{name} {count}" for name, count in sorted(by_profile.items()))
+        )
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    options = options_from_args(argv)
+    started = time.perf_counter()
+    try:
+        entries = generate_dataset(options)
+    except GenerationError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(summary(entries, options.count, options.out, time.perf_counter() - started))
+    return 0
