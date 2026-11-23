@@ -1,13 +1,13 @@
 {#- Page skeleton shared by every layout. A layout extends it and fills `layout_css`
-    (its own stylesheet, included inline) and `content`. No external resources: the
-    renderer refuses every URL. -#}
+    (its own stylesheet, inserted raw by `stylesheet()`) and `content`. No external
+    resources: the renderer refuses every URL. -#}
 <!DOCTYPE html>
 <html lang="pl">
 <head>
 <meta charset="utf-8">
 <title>Faktura VAT {{ record.number }}</title>
 <style>
-{% include "common.css" %}
+{{ stylesheet("common.css") }}
 {% block layout_css %}{% endblock %}
 </style>
 </head>

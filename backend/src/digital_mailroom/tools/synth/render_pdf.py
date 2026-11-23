@@ -4,13 +4,30 @@ HTML from a Jinja2 template (one template per layout in `templates/`, shared par
 CSS) is laid out by WeasyPrint. Every printed value comes from the record; the filters
 below only format it the Polish way (`1 234,50`, `15.11.2026`, `583-274-10-92`, `23%`).
 The only arithmetic is the per-rate gross (`net + vat`, exact `Decimal` addition), which
-the record does not carry as a field.
+the record does not carry as a field. Optional values that are None (bank account,
+exemption basis) leave their row out; a None that reaches the output prints as a dash, never
+as "None".
 
-Output is byte-deterministic for the same record and layout: the templates contain no
-dates or ids, WeasyPrint writes no creation date and no file identifier unless asked to,
-and nothing is fetched (every URL lookup fails the rendering).
+Text layer. pdfium (and other extractors) read a line that ends in "-" as a hyphenated
+word: it reports U+FFFE and joins the halves, and a line break after "/" becomes a space,
+so "Kowalska-Nowakowska" or "FV/12/11/2026" wrapped at the line end would not come back
+as the record's value. Record text therefore goes through `keep_words`, which puts a
+WORD JOINER (U+2060) around every "-", "/" and dash inside a word, so the word breaks
+only at spaces; the invoice number goes through `keep_together` and does not break at
+all. WeasyPrint draws no glyph for U+2060, so the text layer holds exactly the record's
+characters. A word wider than its cell still breaks, as a last resort, wherever
+`overflow-wrap: anywhere` puts the break (class `text`), instead of overflowing. (CSS
+`white-space: nowrap` cannot do this: it also disables that last-resort break.)
+
+Output is byte-deterministic for the same record and layout within one image build: the
+templates contain no dates or ids, WeasyPrint writes no creation date and no file
+identifier unless asked to, and nothing is fetched (every URL lookup fails the
+rendering). Across builds the bytes may change: the WeasyPrint version is embedded as the
+PDF `/Producer`, and layout and font embedding depend on Pango, HarfBuzz, fontconfig and
+the fonts from apt and on the Python packages pinned in `uv.lock`.
 """
 
+import re
 from datetime import date
 from decimal import Decimal
 from functools import cache
@@ -95,13 +112,40 @@ def format_rate(rate: VatRate) -> str:
     return f"{format_quantity(percent)}%"
 
 
+WORD_JOINER: Final = "\u2060"
+# "-", "/", and the hyphen and dash characters U+2010-U+2014 between two non-space
+# characters: Unicode line breaking (UAX #14) allows a break after (some: before) them.
+_IN_WORD_BREAK: Final = re.compile(r"(?<=\S)([-/\u2010-\u2014])(?=\S)")
+
+
+def _join_words(value: str) -> str:
+    return _IN_WORD_BREAK.sub(lambda match: f"{WORD_JOINER}{match[1]}{WORD_JOINER}", value)
+
+
+def keep_words(value: str) -> Markup:
+    """Escaped text whose words never break at "-", "/" or a dash, only at spaces.
+
+    `"Kowalska-Nowakowska"` stays whole on one line (or moves to the next one), so the
+    text layer gives it back unchanged. See the module docstring.
+    """
+    return escape(_join_words(value))
+
+
+def keep_together(value: str) -> Markup:
+    """Escaped text that does not break at all, spaces included (the invoice number).
+
+    Only a value wider than its cell still breaks, as a last resort (`overflow-wrap`).
+    """
+    return escape(_join_words(value).replace(" ", " " + WORD_JOINER))
+
+
 def party_name(name: str) -> Markup:
-    """Escaped name whose trailing legal form never breaks across lines ("sp. z o.o.")."""
+    """Escaped name (`keep_words`) whose trailing legal form never breaks ("sp. z o.o.")."""
     for form in _MULTI_WORD_LEGAL_FORMS:
         if name.endswith(" " + form):
             head = name[: -len(form)]
-            return escape(head) + Markup('<span class="nowrap">{}</span>').format(form)
-    return escape(name)
+            return keep_words(head) + Markup('<span class="nowrap">{}</span>').format(form)
+    return keep_words(name)
 
 
 def rate_gross(total: RateTotal) -> Decimal:
@@ -220,6 +264,27 @@ def amount_in_words(value: Decimal) -> str:
 # ------------------------------------------------------------------- rendering
 
 
+MISSING_VALUE: Final = "—"  # em dash
+
+
+def _finalize(value: object) -> object:
+    """Every `{{ ... }}` output passes here: None prints as a dash, never as "None"."""
+    return MISSING_VALUE if value is None else value
+
+
+@cache
+def stylesheet(name: str) -> Markup:
+    """A CSS file of `templates/`, inserted as it is (not rendered as a Jinja template, so
+    a `{#` or `{{` in CSS cannot break the page)."""
+    path = _TEMPLATES_DIR / name
+    if path.suffix != ".css" or path.parent != _TEMPLATES_DIR or not path.is_file():
+        raise ValueError(f"unknown stylesheet {name!r}")
+    css = path.read_text(encoding="utf-8")
+    if "</" in css:  # would end the <style> element early
+        raise ValueError(f"stylesheet {name!r} must not contain '</'")
+    return Markup(css)  # noqa: S704  # a file of this package, checked above
+
+
 @cache
 def _environment() -> Environment:
     env = Environment(
@@ -229,8 +294,12 @@ def _environment() -> Environment:
         trim_blocks=True,
         lstrip_blocks=True,
         keep_trailing_newline=True,
+        finalize=_finalize,
     )
+    env.globals["stylesheet"] = stylesheet
     env.filters.update(
+        text=keep_words,
+        nobreak=keep_together,
         amount=format_amount,
         quantity=format_quantity,
         date_pl=format_date,
