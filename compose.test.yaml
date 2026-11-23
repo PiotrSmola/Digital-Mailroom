@@ -53,6 +53,10 @@ services:
       context: ./backend
       target: dev
     command: ["sh", "docker/check.sh"]
+    # The committed example data set lives outside the backend build context; its tests
+    # (tests/unit/test_fqa3_examples.py) look for it at /datasets and skip without it.
+    volumes:
+      - ./datasets:/datasets:ro
     environment:
       LOG_LEVEL: WARNING
       DATA_DIR: /tmp/data
