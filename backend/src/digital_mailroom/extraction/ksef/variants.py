@@ -6,10 +6,18 @@ advance and settlement invoices, foreign currency, the margin scheme, reverse ch
 `UnsupportedVariant` codes below. The checks run in a fixed order and the first hit
 decides, so each document gets exactly one, stable reason.
 
-Tolerated, because the invoice is still a plain one and its amounts mean what `Invoice`
-says: a JST or VAT-group buyer (`Podmiot2/JST`, `GV` = 1) with its `Podmiot3`, other
-third parties, an attachment (`Zalacznik`), extra settlement (`Rozliczenie`), an invoice
-for a receipt (`FP`), per-line sale dates (`P_6A`) and an exemption (`zw`, with its basis).
+Policy where FIELD_MAP section 11 lists a row but the invoice is still a plain one and
+its amounts mean what `Invoice` says (tolerated, extracted): a JST or VAT-group buyer
+(`Podmiot2/JST`, `GV` = 1) with its `Podmiot3`, other third parties, an attachment
+(`Zalacznik`), and an extra settlement (`Fa/Rozliczenie`) that leaves the amount payable
+at `P_15`. Also tolerated: an invoice for a receipt (`FP`), per-line sale dates (`P_6A`)
+and an exemption (`zw`, with its basis).
+
+Not tolerated: a `Rozliczenie` that changes the amount payable (`settlement_adjustment`:
+`DoZaplaty` or `DoRozliczenia` differing from `P_15`, or charges and deductions that do
+not cancel out), because `Invoice` has nowhere to keep it and the gross total would be
+mistaken for what is due (official sample 26: a 5 PLN deposit, `DoZaplaty` 36.50 against
+`P_15` 31.50); and a partly paid invoice (`partial_payment`, FIELD_MAP section 7).
 
 lxml is untyped (`Any`); the element helpers stay in this module and `parser.py`.
 """
@@ -57,12 +65,17 @@ class UnsupportedVariant(StrEnum):
     SPECIAL_PROCEDURE = "special_procedure"  # OSS, Section XII chapter 6a
     TAXI_LUMP_SUM = "taxi_lump_sum"
     BUYER_WITHOUT_NIP = "buyer_without_nip"  # EU VAT number, other id or none
+    # `Fa/Rozliczenie` changes the amount payable away from `P_15` (see the module doc).
+    SETTLEMENT_ADJUSTMENT = "settlement_adjustment"
     GROSS_PRICING = "gross_pricing"  # P_9B / P_11A instead of P_9A / P_11
     DISCOUNT = "discount"  # P_10, a discount not included in the unit price
     HISTORICAL_VAT_RATE = "historical_vat_rate"  # 22 % or 7 %
     NO_LINES = "no_lines"
     INCOMPLETE_LINE = "incomplete_line"  # a line without name, net value or rate
     BUYER_INCOMPLETE = "buyer_incomplete"  # a buyer without name or address
+    # `Platnosc/ZnacznikZaplatyCzesciowej` = 1: partly paid; `Invoice.payment` holds only
+    # "paid" or "not paid", and either would misstate the amount still due.
+    PARTIAL_PAYMENT = "partial_payment"
 
 
 # `RodzajFaktury` values and what they mean (FIELD_MAP 5.4).
@@ -127,6 +140,13 @@ LINE_MARKERS: Final = (
 BUYER_OTHER_IDS: Final = ("KodUE", "NrVatUE", "NrID", "BrakID")
 # Rates the schema still allows but `VatRate` does not hold (they ended in 2011).
 HISTORICAL_RATES: Final = frozenset({"22", "7"})
+# `Platnosc/ZnacznikZaplatyCzesciowej` (FIELD_MAP 7): 1 = partly paid (unsupported),
+# 2 = paid in full in instalments (extracted as paid).
+PARTIAL_PAYMENT_MARKER: Final = "Fa/Platnosc/ZnacznikZaplatyCzesciowej"
+PARTLY_PAID: Final = "1"
+# Required FA(3) elements the variant checks read; without them a document is only
+# schema-invalid (see `unsupported_variant`).
+REQUIRED_FOR_VARIANTS: Final = ("Fa", "Fa/RodzajFaktury", "Fa/KodWaluty")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -263,6 +283,35 @@ def _buyer(root: Any) -> VariantHit | None:
     return None
 
 
+def _amount(value: str | None) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        return Decimal(value)
+    except ArithmeticError:
+        return None
+
+
+def _settlement_adjustment(root: Any) -> VariantHit | None:
+    if not _present(root, "Fa/Rozliczenie"):
+        return None
+    gross = _amount(_first(root, "Fa/P_15"))
+    for element in ("Fa/Rozliczenie/DoZaplaty", "Fa/Rozliczenie/DoRozliczenia"):
+        value = _first(root, element)
+        if value is not None and (gross is None or _amount(value) != gross):
+            return VariantHit(UnsupportedVariant.SETTLEMENT_ADJUSTMENT, element, value)
+    # Without a stated result: the charges and deductions themselves must cancel out.
+    totals = []
+    for kind in ("Obciazenia", "Odliczenia"):
+        amounts = [_amount(value) for value in _texts(root, f"Fa/Rozliczenie/{kind}/Kwota")]
+        if any(amount is None for amount in amounts):
+            return VariantHit(UnsupportedVariant.SETTLEMENT_ADJUSTMENT, f"Fa/Rozliczenie/{kind}")
+        totals.append(sum((amount for amount in amounts if amount is not None), Decimal(0)))
+    if totals[0] != totals[1]:
+        return VariantHit(UnsupportedVariant.SETTLEMENT_ADJUSTMENT, "Fa/Rozliczenie")
+    return None
+
+
 def _line_markers(root: Any) -> VariantHit | None:
     for child, reason in LINE_MARKERS:
         values = _texts(root, f"Fa/FaWiersz/{child}")
@@ -307,18 +356,27 @@ def _buyer_details(root: Any) -> VariantHit | None:
     return None
 
 
-# In FIELD_MAP section 11 order, then what `Invoice` itself cannot hold.
+def _partial_payment(root: Any) -> VariantHit | None:
+    value = _first(root, PARTIAL_PAYMENT_MARKER)
+    if value == PARTLY_PAID:
+        return VariantHit(UnsupportedVariant.PARTIAL_PAYMENT, PARTIAL_PAYMENT_MARKER, value)
+    return None
+
+
+# After `_not_fa3`: in FIELD_MAP section 11 order, then what `Invoice` itself cannot hold
+# (lines, buyer, and last the payment state of section 7, the least structural one).
 _CHECKS: Final[tuple[Callable[[Any], VariantHit | None], ...]] = (
-    _not_fa3,
     _invoice_kind,
     _currency,
     _annotations,
     _rates,
     _buyer,
+    _settlement_adjustment,  # the "Extra settlement" row, before gross pricing
     _line_markers,
     _historical_rates,
     _lines,
     _buyer_details,
+    _partial_payment,
 )
 
 
@@ -327,7 +385,16 @@ def unsupported_variant(root: Any) -> VariantHit | None:
 
     `root` is the document element returned by `parse_fa3` (any `Faktura`, even one of
     another structure version, which gives `not_fa3`).
+
+    An FA(3) document without the elements the variant is told by (`Fa`,
+    `Fa/RodzajFaktury`, `Fa/KodWaluty`, all required) gives None: it is schema-invalid,
+    and the schema messages say what is wrong better than a guessed variant would.
     """
+    hit = _not_fa3(root)
+    if hit is not None:
+        return hit
+    if any(not _present(root, element) for element in REQUIRED_FOR_VARIANTS):
+        return None
     for check in _CHECKS:
         hit = check(root)
         if hit is not None:

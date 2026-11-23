@@ -1,5 +1,6 @@
 """Invoice rules beyond consistency: buyer is the organisation, issue date, duplicate."""
 
+import re
 import uuid
 from datetime import date
 from pathlib import Path
@@ -18,7 +19,9 @@ REFERENCE = date(2026, 11, 23)
 
 
 def _invoice(**changes: object) -> Invoice:
-    result = KsefXmlExtractor().extract(SAMPLE.read_bytes())
+    # Without its deposit settlement (`Rozliczenie`), an unsupported variant on its own.
+    xml = re.sub(rb"<Rozliczenie>.*</Rozliczenie>", b"", SAMPLE.read_bytes())
+    result = KsefXmlExtractor().extract(xml)
     assert isinstance(result, Extracted)
     data = result.invoice.model_dump(mode="json")
     buyer = dict(data["buyer"], nip=ORGANIZATION_NIP)

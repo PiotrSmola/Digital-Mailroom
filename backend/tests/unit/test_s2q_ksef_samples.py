@@ -6,12 +6,12 @@ reads the XML with lxml and shares no code with `extraction.ksef.variants`. The 
 `STRICT` below is the result of running that classifier by hand over the 26 files; the
 test recomputes it, so the two cannot drift apart.
 
-Five samples (1, 9, 24, 25, 26) are extracted by the implementation. By section 11 only
+Four samples (1, 9, 24, 25) are extracted by the implementation. By section 11 only
 sample 1 is a plain invoice: 9 has a JST buyer (`Podmiot2/JST` = 1), 24 and 25 carry an
 attachment (`Zalacznik`) and an extra settlement (`Rozliczenie`), 26 an extra settlement.
-The implementation tolerates these on purpose (see the docstring of `variants.py`), which
-contradicts the table, so those four are marked `xfail(strict=True)` as a decision for the
-owner of the plan, not as a crash.
+The owner of the plan decided (`POLICY`, documented in `variants.py`): a JST buyer, an
+attachment and a settlement that leaves the amount payable at `P_15` (24, 25) are
+tolerated; a settlement that changes it (26) is the `settlement_adjustment` variant.
 """
 
 from decimal import Decimal
@@ -118,11 +118,12 @@ STRICT: dict[int, UnsupportedVariant | str | None] = {
     25: UNMAPPED,  # attachment
     26: UNMAPPED,  # extra settlement (a 5 PLN deposit: amount payable 36.50, gross 31.50)
 }
-TOLERATED = {
-    9: "JST buyer (Podmiot2/JST = 1)",
-    24: "attachment (Zalacznik) and extra settlement (Rozliczenie)",
-    25: "attachment (Zalacznik) and extra settlement (Rozliczenie)",
-    26: "extra settlement (Rozliczenie: DoZaplaty 36.50 against P_15 31.50)",
+# The plan owner's decision for the rows the extractor does not apply literally.
+POLICY: dict[int, UnsupportedVariant | None] = {
+    9: None,  # JST buyer (Podmiot2/JST = 1): tolerated
+    24: None,  # attachment, and a settlement with DoZaplaty = P_15 (53.63): tolerated
+    25: None,  # the same as 24
+    26: V.SETTLEMENT_ADJUSTMENT,  # Rozliczenie: DoZaplaty 36.50 against P_15 31.50
 }
 
 
@@ -136,24 +137,9 @@ def test_the_samples_are_the_26_official_files() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "number",
-    [
-        pytest.param(
-            n,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=f"BUG: FIELD_MAP section 11 does not support {TOLERATED[n]}, but "
-                "the extractor extracts the sample (tolerated on purpose in variants.py)",
-            ),
-        )
-        if n in TOLERATED
-        else n
-        for n in range(1, 27)
-    ],
-)
+@pytest.mark.parametrize("number", range(1, 27))
 def test_outcome_follows_field_map_section_11(number: int) -> None:
-    expected = STRICT[number]
+    expected = POLICY[number] if number in POLICY else STRICT[number]
     result = KsefXmlExtractor().extract((OFFICIAL / f"FA_3_Przyklad_{number}.xml").read_bytes())
     if expected is None:
         assert isinstance(result, Extracted), result
@@ -172,10 +158,10 @@ def test_exactly_the_samples_the_implementer_reported_are_extracted() -> None:
             extractor.extract((OFFICIAL / f"FA_3_Przyklad_{n}.xml").read_bytes()), Extracted
         )
     ]
-    assert extracted == [1, 9, 24, 25, 26]
+    assert extracted == [1, 9, 24, 25]
 
 
-@pytest.mark.parametrize("number", [1, 9, 24, 25, 26])
+@pytest.mark.parametrize("number", [1, 9, 24, 25])
 def test_extracted_values_are_the_ones_in_the_xml(number: int) -> None:
     root = _root(number)
     result = KsefXmlExtractor().extract((OFFICIAL / f"FA_3_Przyklad_{number}.xml").read_bytes())
@@ -192,10 +178,13 @@ def test_extracted_values_are_the_ones_in_the_xml(number: int) -> None:
     assert [line.name for line in invoice.lines] == [" ".join(n.split()) for n in names]
 
 
-def test_sample_26_extracted_without_its_amount_payable() -> None:
-    """The extracted record has nowhere to keep `DoZaplata` (36.50) next to gross 31.50."""
+def test_sample_26_is_not_extracted_without_its_amount_payable() -> None:
+    """The extracted record has nowhere to keep `DoZaplaty` (36.50) next to gross 31.50,
+    so the sample goes to a person instead."""
     result = KsefXmlExtractor().extract((OFFICIAL / "FA_3_Przyklad_26.xml").read_bytes())
-    assert isinstance(result, Extracted)
-    dumped = result.invoice.model_dump(mode="json")
-    assert "36.5" not in repr(dumped)
-    assert dumped["total_gross"] == "31.50"
+    assert isinstance(result, Unsupported), result
+    assert result.variant.params() == {
+        "reason": "settlement_adjustment",
+        "element": "Fa/Rozliczenie/DoZaplaty",
+        "value": "36.5",
+    }
