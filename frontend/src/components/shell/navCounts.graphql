@@ -1,0 +1,11 @@
+# Counts shown next to the navigation links ("Inbox: N to review", "Errors: N").
+# `statusCounts` ignores the status part of the filter and lists every status, so one
+# tiny page of the unfiltered list gives every count the navigation needs.
+query NavCounts {
+  documents(page: { first: 1 }) {
+    statusCounts {
+      status
+      count
+    }
+  }
+}
