@@ -2,7 +2,8 @@
 
 The data set lives next to `backend/` in the repository, outside the backend image's build
 context, so these tests skip when `datasets/examples/manifest.jsonl` is not reachable
-(mount the repository's `datasets/` at `/datasets` in the dev container to run them).
+(`compose.test.yaml` mounts the repository's `datasets/` read-only at `/datasets`, so they
+run in `scripts/check.sh`; do the same in another dev container to run them there).
 They check that the manifest validates, that the SHA-256 values match the files, that
 `--examples` reproduces the committed bytes, that the examples never collide with the
 default data set, and that `datasets/.gitattributes` / `.editorconfig` protect the bytes.
