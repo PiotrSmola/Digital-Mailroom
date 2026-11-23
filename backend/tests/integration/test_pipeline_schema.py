@@ -45,7 +45,7 @@ async def test_intake_writes_a_document_and_its_messages_in_one_transaction(
         db_session.add(document)
         await db_session.flush()
         message = StageMessage(
-            document_id=document.id, stage=Stage.TEXT, correlation_id=uuid.uuid4()
+            version=1, document_id=document.id, stage=Stage.TEXT, correlation_id=uuid.uuid4()
         )
         stage_row = await enqueue_stage(db_session, message)
         event = DocumentEvent(

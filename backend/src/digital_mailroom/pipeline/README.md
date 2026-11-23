@@ -44,9 +44,17 @@ async def handle(ctx: StageContext, document: DocumentSnapshot) -> StageResult: 
   `status` must be in `STAGE_SUCCESS[stage]` (e.g. validate: `APPROVED` or
   `NEEDS_REVIEW`). `updates` names the columns to set (`None` = unchanged):
   `content_kind`, `doc_type`, `department`, `source_text`, `extracted`, `final`.
-  `findings` replace this stage's earlier rows in `validation_results`.
+  `findings` replace the `validation_results` rows of this stage and of every later
+  stage (a re-run makes them stale).
 - `Retry(error_code, message)`: a transient problem (timeout, model not reachable).
 - `Fail(error_code, message)`: permanent (corrupt or unsupported file); no retry.
+
+The result types validate themselves in `__post_init__`: codes (`code`, `kind`,
+`error_code`) are snake_case, at most 64 characters; `params`, `extracted` and `final`
+hold only JSON values (`check_json`: Decimals and dates already strings, finite floats,
+string keys); no text contains NUL (`\x00`). A violation raises `ValueError` in the
+handler, i.e. retried and then FAILED, never an endless loop. Exception:
+`DocumentUpdates.source_text` may contain NUL; the runner strips it.
 
 Handlers:
 
@@ -54,6 +62,11 @@ Handlers:
 - read the file with `document.file_path(ctx.data_dir)`, never with a path of their own;
 - use `ctx.lookups` for the read-only queries they need (the invoice duplicate check);
 - may raise: the runner treats any exception as `Retry(UNEXPECTED_ERROR, repr(exc))`;
+- run blocking or CPU-heavy work (PDF parsing, images, OCR) via `asyncio.to_thread`:
+  handlers share the worker's event loop;
+- finish within the stage timeout (`runner.DEFAULT_STAGE_TIMEOUTS`: text 120 s,
+  classify 300 s, extract 600 s, validate 60 s), or the runner cancels them and
+  records `Retry(STAGE_TIMEOUT)`;
 - do not emit events: the runner emits `document.status_changed` for every status change;
 - record a `model` name (`fake`, the LM Studio model id) when they called a model.
 
@@ -63,9 +76,19 @@ What each stage sets:
 |---|---|---|---|
 | text | RECEIVED | TEXT_READY | `content_kind`, `source_text` (none for XML and plain images in stage 2: Tesseract is stage 3) |
 | classify | TEXT_READY | CLASSIFIED, or NEEDS_REVIEW for `unknown` | `doc_type`, `department` (invoice -> `accounting`) |
-| extract | CLASSIFIED | EXTRACTED, or NEEDS_REVIEW (`unsupported_variant`, `fake_provider_unknown_file`) | `extracted` (JSON of `Invoice`, amounts as strings) |
+| extract | CLASSIFIED | EXTRACTED, or NEEDS_REVIEW (`unsupported_variant`, `fake_provider_unknown_file`, `no_extractor_for_type`) | `extracted` (JSON of `Invoice`, amounts as strings) |
 | validate | EXTRACTED | APPROVED (all rules passed, no `uncertain` field) or NEEDS_REVIEW | `final` = `extracted` when APPROVED; findings with field states |
 | export | APPROVED | EXPORTED | stage 6; in stage 2 `next_stage(APPROVED)` is None, APPROVED is final |
+
+- `customer_email` and `trainee_request` have no extractor before stage 6: extract
+  returns `Advance(NEEDS_REVIEW, findings=(Finding(code=NO_EXTRACTOR_FOR_TYPE,
+  passed=False),))`.
+- Field states: one aggregated `Finding(code=FIELD_STATE, field=<path>,
+  field_state=...)` per extracted field, by precedence rule_failed > uncertain >
+  confirmed. Stage 2 has no grounding in the source text yet, so a field of a non-XML
+  document that no rule confirmed is `uncertain`: PDFs and images end in NEEDS_REVIEW in
+  stage 2; KSeF XML fields are confirmed by the parser.
+- The workers consume only the stages `build_handlers()` returns (no export in stage 2).
 
 A review reason is a `Finding(code=..., passed=False)` attached to the `Advance` to
 NEEDS_REVIEW (`UNKNOWN_DOC_TYPE`, `FAKE_PROVIDER_UNKNOWN_FILE`, `UNSUPPORTED_VARIANT`,
@@ -80,41 +103,68 @@ For each delivery on `q.<stage>`:
 1. Parse with `parse_stage_message`. A body that does not parse is rejected with
    `requeue=False` (the stage queue dead-letters it to `q.dead`) and logged.
 2. Bind `correlation_id`, `document_id`, `stage`, `attempt` to the structlog context.
-3. Read the document (short read-only transaction). Missing, or its status is not
-   `STAGE_INPUT[stage]`: a duplicate or stale message. Record a `skipped` stage run if
-   the document exists, ack, done.
-4. Call the handler outside any transaction, with a `StageContext`.
-5. In one transaction:
+3. Read the document (short read-only transaction). Missing, its status is not
+   `STAGE_INPUT[stage]`, or its `version` is not `message.version`: a duplicate or
+   outdated message. Record a `skipped` stage run if the document exists, ack, done.
+4. Call the handler outside any transaction, with a `StageContext`, inside
+   `asyncio.timeout(stage timeout)` (expired: `Retry(STAGE_TIMEOUT)`). Model stages
+   (classify, extract) also hold a per-process `asyncio.Semaphore(1)`, so a worker
+   sends one model request at a time whatever its prefetch.
+5. In one transaction (the new version is `message.version + 1`):
    - **Advance**: check `is_stage_success(stage, status)` (otherwise handle it as
      `Fail(INVALID_STAGE_RESULT)`); `UPDATE documents SET status=..., <updates>,
      failed_stage=NULL, version=version+1 WHERE id=:id AND status=:expected AND
-     version=:seen`; replace this stage's `validation_results`; insert a `stage_runs` row
-     (`ok`); `enqueue_event(status_changed)`; if `next_stage(new_status)` is a stage,
-     `enqueue_stage(StageMessage(document_id, next, attempt=1, same correlation_id))`.
+     version=:message_version` (NUL stripped from `source_text`); delete the
+     `validation_results` of this stage and of every later one, insert the findings;
+     insert a `stage_runs` row (`ok`); `enqueue_event(status_changed)`; if
+     `next_stage(new_status)` is a stage, `enqueue_stage(StageMessage(document_id, next,
+     attempt=1, same correlation_id, version=new version))`.
    - **Retry**: `exchange = retry_exchange_for(message.attempt)`. Not None: guarded
      update setting `last_error_code`/`last_error` (status unchanged, version+1),
-     `stage_runs` row (`retry`), `enqueue_stage(message.retried(), exchange=exchange)`.
-     None (retries exhausted): handle it as Fail with the same code.
+     `stage_runs` row (`retry`), `enqueue_stage(message.retried(version=new version),
+     exchange=exchange)`. None (retries exhausted): handle it as Fail with the same code.
    - **Fail**: guarded update to `FAILED` with `failed_stage=stage`,
      `last_error_code`, `last_error`; `stage_runs` row (`failed`); event; and a copy of
      the message to `dead` via `enqueue(exchange=DEAD_EXCHANGE, routing_key=
      stage_routing_key(stage), payload=message, headers={"x-error-code": code})`.
    - The guarded `UPDATE` matching zero rows means another delivery won: roll back,
      ack, nothing else.
-6. Ack only after the commit. If the transaction fails (database down), nack with
-   `requeue=True`; the status guard makes the redelivery safe.
+6. Ack only after the commit. If the transaction fails, the error decides:
+   - the database refused the data (`DataError`, `IntegrityError`, a value that could
+     not be bound): a handler bug; record `Fail(INVALID_STAGE_RESULT)` in a fresh
+     transaction (FAILED, `failed_stage`) and ack, so it cannot loop;
+   - anything else (connection lost, database down): nothing was written; wait (1 s,
+     doubling per consecutive error up to 30 s), then nack with `requeue=True`. The
+     status and version guard makes the redelivery safe.
+
+Versions: every writer of a stage message sets `StageMessage.version` to the version its
+own write gave the document: intake 1, the runner `seen + 1` (Advance and Retry), the
+manual retry and the reclassification `v + 1`. So at most one message per document is
+live; anything older (a duplicate, a retry chain overtaken by a manual action) is
+skipped.
 
 Prefetch: `worker-llm` (classify, extract) 1, `worker-io` (text, validate, export) 10.
-Set the consumers up through `broker.run_setup(...)` after `declare_topology(channel)`.
+One channel per consumed queue, each set up by its own `broker.run_setup(...)` (open the
+channel, `set_qos`, `declare_topology(channel)`, `consume` last). `run_setup` closes the
+channels a failed attempt opened, so nothing is left behind or restored twice.
 
 `stage_runs.started_at` is taken before the handler is called, `finished_at` before the
 commit; `attempt` is `message.attempt`; `model` comes from the result.
 
-**Manual retry** ("Ponów", `pipeline/actions.py`, used by the API later): in one
-transaction, guarded `UPDATE ... SET status=retry_status(failed_stage),
-failed_stage=NULL, version=version+1 WHERE id=:id AND status='FAILED'`, then
-`enqueue_stage(StageMessage(stage=failed_stage, attempt=1, correlation_id=uuid4()))`
-and a status event.
+**Manual retry** ("Ponów", `pipeline/actions.retry_document`, used by the API later):
+in the caller's transaction, guarded `UPDATE ... SET status=retry_status(failed_stage),
+failed_stage=NULL, version=version+1 WHERE id=:id AND status='FAILED' AND
+version=:seen`, then `enqueue_stage(StageMessage(stage=failed_stage, attempt=1,
+correlation_id=uuid4(), version=v+1))` and a status event. `last_error*` stay as history.
+
+**Reclassification** (`pipeline/actions.reclassify_document`, a person picks the type of
+a NEEDS_REVIEW document): guarded update to CLASSIFIED with `doc_type`, `department`,
+`extracted=NULL`, `final=NULL`, version+1; delete the findings of classify and of every
+later stage; queue `extract` (attempt 1, new correlation id, `version=v+1`) and a status
+event.
+
+Deferred to stage 4: a sweeper for documents stuck in a processing status (a message
+lost for good, e.g. a purged queue).
 
 ## Retry policy
 
@@ -127,13 +177,17 @@ and a status event.
 
 ## The outbox relay (A)
 
-`SELECT ... FROM outbox WHERE published_at IS NULL ORDER BY id LIMIT n FOR UPDATE SKIP
-LOCKED` (index `ix_outbox_unpublished`), publish each row on a channel with publisher
-confirms, then set `published_at` in the same transaction. Properties:
-`content_type=application/json`, persistent delivery, `message_id="outbox-<id>"`,
-`correlation_id` from the payload when it has one, `headers` from the row. A failed
-publish increments `attempts` and sets `last_error`; the row stays unpublished. Wake up
-on a short poll interval (LISTEN/NOTIFY is optional).
+`SELECT ... FROM outbox WHERE published_at IS NULL ORDER BY attempts, id LIMIT n FOR
+UPDATE SKIP LOCKED`, publish each row on a channel with publisher confirms, then set
+`published_at` in the same transaction. Properties: `content_type=application/json`,
+persistent delivery, `message_id="outbox-<id>"`, `correlation_id` from the payload when
+it has one, `headers` from the row. A failed publish increments `attempts`, sets
+`last_error` and ends the pass; the row stays unpublished (ordering by `attempts` keeps
+one failing row from blocking the rest). Polls with a short pause that grows while idle
+(0.2 s to 2 s); several relays may run at once (`SKIP LOCKED`). Run with
+`python -m digital_mailroom.messaging.relay`; the workers with
+`python -m digital_mailroom.pipeline.worker --pool io|llm`. Both touch a heartbeat file
+that the Compose healthcheck reads (`python -m digital_mailroom.liveness`).
 
 ## Intake (B)
 
@@ -147,7 +201,8 @@ on a short poll interval (LISTEN/NOTIFY is optional).
 3. In one transaction: insert the `Document` (`status=RECEIVED`, `stored_path`,
    `original_filename`, `content_type`, `size_bytes`,
    `reference_date=intake_reference_date(now)`), then
-   `enqueue_stage(StageMessage(document_id, Stage.TEXT, attempt=1, correlation_id=uuid4()))`
+   `enqueue_stage(StageMessage(document_id, Stage.TEXT, attempt=1, correlation_id=uuid4(),
+   version=1))`
    and `enqueue_event(DocumentEvent(type=CREATED, status=RECEIVED, ...))`. A unique
    violation on `sha256` is the 409 (look up the existing id).
 
