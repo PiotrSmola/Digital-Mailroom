@@ -4,10 +4,16 @@ import { parse } from 'graphql';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { ADMIN } from '../mocks/fixtures';
+import { ACCOUNTING_REVIEWER, ADMIN } from '../mocks/fixtures';
 import { mockDb, server } from '../test/server';
 import { getMe, login, logout } from './auth';
+import { act, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
+
+import { renderWithProviders } from '../test/render';
 import { approveDocument, retryDocument, uploadDocument } from './documents';
+import { isDocumentRemoved } from './liveUpdates';
+import { useDocumentAction } from './useDocumentAction';
 import { ApiError, isApiError, isRetryable } from './errors';
 import { gqlRequest } from './graphql';
 import { restRequest } from './http';
@@ -154,11 +160,55 @@ describe('GraphQL', () => {
     expect((await rejection(gqlRequest(query, {}))).code).toBe('invalid_request');
   });
 
+  it('any other non-2xx with a contract body before GraphQL runs is that error', async () => {
+    mockDb.signInAs(ADMIN);
+    server.use(
+      http.post('*/graphql', () => HttpResponse.json({ code: 'origin_not_allowed' }, { status: 403 }), { once: true }),
+      http.post('*/graphql', () => HttpResponse.json({ code: 'internal_error' }, { status: 500 }), { once: true }),
+    );
+    expect(await rejection(gqlRequest(NavCountsDocument, {}))).toMatchObject({ status: 403, code: 'origin_not_allowed' });
+    expect(await rejection(gqlRequest(NavCountsDocument, {}))).toMatchObject({ status: 500, code: 'internal_error' });
+  });
+
   it('a 401 before GraphQL runs ends the session', async () => {
     const expired = watchSession();
     const error = await rejection(gqlRequest(NavCountsDocument, {}));
 
     expect(error).toMatchObject({ status: 401, code: 'not_authenticated' });
     expect(expired).toHaveBeenCalledOnce();
+  });
+});
+
+describe('useDocumentAction', () => {
+  it('a reviewer who reclassifies a document into another department sees it as removed at once', async () => {
+    const actions: { mutate: ReturnType<typeof useDocumentAction>['mutate'] | null } = { mutate: null };
+    function Harness() {
+      actions.mutate = useDocumentAction().mutate;
+      return null;
+    }
+    renderWithProviders(createElement(Harness), { user: ACCOUNTING_REVIEWER });
+    act(() => {
+      actions.mutate?.({ action: 'reclassify', id: NEEDS_REVIEW_INVOICE, request: { version: 5, docType: 'customer_email' } });
+    });
+    await waitFor(() => {
+      expect(isDocumentRemoved(NEEDS_REVIEW_INVOICE)).toBe(true);
+    });
+  });
+
+  it('an admin keeps the document after reclassifying it', async () => {
+    const actions: { mutate: ReturnType<typeof useDocumentAction>['mutate'] | null } = { mutate: null };
+    const done = vi.fn();
+    function Harness() {
+      actions.mutate = useDocumentAction({ onSuccess: done }).mutate;
+      return null;
+    }
+    renderWithProviders(createElement(Harness), { user: ADMIN });
+    act(() => {
+      actions.mutate?.({ action: 'reclassify', id: NEEDS_REVIEW_INVOICE, request: { version: 5, docType: 'customer_email' } });
+    });
+    await waitFor(() => {
+      expect(done).toHaveBeenCalled();
+    });
+    expect(isDocumentRemoved(NEEDS_REVIEW_INVOICE)).toBe(false);
   });
 });

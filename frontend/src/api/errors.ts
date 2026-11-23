@@ -50,6 +50,14 @@ export function isKnownErrorCode(value: unknown): value is ApiErrorCode {
   );
 }
 
+/**
+ * Whether `error` is the abort of a request (AbortController). Checked by name: the
+ * DOMException class differs between environments (jsdom, Node, browsers).
+ */
+export function isAbortError(error: unknown): boolean {
+  return error !== null && typeof error === 'object' && (error as { name?: unknown }).name === 'AbortError';
+}
+
 /** Reads an error body; anything outside the contract becomes `unexpected_response`. */
 export function errorFromBody(status: number, body: unknown): ApiError {
   if (body !== null && typeof body === 'object' && 'code' in body) {

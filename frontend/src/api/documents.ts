@@ -1,6 +1,6 @@
 // REST actions on documents (openapi.yaml, tag `documents`). Every action sends the
 // `version` the user saw; see useDocumentAction for the conflict handling.
-import { restRequest } from './http';
+import { apiFetch, restRequest } from './http';
 import type {
   ActionResult,
   ApproveRequest,
@@ -8,6 +8,8 @@ import type {
   ReclassifyRequest,
   RejectRequest,
   RetryRequest,
+  ValidateRequest,
+  ValidationResult,
 } from './types';
 
 function documentPath(id: string, action: string): string {
@@ -25,6 +27,17 @@ export function approveDocument(id: string, request: ApproveRequest): Promise<Ac
   return restRequest<ActionResult>('POST', documentPath(id, 'approve'), { json: request });
 }
 
+/**
+ * `POST /api/documents/{id}/validate`: the findings and field states the rules give for
+ * the corrected invoice, without saving anything. Call it before the confirmation of
+ * "approve with corrections"; approving the same data stores exactly this result
+ * (`Document.finalFindings`, `finalFieldStates`). `422 invalid_document_data` carries
+ * field errors like approve does.
+ */
+export function validateDocumentData(id: string, request: ValidateRequest, signal?: AbortSignal): Promise<ValidationResult> {
+  return restRequest<ValidationResult>('POST', documentPath(id, 'validate'), { json: request, signal });
+}
+
 export function rejectDocument(id: string, request: RejectRequest): Promise<ActionResult> {
   return restRequest<ActionResult>('POST', documentPath(id, 'reject'), { json: request });
 }
@@ -35,6 +48,17 @@ export function retryDocument(id: string, request: RetryRequest): Promise<Action
 
 export function reclassifyDocument(id: string, request: ReclassifyRequest): Promise<ActionResult> {
   return restRequest<ActionResult>('POST', documentPath(id, 'reclassify'), { json: request });
+}
+
+/**
+ * The original file as text, for KSeF XML: the server always sends XML as an attachment
+ * (`Content-Disposition: attachment`, `nosniff`), so it is never opened in a frame or a
+ * tab; the panel fetches it and shows the text in a `<pre>`. `url` is `Document.file.url`.
+ * Failures are ApiErrors like every other call (`document_not_found`, `network_error`).
+ */
+export async function fetchDocumentText(url: string, signal?: AbortSignal): Promise<string> {
+  const response = await apiFetch(url, { signal, headers: { Accept: 'application/xml, text/plain;q=0.9, */*;q=0.1' } });
+  return response.text();
 }
 
 /** Where the original file and the page previews live (also given by GraphQL). */

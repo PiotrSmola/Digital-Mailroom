@@ -70,7 +70,8 @@
       "unsupported_variant": "Unsupported kind of invoice",
       "no_extractor_for_type": "No data reading for this type",
       "ksef_schema_invalid": "Does not match the KSeF schema",
-      "invalid_extraction": "Data refused"
+      "invalid_extraction": "Data refused",
+      "invalid_model_answer": "No usable reading"
     },
     "FindingKind": {
       "not_sequential": "lines out of order",
@@ -107,12 +108,14 @@
       "special_procedure": "an invoice under a special procedure",
       "taxi_lump_sum": "an invoice under the taxi lump sum",
       "buyer_without_nip": "an invoice for a buyer without a NIP",
+      "settlement_adjustment": "an invoice with a settlement that changes the amount due",
       "gross_pricing": "an invoice priced in gross amounts",
       "discount": "an invoice with a discount",
       "historical_vat_rate": "an invoice with a historical VAT rate",
       "no_lines": "an invoice without lines",
       "incomplete_line": "an invoice with an incomplete line",
       "buyer_incomplete": "an invoice with incomplete buyer details",
+      "partial_payment": "a partly paid invoice",
       "ksef_xml": "from the KSeF file",
       "model": "read automatically"
     },
@@ -125,6 +128,7 @@
       "corrupt_file": "Damaged file",
       "llm_provider_not_configured": "Automatic reading is not configured",
       "llm_provider_unavailable": "The automatic reading service does not answer",
+      "llm_request_rejected": "The automatic reading service refused the request",
       "invalid_stage_input": "The stage lacks the data it needs"
     },
     "RejectionReason": {
@@ -244,6 +248,9 @@
       "ksef_xml": "The data from the KSeF file failed the format check (problems found: {{count}}). Type it in by hand.",
       "model": "The data read automatically failed the format check (problems found: {{count}}). Type it in by hand."
     },
+    "invalid_model_answer": {
+      "default": "Automatic reading gave no usable result, even after asking again. Choose the document type or type in the data by hand."
+    },
     "fallback": "The “{{rule}}” check reported a problem.",
     "passedCount_one": "{{count}} check passed",
     "passedCount_few": "{{count}} checks passed",
@@ -254,6 +261,7 @@
     "codes": {
       "not_authenticated": "Your session has ended. Sign in again.",
       "invalid_credentials": "Wrong e-mail or password.",
+      "too_many_requests": "Too many failed sign-in attempts. Wait a while and try again.",
       "forbidden": "You are not allowed to do this.",
       "origin_not_allowed": "The server refused a request from this address. Open the panel at the address set in the system configuration.",
       "not_found": "Not found.",
@@ -272,6 +280,7 @@
       "document_not_reviewable": "This document can no longer be approved: its status has changed.",
       "document_not_rejectable": "This document can no longer be rejected: its status has changed.",
       "document_not_retryable": "This document cannot be retried: it is no longer failed.",
+      "document_not_stuck": "This document cannot be retried now: it is still being processed or changed recently.",
       "document_not_reclassifiable": "The type of this document can no longer be changed: its status has changed.",
       "document_type_required": "Choose the document type first.",
       "invalid_document_data": "Some fields have an invalid format. Correct the marked fields.",
@@ -283,6 +292,8 @@
       "network_error": "No connection to the server. Check the network and try again.",
       "unexpected_response": "The server sent an unexpected answer. Try again."
     },
+    "retryAfterSeconds": "You can try again in {{count}} s.",
+    "retryAfterMinutes": "You can try again in {{count}} min.",
     "fieldTypes": {
       "missing": "This field is required.",
       "string_pattern_mismatch": "Invalid format.",
@@ -296,5 +307,21 @@
       "date_from_datetime_parsing": "Invalid date.",
       "fallback": "Invalid value."
     }
+  },
+  "validation": {
+    "required": "This field is required.",
+    "tooLong": "Too many characters.",
+    "amount": "Enter an amount, e.g. 1234.50 (at most 2 decimal places).",
+    "unitPrice": "Enter a price, e.g. 12.50 (at most 8 decimal places, not negative).",
+    "quantity": "Enter a quantity above zero, e.g. 2 or 0.5 (at most 6 decimal places).",
+    "date": "Enter a date as YYYY-MM-DD.",
+    "nip": "A NIP has 10 digits (dashes, spaces and a PL prefix are ignored).",
+    "bankAccount": "An account number has 26 digits (spaces and a PL prefix are ignored).",
+    "countryCode": "A country code has two letters, e.g. PL.",
+    "position": "Enter the line number: a whole number from 1.",
+    "vatRate": "Choose a VAT rate.",
+    "paymentForm": "Choose a payment form from the list.",
+    "minLines": "An invoice needs at least one line.",
+    "minRates": "An invoice needs at least one VAT rate summary row."
   }
 }

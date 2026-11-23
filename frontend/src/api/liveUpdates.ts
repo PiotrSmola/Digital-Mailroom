@@ -69,7 +69,8 @@ export function cachedDocumentVersion(queryClient: QueryClient, id: string): num
 
 export interface LiveInvalidator {
   handleEvent: (event: DocumentEvent) => void;
-  handleHello: (info: { reconnect: boolean }) => void;
+  /** Every `hello` (the first one too): refetch every query (the session only after a user change). */
+  handleHello: (info: { reconnect: boolean; userChanged?: boolean }) => void;
   /** Runs pending invalidations now (tests) . */
   flush: () => void;
   dispose: () => void;
@@ -120,9 +121,12 @@ export function createLiveInvalidator(queryClient: QueryClient): LiveInvalidator
           break;
         case 'document.status_changed': {
           const cached = cachedDocumentVersion(queryClient, event.id);
-          // Stale or duplicate: the cache already shows this version or a newer one.
-          if (cached !== undefined && cached >= event.version) return;
-          queue(queryKeys.documents.detail(event.id));
+          // The detail is skipped when it already shows this version or a newer one
+          // (a stale or duplicate event). The lists are refetched anyway: they may be
+          // older than the detail (fetched before it, or kept as placeholder data).
+          if (cached === undefined || cached < event.version) {
+            queue(queryKeys.documents.detail(event.id));
+          }
           invalidateLists();
           break;
         }
@@ -134,9 +138,20 @@ export function createLiveInvalidator(queryClient: QueryClient): LiveInvalidator
           break;
       }
     },
-    handleHello({ reconnect }) {
-      // Events may have been missed while disconnected: refetch everything.
-      if (reconnect) void queryClient.invalidateQueries();
+    handleHello({ userChanged = false }) {
+      // The subscription is live from `hello` on. Anything that changed before (while
+      // disconnected, or between the first page load and the first subscription) was not
+      // announced: refetch everything, on the first connection too. What is still
+      // queued is covered by this. The session (`['auth', 'me']`) is refetched only when
+      // the server closed the last socket because the user's role or department changed
+      // (1000 `user_changed`); otherwise it is still right (the socket opened with it).
+      clearTimeout(batchTimer);
+      batchTimer = undefined;
+      pending.clear();
+      void queryClient.invalidateQueries({
+        predicate: (query) =>
+          userChanged || !(query.queryKey[0] === queryKeys.me[0] && query.queryKey[1] === queryKeys.me[1]),
+      });
     },
     flush,
     dispose() {

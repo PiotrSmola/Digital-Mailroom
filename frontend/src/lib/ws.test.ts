@@ -29,9 +29,9 @@ class FakeSocket extends EventTarget {
     this.dispatchEvent(new MessageEvent('message', { data: typeof message === 'string' ? message : JSON.stringify(message) }));
   }
 
-  drop(code: number) {
+  drop(code: number, reason = '') {
     this.readyState = WebSocket.CLOSED;
-    this.dispatchEvent(new CloseEvent('close', { code }));
+    this.dispatchEvent(new CloseEvent('close', { code, reason }));
   }
 }
 
@@ -41,6 +41,7 @@ function setup() {
   const sockets: FakeSocket[] = [];
   const events: DocumentEvent[] = [];
   const hellos: boolean[] = [];
+  const userChanges: boolean[] = [];
   const states: LiveSocketState[] = [];
   const onUnauthorized = vi.fn();
   const live = new LiveSocket({
@@ -51,7 +52,10 @@ function setup() {
       return socket as unknown as WebSocket;
     },
     onEvent: (event) => events.push(event),
-    onHello: ({ reconnect }) => hellos.push(reconnect),
+    onHello: ({ reconnect, userChanged }) => {
+      hellos.push(reconnect);
+      userChanges.push(userChanged);
+    },
     onUnauthorized,
     onStateChange: (state) => states.push(state),
     random: () => 0.5, // no jitter
@@ -61,7 +65,7 @@ function setup() {
     if (!socket) throw new Error('no socket');
     return socket;
   };
-  return { live, sockets, events, hellos, states, onUnauthorized, last };
+  return { live, sockets, events, hellos, userChanges, states, onUnauthorized, last };
 }
 
 beforeEach(() => {
@@ -126,6 +130,25 @@ describe('LiveSocket', () => {
     last().open();
     last().receive(hello);
     expect(hellos).toEqual([false, true]);
+    live.stop();
+  });
+
+  it('a server close 1000 user_changed reconnects, and the next hello says the user changed', () => {
+    const { live, last, sockets, userChanges } = setup();
+    live.start();
+    last().open();
+    last().receive(hello);
+    last().drop(1000, 'user_changed');
+    vi.advanceTimersByTime(BACKOFF_MS[0]);
+    expect(sockets).toHaveLength(2);
+
+    last().open();
+    last().receive(hello);
+    last().drop(1006);
+    vi.advanceTimersByTime(BACKOFF_MS[1]);
+    last().open();
+    last().receive(hello);
+    expect(userChanges).toEqual([false, true, false]);
     live.stop();
   });
 

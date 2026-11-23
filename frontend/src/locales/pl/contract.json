@@ -70,7 +70,8 @@
       "unsupported_variant": "Nieobsługiwany rodzaj faktury",
       "no_extractor_for_type": "Brak odczytu danych dla typu",
       "ksef_schema_invalid": "Niezgodność ze schematem KSeF",
-      "invalid_extraction": "Odrzucone dane"
+      "invalid_extraction": "Odrzucone dane",
+      "invalid_model_answer": "Brak użytecznego odczytu"
     },
     "FindingKind": {
       "not_sequential": "pozycje nie po kolei",
@@ -107,12 +108,14 @@
       "special_procedure": "faktura w procedurze szczególnej",
       "taxi_lump_sum": "faktura z ryczałtem taksówkowym",
       "buyer_without_nip": "faktura dla nabywcy bez NIP",
+      "settlement_adjustment": "faktura z rozliczeniem zmieniającym kwotę do zapłaty",
       "gross_pricing": "faktura liczona od cen brutto",
       "discount": "faktura z rabatem",
       "historical_vat_rate": "faktura z historyczną stawką VAT",
       "no_lines": "faktura bez pozycji",
       "incomplete_line": "faktura z niepełną pozycją",
       "buyer_incomplete": "faktura z niepełnymi danymi nabywcy",
+      "partial_payment": "faktura zapłacona częściowo",
       "ksef_xml": "z pliku KSeF",
       "model": "odczytane automatycznie"
     },
@@ -125,6 +128,7 @@
       "corrupt_file": "Uszkodzony plik",
       "llm_provider_not_configured": "Odczyt automatyczny nie jest skonfigurowany",
       "llm_provider_unavailable": "Usługa odczytu automatycznego nie odpowiada",
+      "llm_request_rejected": "Usługa odczytu automatycznego odrzuciła żądanie",
       "invalid_stage_input": "Brak danych potrzebnych do etapu"
     },
     "RejectionReason": {
@@ -244,6 +248,9 @@
       "ksef_xml": "Dane z pliku KSeF nie przeszły kontroli formatu (liczba problemów: {{count}}). Wpisz je ręcznie.",
       "model": "Dane odczytane automatycznie nie przeszły kontroli formatu (liczba problemów: {{count}}). Wpisz je ręcznie."
     },
+    "invalid_model_answer": {
+      "default": "Odczyt automatyczny nie dał użytecznego wyniku mimo ponownych prób. Wybierz typ dokumentu albo wpisz dane ręcznie."
+    },
     "fallback": "Reguła „{{rule}}” zgłosiła uwagę.",
     "passedCount_one": "{{count}} kontrola bez uwag",
     "passedCount_few": "{{count}} kontrole bez uwag",
@@ -254,6 +261,7 @@
     "codes": {
       "not_authenticated": "Sesja wygasła. Zaloguj się ponownie.",
       "invalid_credentials": "Nieprawidłowy e-mail lub hasło.",
+      "too_many_requests": "Za dużo nieudanych prób logowania. Odczekaj chwilę i spróbuj ponownie.",
       "forbidden": "Nie masz uprawnień do tej operacji.",
       "origin_not_allowed": "Serwer odrzucił żądanie z tego adresu. Otwórz panel pod adresem podanym w konfiguracji systemu.",
       "not_found": "Nie znaleziono zasobu.",
@@ -272,6 +280,7 @@
       "document_not_reviewable": "Tego dokumentu nie można już zatwierdzić, bo zmienił się jego status.",
       "document_not_rejectable": "Tego dokumentu nie można już odrzucić, bo zmienił się jego status.",
       "document_not_retryable": "Tego dokumentu nie można ponowić, bo nie ma już statusu błędu.",
+      "document_not_stuck": "Tego dokumentu nie można teraz ponowić: przetwarzanie trwa albo zmieniło się niedawno.",
       "document_not_reclassifiable": "Typu tego dokumentu nie można już zmienić, bo zmienił się jego status.",
       "document_type_required": "Najpierw wybierz typ dokumentu.",
       "invalid_document_data": "Niektóre pola mają niepoprawny format. Popraw zaznaczone pola.",
@@ -283,6 +292,8 @@
       "network_error": "Brak połączenia z serwerem. Sprawdź sieć i spróbuj ponownie.",
       "unexpected_response": "Serwer zwrócił nieoczekiwaną odpowiedź. Spróbuj ponownie."
     },
+    "retryAfterSeconds": "Kolejna próba będzie możliwa za {{count}} s.",
+    "retryAfterMinutes": "Kolejna próba będzie możliwa za {{count}} min.",
     "fieldTypes": {
       "missing": "To pole jest wymagane.",
       "string_pattern_mismatch": "Niepoprawny format.",
@@ -296,5 +307,21 @@
       "date_from_datetime_parsing": "Niepoprawna data.",
       "fallback": "Niepoprawna wartość."
     }
+  },
+  "validation": {
+    "required": "To pole jest wymagane.",
+    "tooLong": "Za dużo znaków.",
+    "amount": "Wpisz kwotę, np. 1234,50 (najwyżej 2 miejsca po przecinku).",
+    "unitPrice": "Wpisz cenę, np. 12,50 (najwyżej 8 miejsc po przecinku, bez minusa).",
+    "quantity": "Wpisz ilość większą od zera, np. 2 albo 0,5 (najwyżej 6 miejsc po przecinku).",
+    "date": "Wpisz datę w formacie RRRR-MM-DD.",
+    "nip": "NIP to 10 cyfr (myślniki, spacje i prefiks PL są pomijane).",
+    "bankAccount": "Numer rachunku to 26 cyfr (spacje i prefiks PL są pomijane).",
+    "countryCode": "Kod kraju to dwie litery, np. PL.",
+    "position": "Wpisz numer pozycji: liczbę całkowitą od 1.",
+    "vatRate": "Wybierz stawkę VAT.",
+    "paymentForm": "Wybierz formę płatności z listy.",
+    "minLines": "Faktura musi mieć co najmniej jedną pozycję.",
+    "minRates": "Faktura musi mieć co najmniej jeden wiersz podsumowania stawek."
   }
 }

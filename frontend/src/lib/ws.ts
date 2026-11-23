@@ -13,14 +13,28 @@ import { WS_CLOSE, type DocumentEvent, type WsServerMessage } from '../api/types
  * - `offline`: the browser is offline; waiting for the `online` event.
  * - `closed`: stopped (signed out, or the server said 4401).
  */
+export interface HelloInfo {
+  reconnect: boolean;
+  userChanged: boolean;
+}
+
+/** Close reason of the server's 1000 when the user's role or department changed (events.md). */
+export const USER_CHANGED_REASON = 'user_changed';
+
 export type LiveSocketState = 'connecting' | 'open' | 'reconnecting' | 'unavailable' | 'offline' | 'closed';
 
 export interface LiveSocketOptions {
   /** Absolute ws(s):// URL. */
   url: string;
-  /** Document events, and `hello` (with `reconnect: true` when it follows a reconnect). */
+  /** Document events. */
   onEvent: (event: DocumentEvent) => void;
-  onHello?: (info: { reconnect: boolean }) => void;
+  /**
+   * Every `hello`, the first one included (`reconnect: true` when it follows a reconnect;
+   * `userChanged: true` when the server closed the previous socket because the user's role
+   * or department changed). The subscription is live from here on; the panel refetches
+   * everything on each one.
+   */
+  onHello?: (info: HelloInfo) => void;
   /** The server closed with 4401: the session ended. No reconnect follows. */
   onUnauthorized: () => void;
   onStateChange?: (state: LiveSocketState) => void;
@@ -75,6 +89,8 @@ export class LiveSocket {
   /** Failures in a row of sockets that never opened. */
   private failedBeforeOpen = 0;
   private helloCount = 0;
+  /** The last socket was closed by the server with `1000 user_changed`. */
+  private userChanged = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
   private stableTimer: ReturnType<typeof setTimeout> | undefined;
@@ -97,6 +113,7 @@ export class LiveSocket {
     this.attempt = 0;
     this.failedBeforeOpen = 0;
     this.helloCount = 0;
+    this.userChanged = false;
     window.addEventListener('online', this.handleOnline);
     this.setState('connecting');
     this.connect();
@@ -163,7 +180,8 @@ export class LiveSocket {
         case 'hello':
           this.helloCount += 1;
           this.setState('open');
-          this.options.onHello?.({ reconnect: this.helloCount > 1 });
+          this.options.onHello?.({ reconnect: this.helloCount > 1, userChanged: this.userChanged });
+          this.userChanged = false;
           break;
         case 'ping':
           socket.send(JSON.stringify({ type: 'pong' }));
@@ -189,11 +207,14 @@ export class LiveSocket {
         this.options.onUnauthorized();
         return;
       }
+      if (event.code === WS_CLOSE.normal && event.reason === USER_CHANGED_REASON) this.userChanged = true;
       if (event.code === WS_CLOSE.invalidMessage) {
         this.options.log?.('live socket: the server refused a client message (4400)');
       }
-      // A normal close by the server (1000) is "nothing to do" in events.md, but the
-      // panel needs the socket while signed in, so it reconnects like after any drop.
+      // A normal close by the server (1000) means the user's role or department changed
+      // (events.md, reason `user_changed`): reconnect, and the next `hello` refetches
+      // everything under the new scope. The panel needs the socket while signed in, so
+      // any other drop reconnects the same way.
       this.scheduleReconnect(opened);
     });
   }

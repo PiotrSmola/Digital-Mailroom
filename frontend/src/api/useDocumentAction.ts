@@ -5,8 +5,9 @@ import { errorMessage } from '../lib/codes';
 import i18n from '../lib/i18n';
 import { approveDocument, reclassifyDocument, rejectDocument, retryDocument } from './documents';
 import { isApiError, type ApiError } from './errors';
+import { markDocumentRemoved } from './liveUpdates';
 import { queryKeys } from './queryKeys';
-import type { ActionResult, ApproveRequest, ReclassifyRequest, RejectRequest, RetryRequest } from './types';
+import type { ActionResult, ApproveRequest, ReclassifyRequest, RejectRequest, RetryRequest, User } from './types';
 
 /** One review action with the version the user saw (`request.version`). */
 export type DocumentActionInput =
@@ -37,11 +38,23 @@ const STALE_CODES = new Set([
   'document_not_reviewable',
   'document_not_rejectable',
   'document_not_retryable',
+  'document_not_stuck',
   'document_not_reclassifiable',
 ]);
 
 export function isStaleDocumentError(error: unknown): error is ApiError {
   return isApiError(error) && STALE_CODES.has(error.code);
+}
+
+/**
+ * Whether the document is still in the user's scope after the action (README, "Roles and
+ * department scope"): a reviewer sees their department only, so reclassifying into another
+ * department takes the document away from them.
+ */
+function leftScope(queryClient: QueryClient, result: ActionResult): boolean {
+  const user = queryClient.getQueryData<User | null>(queryKeys.me);
+  if (!user || user.role === 'admin' || result.department === null) return false;
+  return result.department !== user.department;
 }
 
 function refreshDocument(queryClient: QueryClient, id: string): void {
@@ -62,7 +75,9 @@ interface UseDocumentActionOptions {
  * - Send the `version` the user saw in `request.version`; the server refuses an action on
  *   a document that changed since (`409 document_version_conflict`).
  * - On success the document, the lists and the Errors view are refetched (the WebSocket
- *   event would do the same a moment later; this keeps the acting tab instant).
+ *   event would do the same a moment later; this keeps the acting tab instant). A
+ *   reclassification into a department outside a reviewer's scope marks the document
+ *   removed (`useDocumentRemoved`), as the `document.removed` event would.
  * - On a stale answer (version conflict, status no longer allows it) the document is
  *   refetched and a notification tells the user to check the current version. Other
  *   errors are left to the view (`mutation.error`, e.g. field errors in a form).
@@ -72,6 +87,11 @@ export function useDocumentAction({ onSuccess, onError }: UseDocumentActionOptio
   return useMutation({
     mutationFn: run,
     onSuccess: (result, input) => {
+      if (input.action === 'reclassify' && leftScope(queryClient, result)) {
+        // The detail view now says "no longer available to you" instead of "not found".
+        markDocumentRemoved(input.id);
+        void queryClient.resetQueries({ queryKey: queryKeys.documents.detail(input.id), exact: true });
+      }
       refreshDocument(queryClient, input.id);
       onSuccess?.(result, input);
     },

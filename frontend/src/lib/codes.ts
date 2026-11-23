@@ -44,10 +44,31 @@ export function paymentFormLabel(form: string): string {
   return hasContractKey(`paymentForm.${form}`) ? contractText(`paymentForm.${form}`) : form;
 }
 
-/** The sentence for an error (ApiError code), or the generic one for anything else. */
+/**
+ * The sentence for an error (ApiError code), or the generic one for anything else.
+ * `too_many_requests` adds when the next attempt is accepted (`details.retryAfter`).
+ */
 export function errorMessage(error: unknown): string {
   const code = isApiError(error) ? error.code : 'unexpected_response';
-  return contractText(`errors.codes.${code}`);
+  const sentence = contractText(`errors.codes.${code}`);
+  const retryAfter = isApiError(error) ? error.details.retryAfter : undefined;
+  if (code !== 'too_many_requests' || typeof retryAfter !== 'number' || !(retryAfter > 0)) return sentence;
+  const wait =
+    retryAfter < 60
+      ? contractText('errors.retryAfterSeconds', { count: Math.ceil(retryAfter) })
+      : contractText('errors.retryAfterMinutes', { count: Math.ceil(retryAfter / 60) });
+  return `${sentence} ${wait}`;
+}
+
+/**
+ * A message of the shared invoice schema (`lib/invoiceSchema.ts`): its Zod messages are
+ * keys of the contract namespace (`validation.amount`), translated when shown so a
+ * language switch also translates errors already on screen. Anything else is returned
+ * as it is.
+ */
+export function validationMessage(message: string | undefined): string | undefined {
+  if (!message) return undefined;
+  return message.startsWith('validation.') && hasContractKey(message) ? contractText(message) : message;
 }
 
 /** A field problem reported by the server (`details.errors[].type`), translated. */

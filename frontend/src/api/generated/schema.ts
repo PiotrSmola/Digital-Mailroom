@@ -103,14 +103,30 @@ export type Document = {
   extracted?: Maybe<DocumentData>;
   /** Set exactly when `status` is FAILED. */
   failure?: Maybe<DocumentFailure>;
-  /** One entry per extracted leaf field (absent optional values have none). */
+  /** One entry per extracted leaf field (absent optional values have none), about `extracted`. */
   fieldStates: Array<FieldStateEntry>;
   file: DocumentFile;
   /** The data as approved (automatically: a copy of `extracted`; by a person: with corrections). */
   final?: Maybe<DocumentData>;
   /**
-   * Rule results and review reasons, in the order the stages wrote them (a rule's
-   * problems first, then the rules that passed). Field-state rows are in `fieldStates`.
+   * One entry per non-null leaf of `final` when `finalFindings` is set (empty otherwise):
+   * `rule_failed` when a failed final finding points at it, else `confirmed` (a person
+   * entered or checked every value).
+   */
+  finalFieldStates: Array<FieldStateEntry>;
+  /**
+   * The rules re-run on `final` when a person approved with corrected or typed-in data
+   * (`POST /approve` with `data`; the same result `POST /validate` gave for it): every
+   * rule's problems, then the rules that held, all from stage `validate`. Paths address
+   * `final`. Empty otherwise: after an automatic approval or an approval without data
+   * `final` equals `extracted` and `findings` describe it. A person may approve despite
+   * failed findings, so they can remain here.
+   */
+  finalFindings: Array<Finding>;
+  /**
+   * Rule results and review reasons of the pipeline, about `extracted`, in the order the
+   * stages wrote them (a rule's problems first, then the rules that passed). Field-state
+   * rows are in `fieldStates`. Paths address `extracted`.
    */
   findings: Array<Finding>;
   id: Scalars['ID']['output'];
@@ -153,7 +169,11 @@ export type DocumentAction =
   | 'reclassify'
   /** `POST /reject`. */
   | 'reject'
-  /** `POST /retry`: resume a FAILED document from its failed stage. */
+  /**
+   * `POST /retry`: resume a FAILED document from its failed stage, or (admins only) queue
+   * again the stage of a document stuck in a processing status (RECEIVED..EXTRACTED) whose
+   * `updatedAt` is more than 15 minutes old.
+   */
   | 'retry';
 
 export type DocumentConnection = {
@@ -269,7 +289,7 @@ export type DocumentSummary = {
 
 /** State of one extracted field (`domain/document.py` FieldState). No percentages. */
 export type FieldState =
-  /** A rule passed for it, or the value is grounded in the source text. */
+  /** A rule passed for it, the value is grounded in the source text, or (in `finalFieldStates`) a person entered or checked it. */
   | 'confirmed'
   /** By nature not in the text (category, urgency, summary); only enums and rules guard it. */
   | 'model_judgement'
@@ -311,7 +331,7 @@ export type Finding = {
 /**
  * Finding code: a rule (`domain/rules/consistency.py` ConsistencyCheck,
  * `domain/rules/invoice.py` InvoiceRule) or a reason the pipeline handed the document to a
- * person (`pipeline/contracts.py`, `pipeline/stages/codes.py`). The panel picks its
+ * person (`pipeline/contracts.py`, `pipeline/stages/codes.py`, `llm/provider.py`). The panel picks its
  * sentence by (`code`, `kind`) and fills it from `params`; the table of codes, kinds,
  * fields and params is in `docs/api/README.md` ("Findings").
  */
@@ -324,6 +344,7 @@ export type FindingCode =
   | 'exemption_basis'
   | 'fake_provider_unknown_file'
   | 'invalid_extraction'
+  | 'invalid_model_answer'
   | 'issue_date'
   | 'ksef_schema_invalid'
   | 'line_net_value'
@@ -373,9 +394,11 @@ export type FindingKind =
   | 'not_organization'
   | 'not_sequential'
   | 'paid_without_date'
+  | 'partial_payment'
   | 'reverse_charge'
   | 'self_billing'
   | 'settlement'
+  | 'settlement_adjustment'
   | 'simplified'
   | 'special_procedure'
   | 'split_payment'
@@ -582,7 +605,7 @@ export type StageDuration = {
 
 /**
  * Error code of a stage run that did not succeed (`pipeline/contracts.py`,
- * `pipeline/stages/codes.py`). Stored in `stage_runs.error_code` and
+ * `pipeline/stages/codes.py`, `llm/provider.py`). Stored in `stage_runs.error_code` and
  * `documents.last_error_code`.
  */
 export type StageErrorCode =
@@ -598,6 +621,8 @@ export type StageErrorCode =
   | 'llm_provider_not_configured'
   /** The model server did not answer (retryable). */
   | 'llm_provider_unavailable'
+  /** The model server refused the request itself (HTTP 4xx, e.g. a document too long for the model; not retryable). */
+  | 'llm_request_rejected'
   /** The stage did not finish within its time limit (retryable). */
   | 'stage_timeout'
   /** The stage raised an unexpected exception (retryable). */
@@ -649,6 +674,13 @@ export type Stats = {
    * APPROVED, REJECTED, EXPORTED).
    */
   manualReviewRate: Ratio;
+  /**
+   * Mean time from receipt (`receivedAt`) to the decision (APPROVED, automatically or by a
+   * person, or REJECTED) over the documents received in the range that have been decided,
+   * in milliseconds (rounded); null when none has been decided. Exported documents count
+   * with their approval.
+   */
+  meanTimeToDecisionMs?: Maybe<Scalars['Int']['output']>;
   range: DateRangeValue;
   /** Documents received in the range. */
   received: Scalars['Int']['output'];
