@@ -243,16 +243,26 @@ def render_ksef_xml(record: Invoice) -> bytes: ...
   `f"{record.issue_date.isoformat()}T09:00:00Z"`. `SystemInfo` = `Digital-Mailroom synth`.
 - `P_6` only when `sale_date != issue_date`. Summary fields via `VatRate.net_field` /
   `vat_field`. With an exemption basis: `Zwolnienie` = `P_19`=1 + `P_19A`=basis, otherwise
-  `P_19N`=1. Optional values that are None (`P_19A`, `NrRB`) leave their element out; an
-  element is never written empty.
+  `P_19N`=1.
+- Optional values that are None leave their element out; an element is never written
+  empty. No `place_of_issue`: no `P_1M`. No `address_line2`: no `AdresL2`. A line without
+  `unit`, `quantity` or `unit_net_price`: no `P_8A`, `P_8B` or `P_9A` (FA(3) needs none of
+  them; `P_11`, the line net value, is always written). `Platnosc`, children in XSD order:
+  a paid invoice gets `Zaplacono`=1 + `DataZaplaty` first; no `due_date`: no
+  `TerminPlatnosci`; no `form`: no `FormaPlatnosci`; no `bank_account`: no
+  `RachunekBankowy`; and a payment without any of them (unpaid, no details, like official
+  sample 26) leaves out `Platnosc` itself.
 - Every output passes `validate_fa3`: the renderer validates its own output and never
   returns an invalid document. The lenient `Invoice` can hold values FA(3) cannot express;
   for those it raises `ValueError` naming the problem: a rate listed twice in
-  `rate_totals` (checked up front), and through the validator's messages an issue date
-  before 2025-09-01 (`DataWytworzeniaFa` is derived from it), an amount with more than 16
-  integer digits (which the `Invoice` model itself already refuses) or a country code
-  outside the schema's list. The generator's records
-  never hit these; the command line turns such an error into exit code 1.
+  `rate_totals` and a paid invoice without a `payment_date` or a `payment_date` on an
+  unpaid one (FA(3) has `DataZaplaty` only together with `Zaplacono`), all checked up
+  front, and through the validator's messages an issue date before 2025-09-01
+  (`DataWytworzeniaFa` is derived from it), an amount with more than 16 integer digits
+  (which the `Invoice` model itself already refuses) or a country code outside the
+  schema's list. The generator's records never hit these (they are complete and never
+  paid, so their XML is unchanged by the optional-field handling); the command line turns
+  such an error into exit code 1.
 
 Validator and parser, part of the runtime package because the stage-2 pipeline parses
 KSeF too (only `lxml`, no `synth` dependencies):
@@ -301,16 +311,26 @@ def render_invoice_html(record: Invoice, layout: str = "basic") -> str: ...  # d
   (Lp., name, unit, quantity, unit net price, net value, VAT rate), the per-rate summary
   (net, VAT, gross per rate), totals, payment form ("przelew"), due date, bank account and,
   if set, the exemption basis.
+- Optional fields of a lenient `Invoice`: no `place_of_issue` leaves out the "Miejsce
+  wystawienia" row; no `address_line2` leaves out that address line (a foreign country code
+  then gets a line of its own); a line without `unit`, `quantity` or `unit_net_price`
+  prints "—" in those cells; no `form`, `due_date` or `bank_account` leaves out its row,
+  and a payment without any detail (unpaid) leaves out the whole payment table. A paid
+  invoice prints "Zapłacono: <payment date>" instead of the due date, and below the
+  summary "Razem brutto: <gross> PLN" and "Do zapłaty: 0,00 PLN" instead of "Razem do
+  zapłaty"; "Słownie" spells the gross either way.
 - Polish formatting is the renderer's choice and may vary between layouts (e.g.
   `1 234,50 zł`, `15.11.2026`, NIP `583-274-10-92`, rate `23%` / `zw`), but the printed
-  values must be the record's values. A None that reaches the output prints as a dash.
-- Text layer: record text goes through the `text` filter (the invoice number through
-  `nobreak`), which puts a WORD JOINER (U+2060) around every `-`, `/` and dash inside a
-  word, so words wrap only at spaces (`nobreak`: not at all) and the text layer gives back
-  the record's exact values: no U+FFFE for a line-end hyphen, no halves of
-  `Kowalska-Nowakowska` or `FV/12/11/2026` joined by a space. WeasyPrint draws no glyph
-  for U+2060. Only a word wider than its cell still breaks, as a last resort
-  (`overflow-wrap: anywhere`, class `text`).
+  values must be the record's values. A None that reaches the output prints as a dash:
+  every filter takes None (the text filters return "—", the formatting filters pass it on
+  to Jinja's `finalize`), so a None never prints "None" and never raises.
+- Text layer: record text and the amount in words go through the `text` filter (the
+  invoice number through `nobreak`), which puts a WORD JOINER (U+2060) around every `-`,
+  `/` and dash inside a word, so words wrap only at spaces (`nobreak`: not at all) and the
+  text layer gives back the record's exact values: no U+FFFE for a line-end hyphen, no
+  halves of `Kowalska-Nowakowska`, `FV/12/11/2026` or `50/100` joined by a space.
+  WeasyPrint draws no glyph for U+2060. Only a word wider than its cell still breaks, as a
+  last resort (`overflow-wrap: anywhere`, class `text`).
 - Byte-identical output for the same record and layout within one `tools` image build (no
   dates or ids in the templates or metadata, `pdf_identifier=False`); keep it that way.
   Across builds the bytes may change: the WeasyPrint version is the PDF `/Producer`, and
@@ -347,9 +367,10 @@ def pdf_to_image_with_params(
   shadow (on/off, strength), exposure and chroma noise. Angles are degrees,
   counter-clockwise. Stored in the manifest as the image entry's `degradation`.
 - Profiles, and the mean (worst seed) of 29 key tokens that Tesseract `-l pol` reads
-  exactly from the test invoice, seeds 1-12 / 1-72 (clean render 29/29):
+  exactly, seeds 1-12 / 1-72 (clean render 29/29). These calibration figures were measured
+  on the A4 invoice page of the unit tests, not on a generated `invoice_basic` PDF:
 
-  | profile | look | Tesseract |
+  | profile | look | Tesseract (unit-test page) |
   |---|---|---|
   | `scan` | flatbed, 200 dpi, rotation ≤ 1.5°, mild blur, grain, tinted paper | 28.3 (28) / 28.4 (27) |
   | `phone` | everyday photo on a desk: rotation ≤ 2°, keystone ≤ 2 %, uneven warm light, phone sharpening, JPEG q80 | 26.8 (25) / 26.3 (21) |
@@ -357,6 +378,12 @@ def pdf_to_image_with_params(
 
   The misses are mostly whole cells of the ruled item table; the text stays readable for a
   person and a vision model. Fields Tesseract loses are expected to become `uncertain`.
+
+  On the real `invoice_basic` layout Tesseract reads the header fields (number, dates,
+  NIPs, names, account) reliably, but the table amounts much less: on `scan` images about
+  18 of 30 line net values and 26 of 45 VAT-summary amounts come back exactly, and the
+  separators inside amounts are often dropped. Reading the tables is stage 3's job (table OCR / the vision
+  model), not something the degradation profiles are tuned for.
 - Deterministic: same `(pdf, seed, profile)`, same bytes, but only for the same `uv.lock`,
   base image and CPU architecture (PDFium rasteriser, Pillow resampling, the bundled
   libjpeg-turbo and libm all take part). All randomness from `random.Random(seed)`, drawn
