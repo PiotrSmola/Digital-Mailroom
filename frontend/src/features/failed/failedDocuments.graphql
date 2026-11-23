@@ -1,0 +1,37 @@
+# The Errors view: FAILED documents, most recent failure first (contract: `failedDocuments`).
+query FailedDocuments($page: PageInput) {
+  failedDocuments(page: $page) {
+    nodes {
+      ...FailedDocumentRow
+    }
+    totalCount
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+fragment FailedDocumentRow on Document {
+  id
+  version
+  docType
+  department
+  file {
+    filename
+  }
+  failure {
+    stage
+    errorCode
+    at
+    attempts
+  }
+  # For the technical message of the failing run (admins only; null for reviewers).
+  stageRuns {
+    id
+    stage
+    outcome
+    errorMessage
+  }
+  availableActions
+}
