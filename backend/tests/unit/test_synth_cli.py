@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from digital_mailroom.extraction.ksef import validate_fa3
-from digital_mailroom.tools.synth import cli
+from digital_mailroom.tools.synth import cli, ksef_xml
 from digital_mailroom.tools.synth.cli import (
     PDF_LAYOUT,
     GenerationError,
@@ -181,15 +181,41 @@ def test_a_subset_of_forms_gives_the_same_entries_for_those_forms(
     assert not (tmp_path / "invoice" / "pdf").exists()
 
 
-def test_invalid_xml_fails_the_run_without_a_manifest(
+def test_a_record_fa3_cannot_express_fails_the_run_without_a_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The KSeF renderer validates its own output; make that check fail.
+    monkeypatch.setattr(ksef_xml, "validate_fa3", lambda xml: ["line 1: broken"])
+    (tmp_path / MANIFEST_NAME).write_text("stale\n", encoding="utf-8")
+    with pytest.raises(GenerationError) as error:
+        generate_dataset(Options(out=tmp_path, count=1, forms=(DocForm.KSEF_XML,)))
+    message = str(error.value)
+    assert message.startswith("record 0 (")
+    assert "cannot render invoice/ksef_xml/0000.xml" in message
+    assert "cannot be written as a valid FA(3) document: line 1: broken" in message
+    assert isinstance(error.value.__cause__, ValueError)
+    assert not (tmp_path / MANIFEST_NAME).exists()
+
+    capsys.readouterr()
+    assert cli.main(["--out", str(tmp_path), "--count", "1", "--forms", "ksef_xml"]) == 1
+    stderr = capsys.readouterr().err
+    assert stderr.startswith("error: record 0 (")
+    assert "invoice/ksef_xml/0000.xml" in stderr
+    assert "line 1: broken" in stderr
+    assert not (tmp_path / MANIFEST_NAME).exists()
+
+
+def test_a_renderer_error_names_the_record_and_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / MANIFEST_NAME).write_text("stale\n", encoding="utf-8")
-    monkeypatch.setattr(cli, "validate_fa3", lambda xml: ["line 1: broken"])
-    with pytest.raises(GenerationError, match="invalid FA\\(3\\) XML: line 1: broken"):
-        generate_dataset(Options(out=tmp_path, count=1, forms=(DocForm.KSEF_XML,)))
+    def refuse(record: object, layout: str = "basic") -> bytes:
+        raise ValueError("no layout")
+
+    monkeypatch.setattr(cli, "render_invoice_pdf", refuse)
+    expected = r"^record 0 \(.+\): cannot render invoice/pdf/0000\.pdf: no layout$"
+    with pytest.raises(GenerationError, match=expected):
+        generate_dataset(Options(out=tmp_path, count=1, forms=(DocForm.PDF,)))
     assert not (tmp_path / MANIFEST_NAME).exists()
-    assert cli.main(["--out", str(tmp_path), "--count", "1", "--forms", "ksef_xml"]) == 1
 
 
 def test_split_and_profiles_are_deterministic_and_mixed() -> None:

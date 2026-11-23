@@ -7,9 +7,11 @@
 
 Every file gets its own invoice number (`sibling_numbers`: the XML keeps the record's
 number, the PDF and the image continue the seller's running number), so the forms of one
-record are not duplicates of each other. Every XML is validated against the bundled FA(3)
-schema; one invalid document fails the run and no manifest is written. An image's entry
-records the degradation values drawn for it (`pdf_to_image_with_params`).
+record are not duplicates of each other. Every XML is schema-valid: the KSeF renderer
+validates its own output against the bundled FA(3) schema and refuses a record FA(3)
+cannot express. A record that cannot be rendered fails the run (exit code 1, naming the
+record and the file) and no manifest is written. An image's entry records the degradation
+values drawn for it (`pdf_to_image_with_params`).
 
 The output depends only on the arguments: records, numbers, image seeds, profiles and the
 dev/test split all derive from `(seed, record index)`; the image seed does not depend on
@@ -28,7 +30,6 @@ from datetime import date
 from pathlib import Path
 from typing import Final
 
-from digital_mailroom.extraction.ksef import validate_fa3
 from digital_mailroom.tools.synth.degrade import IMAGE_PROFILES, pdf_to_image_with_params
 from digital_mailroom.tools.synth.ksef_xml import render_ksef_xml
 from digital_mailroom.tools.synth.manifest import (
@@ -90,7 +91,7 @@ check_image_profiles(GENERATOR_PROFILES)
 
 
 class GenerationError(RuntimeError):
-    """The run cannot produce a valid data set (invalid XML, unwritable output, ...)."""
+    """The run cannot produce a valid data set (unrenderable record, unwritable output)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,13 +146,9 @@ def _render(
 ) -> tuple[bytes, DegradationParams | None]:
     """The file's bytes, plus the degradation values drawn for an image (else None)."""
     if form is DocForm.KSEF_XML:
-        xml = render_ksef_xml(record)
-        errors = validate_fa3(xml)
-        if errors:
-            raise GenerationError(
-                f"record {index} ({record.number}): invalid FA(3) XML: " + "; ".join(errors)
-            )
-        return xml, None
+        # Schema-valid by contract: the renderer validates its own output and raises
+        # `ValueError` for an invoice FA(3) cannot express.
+        return render_ksef_xml(record), None
     pdf = render_invoice_pdf(record, PDF_LAYOUT)
     if form is DocForm.PDF:
         return pdf, None
@@ -180,10 +177,15 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
         for form in options.forms:
             file_record = with_number(record, numbers[_NUMBER_SLOT[form]])
             profile = profile_for(index, options.image_profiles) if form is DocForm.IMAGE else None
-            data, degradation = _render(
-                file_record, form, seed=options.seed, index=index, profile=profile
-            )
             relative = file_path(form, index, profile)
+            try:
+                data, degradation = _render(
+                    file_record, form, seed=options.seed, index=index, profile=profile
+                )
+            except ValueError as error:
+                raise GenerationError(
+                    f"record {index} ({file_record.number}): cannot render {relative}: {error}"
+                ) from error
             _write(out / relative, data)
             entries.append(
                 invoice_entry(
