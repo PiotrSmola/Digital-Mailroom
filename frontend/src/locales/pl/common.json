@@ -1,0 +1,37 @@
+{
+  "app": {
+    "name": "Digital Mailroom",
+    "skipToContent": "Przejdź do treści"
+  },
+  "header": {
+    "settings": "Ustawienia wyświetlania"
+  },
+  "theme": {
+    "label": "Motyw",
+    "system": "Systemowy",
+    "light": "Jasny",
+    "dark": "Ciemny"
+  },
+  "language": {
+    "label": "Język"
+  },
+  "inbox": {
+    "title": "Skrzynka",
+    "description": "Dokumenty przychodzące: faktury, wnioski kursantów i wiadomości od klientów.",
+    "empty": {
+      "title": "Brak dokumentów",
+      "body": "Gdy do kancelarii trafią nowe dokumenty, pojawią się tutaj razem ze statusem przetwarzania."
+    }
+  },
+  "notFound": {
+    "title": "Nie znaleziono strony",
+    "body": "Strona o tym adresie nie istnieje albo została przeniesiona.",
+    "backToInbox": "Wróć do skrzynki"
+  },
+  "error": {
+    "title": "Coś poszło nie tak",
+    "body": "Nie udało się wyświetlić tej strony. Odśwież ją albo wróć do skrzynki. Jeśli błąd się powtarza, zgłoś go administratorowi.",
+    "reload": "Odśwież stronę",
+    "home": "Wróć do skrzynki"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "app": {
+    "name": "Digital Mailroom",
+    "skipToContent": "Skip to content"
+  },
+  "header": {
+    "settings": "Display settings"
+  },
+  "theme": {
+    "label": "Theme",
+    "system": "System",
+    "light": "Light",
+    "dark": "Dark"
+  },
+  "language": {
+    "label": "Language"
+  },
+  "inbox": {
+    "title": "Inbox",
+    "description": "Incoming documents: invoices, trainee requests and customer messages.",
+    "empty": {
+      "title": "No documents yet",
+      "body": "When new documents arrive in the mailroom, they will appear here together with their processing status."
+    }
+  },
+  "notFound": {
+    "title": "Page not found",
+    "body": "There is no page at this address, or it has been moved.",
+    "backToInbox": "Back to the inbox"
+  },
+  "error": {
+    "title": "Something went wrong",
+    "body": "This page could not be displayed. Reload it or go back to the inbox. If the problem persists, report it to your administrator.",
+    "reload": "Reload the page",
+    "home": "Back to the inbox"
+  }
+}

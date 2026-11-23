@@ -1,0 +1,69 @@
+/*
+ * Design tokens for both themes.
+ *
+ * Each token is `light-dark(<light>, <dark>)`. The active theme is chosen by
+ * `color-scheme` on <html>: the inline script in index.html sets `data-theme` before the
+ * first paint, and without JavaScript the OS preference applies.
+ *
+ * Contrast targets (WCAG 2.2 AA), checked for both themes against canvas and surface:
+ *   text, text-muted, accent, status colours ......... >= 4.5:1
+ *   border-strong, focus (UI component boundaries) ... >= 3:1
+ *   on-accent on accent ............................... >= 4.5:1
+ * `border` is decorative (card edges, dividers) and is not used as a sole affordance.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Neutrals */
+  --dm-color-canvas: light-dark(#f5f6f8, #111418);
+  --dm-color-surface: light-dark(#ffffff, #191d23);
+  --dm-color-surface-muted: light-dark(#eef0f3, #222831);
+  --dm-color-border: light-dark(#d7dbe1, #2e3540);
+  --dm-color-border-strong: light-dark(#767f8e, #7d8899);
+  --dm-color-text: light-dark(#1a1e25, #e6e8eb);
+  --dm-color-text-muted: light-dark(#4a5263, #a9b1bd);
+
+  /* Accent (one colour, used for primary actions, links and selection) */
+  --dm-color-accent: light-dark(#1f5fa8, #78aefc);
+  --dm-color-accent-hover: light-dark(#194d8a, #9cc4ff);
+  --dm-color-on-accent: light-dark(#ffffff, #0c1a2e);
+  --dm-color-accent-subtle: light-dark(#e8f0fa, #1c2a3d);
+  /*
+   * Focus ring: the accent hue, one step further from the background than the accent
+   * itself (a deeper blue in light, a paler blue in dark). It is always drawn with a
+   * 2px offset, so a background-coloured gap separates it from an accent-filled control
+   * (skip link, selected segment, primary button).
+   */
+  --dm-color-focus: light-dark(#163f73, #c6dcff);
+
+  /* Status (always paired with an icon and text, never colour alone) */
+  --dm-color-success: light-dark(#1d6b3a, #5cc98a);
+  --dm-color-success-subtle: light-dark(#e6f3eb, #15291e);
+  --dm-color-warning: light-dark(#8a5300, #e8b04b);
+  --dm-color-warning-subtle: light-dark(#fbf0dd, #2e2410);
+  --dm-color-danger: light-dark(#b42318, #ff8a80);
+  --dm-color-danger-subtle: light-dark(#fbe9e7, #351a18);
+  --dm-color-info: var(--dm-color-accent);
+  --dm-color-info-subtle: var(--dm-color-accent-subtle);
+
+  /* Typography: system fonts only, nothing is downloaded. */
+  --dm-font-sans:
+    system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', 'Liberation Sans',
+    Arial, sans-serif;
+  --dm-font-mono:
+    ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', 'Liberation Mono', Menlo, Consolas, monospace;
+
+  /* Shape */
+  --dm-radius-sm: 4px;
+  --dm-radius-md: 6px;
+  --dm-radius-lg: 8px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
