@@ -1042,15 +1042,11 @@ async def test_reclassification_state_right_after_the_action(stack: Stack) -> No
     }
 
 
-# ------------------------------------------------------------------- found bugs (xfail)
+# ------------------------------------------------------------------- found bugs (fixed)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: pipeline/stages/text.py:214 `PDF_MAGIC in data[:1024]` is checked before "
-    "XML and e-mail, so a valid KSeF XML or .eml that mentions `%PDF-` in its first kilobyte "
-    "is read as a PDF and FAILED (corrupt_file); intake had classified it by its first bytes",
-)
+# Was a strict xfail: the text stage scanned the first kilobyte for `%PDF-` before XML and
+# e-mail; it now follows the content type intake stored.
 @pytest.mark.parametrize("kind", ["xml", "eml"])
 async def test_xml_or_email_mentioning_a_pdf_header_is_not_read_as_pdf(
     running: Stack, kind: str
