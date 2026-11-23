@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Faktura xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <DataWytworzeniaFa>2026-10-21T09:00:00Z</DataWytworzeniaFa>
+    <SystemInfo>Digital-Mailroom synth</SystemInfo>
+  </Naglowek>
+  <Podmiot1>
+    <DaneIdentyfikacyjne>
+      <NIP>5619766199</NIP>
+      <Nazwa>Dom Konferencyjny Lazarek sp.j.</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>al. Urocza 88</AdresL1>
+      <AdresL2>44-362 Piotrków Trybunalski</AdresL2>
+    </Adres>
+  </Podmiot1>
+  <Podmiot2>
+    <DaneIdentyfikacyjne>
+      <NIP>5832741092</NIP>
+      <Nazwa>Centrum Szkoleń Zawodowych Wektra</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Wektorowa 12</AdresL1>
+      <AdresL2>90-361 Łódź</AdresL2>
+    </Adres>
+    <JST>2</JST>
+    <GV>2</GV>
+  </Podmiot2>
+  <Fa>
+    <KodWaluty>PLN</KodWaluty>
+    <P_1>2026-10-21</P_1>
+    <P_1M>Piotrków Trybunalski</P_1M>
+    <P_2>2026/10/0063</P_2>
+    <P_13_1>8790.00</P_13_1>
+    <P_14_1>2021.70</P_14_1>
+    <P_13_2>1464.00</P_13_2>
+    <P_14_2>117.12</P_14_2>
+    <P_15>12392.82</P_15>
+    <Adnotacje>
+      <P_16>2</P_16>
+      <P_17>2</P_17>
+      <P_18>2</P_18>
+      <P_18A>2</P_18A>
+      <Zwolnienie>
+        <P_19N>1</P_19N>
+      </Zwolnienie>
+      <NoweSrodkiTransportu>
+        <P_22N>1</P_22N>
+      </NoweSrodkiTransportu>
+      <P_23>2</P_23>
+      <PMarzy>
+        <P_PMarzyN>1</P_PMarzyN>
+      </PMarzy>
+    </Adnotacje>
+    <RodzajFaktury>VAT</RodzajFaktury>
+    <FaWiersz>
+      <NrWierszaFa>1</NrWierszaFa>
+      <P_7>Wynajem rzutnika multimedialnego z ekranem</P_7>
+      <P_8A>dzień</P_8A>
+      <P_8B>3</P_8B>
+      <P_9A>120.00</P_9A>
+      <P_11>360.00</P_11>
+      <P_12>23</P_12>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>2</NrWierszaFa>
+      <P_7>Przerwa kawowa dla uczestników szkolenia</P_7>
+      <P_8A>os.</P_8A>
+      <P_8B>16</P_8B>
+      <P_9A>36.50</P_9A>
+      <P_11>584.00</P_11>
+      <P_12>8</P_12>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>3</NrWierszaFa>
+      <P_7>Wynajem sali konferencyjnej – pełny dzień</P_7>
+      <P_8A>dzień</P_8A>
+      <P_8B>3</P_8B>
+      <P_9A>2050.00</P_9A>
+      <P_11>6150.00</P_11>
+      <P_12>23</P_12>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>4</NrWierszaFa>
+      <P_7>Wynajem sali szkoleniowej</P_7>
+      <P_8A>godz.</P_8A>
+      <P_8B>19</P_8B>
+      <P_9A>120.00</P_9A>
+      <P_11>2280.00</P_11>
+      <P_12>23</P_12>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>5</NrWierszaFa>
+      <P_7>Obiad dwudaniowy dla uczestników</P_7>
+      <P_8A>os.</P_8A>
+      <P_8B>20</P_8B>
+      <P_9A>44.00</P_9A>
+      <P_11>880.00</P_11>
+      <P_12>8</P_12>
+    </FaWiersz>
+    <Platnosc>
+      <TerminPlatnosci>
+        <Termin>2026-11-11</Termin>
+      </TerminPlatnosci>
+      <FormaPlatnosci>6</FormaPlatnosci>
+      <RachunekBankowy>
+        <NrRB>94318472490401553227224263</NrRB>
+      </RachunekBankowy>
+    </Platnosc>
+  </Fa>
+</Faktura>
