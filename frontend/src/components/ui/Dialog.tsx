@@ -1,8 +1,10 @@
 // Modal dialogs on Radix: focus moves in and is trapped, Escape and the close button
-// close, focus returns to the trigger, the page behind is inert.
+// close, the page behind is inert, and focus returns to what opened the dialog: the
+// `DialogTrigger`, or for a controlled dialog opened from state the element that had the
+// focus when it opened (or `returnFocusTo`).
 import { X } from 'lucide-react';
 import { Dialog as RadixDialog } from 'radix-ui';
-import type { ComponentPropsWithRef, ReactNode } from 'react';
+import { useRef, type ComponentPropsWithRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from './cn';
@@ -19,6 +21,13 @@ interface DialogContentProps extends Omit<ComponentPropsWithRef<typeof RadixDial
   variant?: 'center' | 'sheet';
   /** Hide the title visually (it still names the dialog). */
   hideTitle?: boolean;
+  /**
+   * Where the focus goes when the dialog closes. By default the element that had the focus
+   * when the dialog opened (the button that set the state), so a controlled dialog
+   * without a `DialogTrigger` returns the focus too. Set it when that element is gone by
+   * then (e.g. a menu item).
+   */
+  returnFocusTo?: RefObject<HTMLElement | null>;
   children?: ReactNode;
 }
 
@@ -27,11 +36,15 @@ export function DialogContent({
   description,
   variant = 'center',
   hideTitle = false,
+  returnFocusTo,
   className,
   children,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: DialogContentProps) {
   const { t } = useTranslation();
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-40 bg-backdrop data-[state=open]:animate-[dm-fade-in_150ms_ease-out]" />
@@ -45,6 +58,20 @@ export function DialogContent({
             : 'inset-y-0 left-0 w-[min(20rem,calc(100%-3rem))] overflow-y-auto border-r p-4 data-[state=open]:animate-[dm-slide-in-left_180ms_ease-out]',
           className,
         )}
+        onOpenAutoFocus={(event) => {
+          // Runs before the focus moves in: what has it now opened the dialog.
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          onOpenAutoFocus?.(event);
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          if (event.defaultPrevented) return;
+          const target = returnFocusTo?.current ?? opener.current;
+          if (target?.isConnected && target !== document.body) {
+            event.preventDefault();
+            target.focus();
+          }
+        }}
         {...props}
       >
         <div className="flex items-start justify-between gap-4">

@@ -76,10 +76,13 @@ export function AppShell() {
       <div className="flex flex-1">
         {/* The column runs the full page height; its content stays in view while scrolling. */}
         <aside className="w-[var(--dm-sidebar-width)] shrink-0 border-r border-border bg-surface max-lg:hidden">
-          <div className="sticky top-[var(--dm-header-height)] flex h-[calc(100dvh-var(--dm-header-height))] flex-col justify-between px-3 py-5">
-            <MainNav />
+          <div className="sticky top-[var(--dm-header-height)] flex h-[calc(100dvh-var(--dm-header-height))] flex-col px-3 py-5">
+            <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
+              <MainNav />
+            </div>
+            {/* Pinned to the bottom of the sidebar, below a rule, whatever the nav's height. */}
             {mocksActive ? (
-              <p className="flex items-center gap-2 px-3 text-sm text-fg-muted">
+              <p className="mt-4 flex shrink-0 items-center gap-2 border-t border-border px-3 pt-4 text-sm text-fg-muted">
                 <FlaskConical aria-hidden="true" className="size-4 shrink-0" />
                 {t('auth.mockTitle')}
               </p>
