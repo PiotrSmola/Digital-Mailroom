@@ -1,0 +1,209 @@
+/* Layout "basic": calm black-and-grey print, thin rules, light grey table headers. */
+
+h1 {
+  margin: 0;
+  font-size: 18pt;
+  font-weight: bold;
+  letter-spacing: 0.2pt;
+}
+
+th {
+  font-weight: bold;
+  text-align: left;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+/* ---- header: title and number on the left, place and dates on the right */
+
+.doc-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 10mm;
+  align-items: start;
+  padding-bottom: 4mm;
+  border-bottom: 1.2pt solid #1c1c1c;
+}
+
+.doc-number {
+  margin-top: 1.5mm;
+  font-size: 11pt;
+  font-weight: bold;
+}
+
+.issue-details {
+  margin-top: 1mm;
+}
+
+.issue-details th {
+  padding: 0.4mm 3mm 0.4mm 0;
+  font-weight: normal;
+  color: #555;
+  text-align: right;
+}
+
+.issue-details td {
+  padding: 0.4mm 0;
+  max-width: 50mm;
+}
+
+/* ---- seller and buyer */
+
+.parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 10mm;
+  margin: 5mm 0 6mm;
+}
+
+.party-title {
+  margin-bottom: 1.5mm;
+  padding-bottom: 0.8mm;
+  border-bottom: 0.5pt solid #9a9a9a;
+  font-size: 8pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.6pt;
+  color: #555;
+}
+
+.party-name {
+  font-weight: bold;
+  font-size: 10pt;
+  margin-bottom: 0.6mm;
+}
+
+.party-nip {
+  margin-top: 0.8mm;
+}
+
+/* ---- line table */
+
+.lines {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.lines th,
+.lines td,
+.rates th,
+.rates td {
+  border: 0.5pt solid #9a9a9a;
+  padding: 1.2mm 1.6mm;
+  vertical-align: top;
+}
+
+.lines thead th,
+.rates thead th {
+  background: #ececec;
+  font-size: 8pt;
+  line-height: 1.2;
+  vertical-align: middle;
+  text-align: center;
+}
+
+.lines .col-lp { width: 6mm; }
+.lines .col-unit { width: 10mm; }
+.lines .col-qty { width: 13mm; }
+.lines .col-price { width: 21mm; }
+.lines .col-net { width: 22mm; }
+.lines .col-rate { width: 12mm; }
+
+.lines td.col-lp,
+.lines td.col-rate,
+.lines td.col-unit {
+  text-align: center;
+}
+
+/* ---- summary: payment and exemption left, VAT per rate right */
+
+.summary {
+  display: grid;
+  grid-template-columns: 1fr 88mm;
+  column-gap: 8mm;
+  margin-top: 5mm;
+  align-items: start;
+}
+
+.payment th {
+  padding: 0.5mm 3mm 0.5mm 0;
+  font-weight: normal;
+  color: #555;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.payment td {
+  padding: 0.5mm 0;
+}
+
+.exemption {
+  margin-top: 3mm;
+  padding: 1.5mm 2mm;
+  border-left: 1.5pt solid #9a9a9a;
+  font-size: 8.5pt;
+}
+
+.exemption-label {
+  font-weight: bold;
+}
+
+.rates {
+  width: 100%;
+}
+
+.rates .col-rate {
+  width: 17mm;
+  text-align: center;
+}
+
+.rates tfoot th,
+.rates tfoot td {
+  font-weight: bold;
+  background: #f6f6f6;
+}
+
+/* ---- amount due */
+
+.total-due {
+  margin-top: 6mm;
+  padding: 2.2mm 3mm;
+  border-top: 1.2pt solid #1c1c1c;
+  border-bottom: 1.2pt solid #1c1c1c;
+  font-size: 12pt;
+  text-align: right;
+}
+
+.total-due-label {
+  margin-right: 3mm;
+}
+
+.total-due-value {
+  font-weight: bold;
+}
+
+.in-words {
+  margin-top: 1.5mm;
+  font-size: 8.5pt;
+  color: #333;
+  text-align: right;
+}
+
+/* ---- signature fields */
+
+.signatures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 30mm;
+  margin: 22mm 12mm 0;
+}
+
+.signature {
+  padding-top: 1.2mm;
+  border-top: 0.5pt dotted #555;
+  font-size: 7pt;
+  color: #666;
+  text-align: center;
+}
