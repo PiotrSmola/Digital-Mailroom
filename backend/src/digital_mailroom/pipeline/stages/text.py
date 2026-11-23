@@ -6,10 +6,15 @@ for consistency, and a file that does not match its stored type is `corrupt_file
 
 - `application/pdf` (must start with `%PDF-`) -> the text layer (pdfium). With at least
   `MIN_PDF_TEXT_CHARS` printable characters it is `text`; with fewer it is a scan in a
-  PDF: `image` (its pages are rendered and read by OCR in stage 3), keeping whatever text
-  there is;
-- `image/jpeg`, `image/png` (with their signatures) -> `image`, no text before OCR
-  (stage 3);
+  PDF: `image`, its first pages rendered and read by OCR (`extraction.ocr`), the source
+  text being whatever layer text there is followed by the OCR text;
+- `image/jpeg`, `image/png` (with their signatures) -> `image`, the source text read by
+  OCR (Tesseract, `pol`).
+
+The source text of an `image` document is always OCR output: grounding
+(`extraction.grounding`) reads it with OCR tolerance (diacritics, amounts without their
+decimal separator). An image Tesseract cannot read at all (too large, no text found)
+gets no source text: its fields stay `uncertain` and a person checks it.
 - `message/rfc822` -> `email`: the main headers and the plain-text body (HTML stripped
   when there is no plain part), charsets decoded;
 - `application/xml` whose root is a KSeF `Faktura` -> `xml`, no source text: the
@@ -19,12 +24,15 @@ for consistency, and a file that does not match its stored type is `corrupt_file
 Any other content type fails at once (`unsupported_file_type`), as does a file that
 breaks its own format (`corrupt_file`).
 
-pdfium runs in a child process per file (`pipeline.isolation.run_isolated`): it is not
-thread-safe, and a call stuck in native code cannot be cancelled in a thread, so the
-child is killed after `PDF_TIMEOUT_SECONDS` (or when the stage timeout cancels the
-handler) and the next file starts clean. A PDF pdfium refuses, on opening or on any page,
-is `corrupt_file` (not retried); a timeout is `stage_timeout` and a crashed reader
-`unexpected_error` (both retried, then FAILED). Text is cleaned (`clean_text`): no
+pdfium and OCR run in a child process per file (`pipeline.isolation.run_isolated`):
+pdfium is not thread-safe, and a call stuck in native code cannot be cancelled in a
+thread, so the child is killed after `PDF_TIMEOUT_SECONDS` / `OCR_TIMEOUT_SECONDS` (or
+when the stage timeout cancels the handler) and the next file starts clean; Tesseract,
+a program the child starts, dies with it. A PDF pdfium refuses, on opening or on any
+page, and an image Pillow cannot decode are `corrupt_file` (not retried); a timeout is
+`stage_timeout` and a crashed reader `unexpected_error` (both retried). OCR that still
+times out or crashes on the last attempt does not fail the document: it goes on without
+OCR text (and so to a person) instead. Text is cleaned (`clean_text`): no
 control characters, and a lone surrogate (a broken text layer, undecodable e-mail bytes)
 becomes U+FFFD, so the source text is always valid UTF-8.
 """
@@ -34,6 +42,7 @@ import email.parser
 import email.policy
 import html.parser
 import re
+from collections.abc import Callable
 from email.message import EmailMessage
 from typing import Final
 
@@ -41,8 +50,10 @@ import pypdfium2
 
 from digital_mailroom.domain.document import ContentKind
 from digital_mailroom.domain.status import DocumentStatus
+from digital_mailroom.extraction import ocr
 from digital_mailroom.extraction.ksef import parse_fa3
 from digital_mailroom.extraction.ksef.variants import INVOICE_ROOT, local_name
+from digital_mailroom.messaging.topology import MAX_ATTEMPTS
 from digital_mailroom.pipeline.contracts import (
     STAGE_TIMEOUT,
     UNEXPECTED_ERROR,
@@ -80,6 +91,10 @@ MAX_PDF_TEXT_PAGES: Final = 50
 # Longest reading one PDF may take (in its child process) before the child is killed;
 # well under the text stage timeout, so the handler reports it itself.
 PDF_TIMEOUT_SECONDS: Final = 60.0
+# Longest OCR of one file (all pages, a few seconds each) before its child is killed;
+# with reading a PDF first it may still meet the text stage timeout (120 s), which
+# cancels the handler (and kills the child) the same way.
+OCR_TIMEOUT_SECONDS: Final = 90.0
 # E-mail headers kept in the source text, in this order.
 EMAIL_HEADERS: Final = ("From", "To", "Cc", "Date", "Subject")
 
@@ -269,8 +284,11 @@ def _text_ready(kind: ContentKind, text: str | None) -> Advance:
 
 
 class TextStage:
-    def __init__(self, *, pdf_timeout: float = PDF_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self, *, pdf_timeout: float = PDF_TIMEOUT_SECONDS, ocr_timeout: float = OCR_TIMEOUT_SECONDS
+    ) -> None:
         self._pdf_timeout = pdf_timeout
+        self._ocr_timeout = ocr_timeout
 
     async def __call__(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult:
         path = document.file_path(ctx.data_dir)
@@ -279,14 +297,16 @@ class TextStage:
         except FileNotFoundError:
             return Retry(FILE_NOT_FOUND, f"stored file not found: {document.stored_path}")
         if media_type(document.content_type) == PDF_CONTENT_TYPE:
-            return await self._pdf(data)
+            return await self._pdf(ctx, data)
         try:
             kind, text = await asyncio.to_thread(read_content, data, document.content_type)
         except _FileProblem as problem:
             return Fail(problem.code, str(problem))
+        if kind is ContentKind.IMAGE:
+            return await self._ocr(ctx, ocr.ocr_image, data, layer_text=None)
         return _text_ready(kind, text)
 
-    async def _pdf(self, data: bytes) -> StageResult:
+    async def _pdf(self, ctx: StageContext, data: bytes) -> StageResult:
         if not data.startswith(PDF_MAGIC):
             return Fail(CORRUPT_FILE, "stored as application/pdf but does not start with %PDF-")
         try:
@@ -298,5 +318,37 @@ class TextStage:
         if outcome != "text":
             return Fail(CORRUPT_FILE, clean_text(value))
         text = clean_text(value)
-        enough = _printable_count(text) >= MIN_PDF_TEXT_CHARS
-        return _text_ready(ContentKind.TEXT if enough else ContentKind.IMAGE, text or None)
+        if _printable_count(text) >= MIN_PDF_TEXT_CHARS:
+            return _text_ready(ContentKind.TEXT, text or None)
+        # A scan in a PDF: its pages are read by OCR.
+        return await self._ocr(ctx, ocr.ocr_pdf_pages, data, layer_text=text or None)
+
+    async def _ocr(
+        self,
+        ctx: StageContext,
+        reader: Callable[[bytes], ocr.OcrOutcome],
+        data: bytes,
+        *,
+        layer_text: str | None,
+    ) -> StageResult:
+        """`image` with the OCR text after the layer text (if any). A timeout or a
+        crash is retried; on the last attempt the document goes on without OCR text."""
+        last_attempt = ctx.attempt >= MAX_ATTEMPTS
+        value: object = None
+        try:
+            outcome, value = await run_isolated(reader, data, time_limit=self._ocr_timeout)
+        except IsolatedTimeout:
+            if not last_attempt:
+                return Retry(STAGE_TIMEOUT, f"OCR took longer than {self._ocr_timeout:g} s")
+        except IsolatedCrash as error:
+            if not last_attempt:
+                return Retry(UNEXPECTED_ERROR, clean_text(f"OCR failed: {error}"))
+        else:
+            if outcome == "corrupt":
+                return Fail(CORRUPT_FILE, clean_text(str(value)))
+            if outcome == "timeout" and not last_attempt:
+                return Retry(STAGE_TIMEOUT, clean_text(f"OCR: {value}"))
+        # `ok`, `unreadable` (too large or small to read), or a last attempt that failed.
+        ocr_text = clean_text(value.text) if isinstance(value, ocr.OcrResult) else ""
+        parts = [part for part in (layer_text, ocr_text) if part]
+        return _text_ready(ContentKind.IMAGE, "\n\n".join(parts) or None)
