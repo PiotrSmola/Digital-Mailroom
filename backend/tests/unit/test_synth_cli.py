@@ -13,6 +13,8 @@ from digital_mailroom.tools.synth.cli import (
     DEFAULT_COUNT,
     EARLIEST_REFERENCE_DATE,
     EXAMPLES_SEED,
+    GENERATOR_EARLIEST_REFERENCE_DATE,
+    GENERATOR_LATEST_REFERENCE_DATE,
     LATEST_REFERENCE_DATE,
     PDF_LAYOUT,
     GenerationError,
@@ -312,6 +314,63 @@ def test_a_reference_date_fa3_cannot_express_is_a_usage_error(
     message = capsys.readouterr().err
     assert f"argument --reference-date: {value} is outside 2025-10-31..2049-12-02" in message
     assert "from 2025-09-01" in message
+
+
+def test_reference_date_range_without_ksef_keeps_every_date_valid() -> None:
+    # date.min + 60 days of issue dates + 31 days of margin (sale dates); date.max - 30 days.
+    assert date(1, 4, 2) == GENERATOR_EARLIEST_REFERENCE_DATE
+    assert date(9999, 12, 1) == GENERATOR_LATEST_REFERENCE_DATE
+    for value in (GENERATOR_EARLIEST_REFERENCE_DATE, GENERATOR_LATEST_REFERENCE_DATE):
+        options = options_from_args(["--reference-date", value.isoformat(), "--forms", "pdf"])
+        assert options.reference_date == value
+    with pytest.raises(ValueError, match=r"outside 0001-04-02\.\.9999-12-01"):
+        Options(out=Path("x"), reference_date=date(9999, 12, 2), forms=(DocForm.PDF,))
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--reference-date", "0001-01-15", "--forms", "pdf"],
+        ["--reference-date", "9999-12-31", "--forms", "pdf"],
+        ["--reference-date", "0001-04-01", "--forms", "image"],
+        ["--reference-date", "9999-12-31"],
+    ],
+)
+def test_a_reference_date_near_the_ends_of_the_calendar_is_a_usage_error(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        options_from_args(argv)
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert f"argument --reference-date: {argv[1]} is outside 0001-04-02..9999-12-01" in message
+    assert "Traceback" not in message
+
+
+def test_records_at_the_ends_of_the_safe_range_render(tmp_path: Path) -> None:
+    for value in (GENERATOR_EARLIEST_REFERENCE_DATE, GENERATOR_LATEST_REFERENCE_DATE):
+        out = tmp_path / value.isoformat()
+        options = Options(out=out, count=2, forms=(DocForm.PDF,), reference_date=value)
+        assert len(generate_dataset(options)) == 2
+
+
+def test_an_overflowing_date_is_a_generation_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def overflow(*args: object, **kwargs: object) -> object:
+        raise OverflowError("date value out of range")
+
+    monkeypatch.setattr(cli, "generate_invoice_records", overflow)
+    with pytest.raises(GenerationError, match=r"^cannot generate the records: date value out"):
+        generate_dataset(Options(out=tmp_path / "a", count=1, forms=(DocForm.PDF,)))
+    monkeypatch.undo()
+    monkeypatch.setattr(cli, "render_invoice_pdf", overflow)
+    with pytest.raises(GenerationError, match=r"^record 0 \(.+\): cannot render invoice/pdf"):
+        generate_dataset(Options(out=tmp_path / "b", count=1, forms=(DocForm.PDF,)))
+    out = tmp_path / "c"
+    assert cli.main(["--out", str(out), "--count", "1", "--forms", "pdf"]) == 1
+    assert "error: record 0 (" in capsys.readouterr().err
+    assert not (out / MANIFEST_NAME).exists()
 
 
 def test_a_number_the_model_refuses_is_a_generation_error(

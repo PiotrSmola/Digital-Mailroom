@@ -97,10 +97,17 @@ def check_image_profiles(profiles: Sequence[str]) -> tuple[str, ...]:
 
 check_image_profiles(GENERATOR_PROFILES)
 
-# Dates FA(3) can express: `Naglowek/DataWytworzeniaFa` (derived from the issue date)
-# starts at 2025-09-01 and every FA(3) date ends at 2050-01-01. Issue dates go back
-# `ISSUE_WINDOW_DAYS` from the reference date and due dates up to `MAX_DUE_DAYS` after
-# the issue date, so the reference date must leave room on both sides.
+# Issue dates go back `ISSUE_WINDOW_DAYS` from the reference date (sale dates a few days
+# more) and due dates up to `MAX_DUE_DAYS` after the issue date, so the reference date must
+# leave room on both sides. Any form: the dates must exist (`date.min`..`date.max`; the
+# margin covers the sale date). With KSeF XML: FA(3) dates an invoice's creation
+# (`Naglowek/DataWytworzeniaFa`, derived from the issue date) from 2025-09-01, and every
+# FA(3) date ends at 2050-01-01.
+DATE_MARGIN_DAYS: Final = 31
+GENERATOR_EARLIEST_REFERENCE_DATE: Final = date.min + timedelta(
+    days=ISSUE_WINDOW_DAYS + DATE_MARGIN_DAYS
+)
+GENERATOR_LATEST_REFERENCE_DATE: Final = date.max - timedelta(days=MAX_DUE_DAYS)
 FA3_EARLIEST_CREATION: Final = date(2025, 9, 1)
 FA3_LATEST_DATE: Final = date(2050, 1, 1)
 EARLIEST_REFERENCE_DATE: Final = FA3_EARLIEST_CREATION + timedelta(days=ISSUE_WINDOW_DAYS)
@@ -108,7 +115,16 @@ LATEST_REFERENCE_DATE: Final = FA3_LATEST_DATE - timedelta(days=MAX_DUE_DAYS)
 
 
 def check_reference_date(reference_date: date, forms: Sequence[DocForm]) -> date:
-    """`reference_date`; `ValueError` when the KSeF XML of its records cannot be valid."""
+    """`reference_date`; `ValueError` when its records' dates cannot exist, or when the
+    KSeF XML of its records cannot be valid."""
+    if not GENERATOR_EARLIEST_REFERENCE_DATE <= reference_date <= GENERATOR_LATEST_REFERENCE_DATE:
+        raise ValueError(
+            f"{reference_date} is outside "
+            f"{GENERATOR_EARLIEST_REFERENCE_DATE}..{GENERATOR_LATEST_REFERENCE_DATE}: issue "
+            f"dates go back {ISSUE_WINDOW_DAYS} days and due dates up to {MAX_DUE_DAYS} days "
+            "after issue, and every date must lie between "
+            f"{date.min} and {date.max}"
+        )
     if DocForm.KSEF_XML in forms and not (
         EARLIEST_REFERENCE_DATE <= reference_date <= LATEST_REFERENCE_DATE
     ):
@@ -204,7 +220,8 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
     _prepare(out)
     try:
         records = generate_invoice_records(options.seed, options.count, options.reference_date)
-    except (ValueError, RuntimeError) as error:  # a ValidationError is a ValueError
+    # A ValidationError is a ValueError; OverflowError: a date beyond `date.min`/`date.max`.
+    except (ValueError, RuntimeError, OverflowError) as error:
         raise GenerationError(f"cannot generate the records: {error}") from error
     entries: list[ManifestEntry] = []
     for index, record in enumerate(records):
@@ -225,7 +242,7 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
                 data, degradation = _render(
                     file_record, form, seed=options.seed, index=index, profile=profile
                 )
-            except ValueError as error:
+            except (ValueError, OverflowError) as error:
                 raise GenerationError(
                     f"record {index} ({file_record.number}): cannot render {relative}: {error}"
                 ) from error
@@ -367,7 +384,9 @@ def _parser() -> argparse.ArgumentParser:
         type=date.fromisoformat,
         default=REFERENCE_DATE,
         help=f"issue dates fall within {ISSUE_WINDOW_DAYS} days before it (default: "
-        f"%(default)s; with ksef_xml from {EARLIEST_REFERENCE_DATE} to {LATEST_REFERENCE_DATE})",
+        f"%(default)s; with ksef_xml from {EARLIEST_REFERENCE_DATE} to {LATEST_REFERENCE_DATE}, "
+        f"otherwise from {GENERATOR_EARLIEST_REFERENCE_DATE} to "
+        f"{GENERATOR_LATEST_REFERENCE_DATE})",
     )
     parser.add_argument(
         "--clean",

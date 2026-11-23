@@ -187,6 +187,8 @@ def test_examples_preset_writes_three_records_and_cleans_first(
         ["--image-profiles", ""],
         ["--reference-date", "2026-13-01"],
         ["--reference-date", "2025-03-01"],
+        ["--reference-date", "0001-01-15", "--forms", "pdf"],
+        ["--reference-date", "9999-12-31", "--forms", "pdf"],
         ["--no-such-option"],
     ],
 )
