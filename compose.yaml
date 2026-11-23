@@ -162,14 +162,19 @@ services:
   #   docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
   # Its own image (`tools` target: WeasyPrint, its system libraries and fonts), so the api
   # image stays lean. Needs no database or broker; writes into ./datasets on the host.
+  # On Linux the container user must own ./datasets: set TOOLS_UID/TOOLS_GID in .env to
+  # `id -u` / `id -g` (Docker Desktop on Windows and macOS needs nothing).
   tools:
     image: ${COMPOSE_PROJECT_NAME}-tools
     build:
       context: ./backend
       target: tools
     profiles: ["tools"]
+    user: "${TOOLS_UID:-10001}:${TOOLS_GID:-10001}"
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Any UID may run it; a writable home keeps fontconfig and Python caches quiet.
+      HOME: /tmp
     volumes:
       - ./datasets:/app/datasets
     security_opt: ["no-new-privileges:true"]
