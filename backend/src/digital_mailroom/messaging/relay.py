@@ -46,7 +46,7 @@ from digital_mailroom.db.models import OutboxMessage
 from digital_mailroom.db.session import create_engine, create_session_factory
 from digital_mailroom.liveness import DEFAULT_HEARTBEAT_FILE, Heartbeat, stop_on_signals
 from digital_mailroom.log import configure_logging, get_logger
-from digital_mailroom.messaging.connection import BrokerConnection
+from digital_mailroom.messaging.connection import CHANNEL_CLOSE_TIMEOUT_SECONDS, BrokerConnection
 from digital_mailroom.messaging.messages import JSON_CONTENT_TYPE, utc_now
 from digital_mailroom.messaging.topology import ALL_EXCHANGES, declare_topology
 
@@ -144,8 +144,10 @@ class OutboxRelay:
         channel, self._channel = self._channel, None
         self._exchanges = {}
         if channel is not None:
+            # Bounded: a close on a half-dead link must not hold up the next pass or the
+            # shutdown (the broker drops the channel with the connection anyway).
             with contextlib.suppress(Exception):
-                await channel.close()
+                await asyncio.wait_for(channel.close(), timeout=CHANNEL_CLOSE_TIMEOUT_SECONDS)
 
     # ----------------------------------------------------------------------- pass
 

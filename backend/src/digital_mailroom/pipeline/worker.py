@@ -37,7 +37,7 @@ from digital_mailroom.db.session import create_engine, create_session_factory
 from digital_mailroom.domain.status import Stage
 from digital_mailroom.liveness import DEFAULT_HEARTBEAT_FILE, Heartbeat, stop_on_signals
 from digital_mailroom.log import configure_logging, get_logger
-from digital_mailroom.messaging.connection import BrokerConnection
+from digital_mailroom.messaging.connection import CHANNEL_CLOSE_TIMEOUT_SECONDS, BrokerConnection
 from digital_mailroom.messaging.topology import declare_topology
 from digital_mailroom.pipeline.runner import StageRunner
 
@@ -46,6 +46,8 @@ logger = get_logger("digital_mailroom.pipeline.worker")
 
 HEARTBEAT_INTERVAL_SECONDS: Final = 5.0
 BROKER_CLOSE_TIMEOUT_SECONDS: Final = 5.0
+# How long cancelling one consumer on shutdown may take (like closing a channel).
+CONSUMER_CANCEL_TIMEOUT_SECONDS: Final = 2.0
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -147,9 +149,12 @@ class StageConsumer:
     async def stop(self) -> None:
         """Stop consuming, requeue what has not started, finish what is in progress."""
         self._stopping = True
+        # Each broker call is bounded: on a half-dead link they would otherwise wait for
+        # the heartbeat timeout and eat Docker's grace period. A consumer that could not
+        # be cancelled stops with its channel; its prefetched messages are redelivered.
         for queue, tag in self._consumers:
             try:
-                await queue.cancel(tag)
+                await asyncio.wait_for(queue.cancel(tag), timeout=CONSUMER_CANCEL_TIMEOUT_SECONDS)
             except Exception as exc:
                 logger.warning("stage_consumer_cancel_failed", error=type(exc).__name__)
         self._consumers.clear()
@@ -158,7 +163,7 @@ class StageConsumer:
         await self._idle.wait()
         for channel in self._channels:
             with contextlib.suppress(Exception):
-                await channel.close()
+                await asyncio.wait_for(channel.close(), timeout=CHANNEL_CLOSE_TIMEOUT_SECONDS)
         self._channels.clear()
 
 
