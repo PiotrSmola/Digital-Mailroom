@@ -342,6 +342,133 @@ def test_render_is_pure_for_a_lenient_invoice(records: list[InvoiceRecord]) -> N
     assert invoice.model_dump_json() == before
 
 
+# ================================================= renderer, optional invoice fields
+
+NO_PAYMENT = {"due_date": None, "form": None, "bank_account": None}
+
+
+def _valid_root(invoice: Invoice) -> Any:
+    """The rendered document, checked: schema-valid, no empty element, no "None"."""
+    xml = render_ksef_xml(invoice)
+    root, problems = parse_fa3(xml)
+    assert problems == []
+    assert root is not None
+    assert b"None" not in xml
+    for element in _all_elements(root):
+        assert len(element) or (element.text or "").strip(), etree.QName(element).localname
+    return root
+
+
+def _payment_children(root: Any) -> list[str]:
+    return [etree.QName(e).localname for e in root.xpath("fa:Fa/fa:Platnosc/*", namespaces=NS)]
+
+
+@pytest.mark.parametrize("with_due_date", [True, False])
+@pytest.mark.parametrize("with_account", [True, False])
+def test_paid_invoice_has_zaplacono_and_its_date_first(
+    records: list[InvoiceRecord], with_due_date: bool, with_account: bool
+) -> None:
+    base = records[0]
+    payment = {
+        **record_to_json(base)["payment"],
+        "paid": True,
+        "payment_date": "2026-11-20",
+        "due_date": base.payment.due_date.isoformat() if with_due_date else None,
+        "bank_account": base.payment.bank_account if with_account else None,
+    }
+    root = _valid_root(_lenient(base, payment=payment))
+    expected = ["Zaplacono", "DataZaplaty"]
+    expected += ["TerminPlatnosci"] if with_due_date else []
+    expected += ["FormaPlatnosci"]
+    expected += ["RachunekBankowy"] if with_account and base.payment.bank_account else []
+    assert _payment_children(root) == expected
+    assert root.xpath("string(fa:Fa/fa:Platnosc/fa:Zaplacono)", namespaces=NS) == "1"
+    assert root.xpath("string(fa:Fa/fa:Platnosc/fa:DataZaplaty)", namespaces=NS) == "2026-11-20"
+
+
+def test_official_sample_1_payment_is_rendered_like_the_sample(
+    records: list[InvoiceRecord],
+) -> None:
+    # Sample 1: a paid transfer without a due date or an account.
+    sample, _ = parse_fa3((OFFICIAL_DIR / "FA_3_Przyklad_1.xml").read_bytes())
+    assert sample is not None
+    payment = {**NO_PAYMENT, "form": "6", "paid": True, "payment_date": "2026-01-27"}
+    root = _valid_root(_lenient(records[0], payment=payment))
+    assert _payment_children(root) == _payment_children(sample)
+    for tag in ("Zaplacono", "DataZaplaty", "FormaPlatnosci"):
+        path = f"string(fa:Fa/fa:Platnosc/fa:{tag})"
+        assert root.xpath(path, namespaces=NS) == sample.xpath(path, namespaces=NS)
+
+
+@pytest.mark.parametrize(
+    ("payment", "message"),
+    [
+        ({"paid": True, "payment_date": None}, "paid invoice needs a payment date"),
+        ({"paid": False, "payment_date": "2026-11-20"}, "payment date needs a paid invoice"),
+    ],
+)
+def test_a_paid_state_fa3_cannot_write_is_refused(
+    records: list[InvoiceRecord], payment: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        render_ksef_xml(_lenient(records[0], payment=payment))
+
+
+def test_an_invoice_without_payment_details_has_no_platnosc(
+    records: list[InvoiceRecord],
+) -> None:
+    # Like official sample 26: no payment block and one-line addresses.
+    base = records[2]
+    one_line = {"address_line1": "Akacjowa 1, 00-001 Warszawa", "address_line2": None}
+    root = _valid_root(
+        _lenient(base, payment=NO_PAYMENT, place_of_issue=None, seller=one_line, buyer=one_line)
+    )
+    assert root.xpath("//fa:Platnosc", namespaces=NS) == []
+    assert root.xpath("//fa:P_1M", namespaces=NS) == []
+    assert root.xpath("//fa:AdresL2", namespaces=NS) == []
+    assert root.xpath("//fa:AdresL1/text()", namespaces=NS) == [one_line["address_line1"]] * 2
+    sample, _ = parse_fa3((OFFICIAL_DIR / "FA_3_Przyklad_26.xml").read_bytes())
+    assert sample is not None
+    assert sample.xpath("//fa:Platnosc", namespaces=NS) == []
+
+
+@pytest.mark.parametrize(
+    ("payment", "children"),
+    [
+        ({"form": None}, ["TerminPlatnosci", "RachunekBankowy"]),
+        ({"due_date": None}, ["FormaPlatnosci", "RachunekBankowy"]),
+        ({"due_date": None, "bank_account": None}, ["FormaPlatnosci"]),
+        ({"form": None, "bank_account": None}, ["TerminPlatnosci"]),
+        ({"due_date": None, "form": None}, ["RachunekBankowy"]),
+    ],
+)
+def test_each_missing_payment_detail_leaves_only_its_element_out(
+    records: list[InvoiceRecord], payment: dict[str, Any], children: list[str]
+) -> None:
+    base = next(r for r in records if r.payment.bank_account is not None)
+    assert _payment_children(_valid_root(_lenient(base, payment=payment))) == children
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [("unit", "quantity", "unit_net_price"), ("quantity",), ("unit_net_price",), ("unit",)],
+    ids="+".join,
+)
+def test_lines_without_unit_quantity_or_price_are_valid(
+    records: list[InvoiceRecord], missing: tuple[str, ...]
+) -> None:
+    base = records[1]
+    lines = [{**line, **dict.fromkeys(missing)} for line in record_to_json(base)["lines"]]
+    root = _valid_root(_lenient(base, lines=lines))
+    elements = {"unit": "P_8A", "quantity": "P_8B", "unit_net_price": "P_9A"}
+    for row, line in zip(root.xpath("fa:Fa/fa:FaWiersz", namespaces=NS), base.lines, strict=True):
+        tags = [etree.QName(e).localname for e in row]
+        for field, tag in elements.items():
+            assert (tag in tags) is (field not in missing), (field, tags)
+        assert row.xpath("string(fa:P_11)", namespaces=NS) == str(line.net_value)
+        assert tags.index("P_7") < tags.index("P_11") < tags.index("P_12")
+
+
 # ============================================================== .editorconfig
 
 UNSET_KEYS = ("charset", "end_of_line", "insert_final_newline", "trim_trailing_whitespace")
