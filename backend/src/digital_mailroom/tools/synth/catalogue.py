@@ -5,6 +5,9 @@ code (FA(3) P_12 spelling), unit net price min / max / step (PLN, as strings), q
 min / max, and whether quantities move in half units (hours). Rates follow common Polish
 practice: catering and accommodation 8%, printed books with ISBN 5%, insurance and
 vocational training exempt (`zw`, with the legal basis of the seller kind), the rest 23%.
+Laptops are annex-15 goods (`annex_15`): the generator keeps invoices with them at or
+below 15 000 PLN gross, so none requires split payment (MPP). Monitors, docking stations,
+mice and software are not in annex 15.
 """
 
 from dataclasses import dataclass
@@ -22,6 +25,8 @@ class Item:
     quantity_min: int = 1
     quantity_max: int = 1
     half_quantities: bool = False
+    # Goods listed in annex 15 of the VAT act (split payment above 15 000 PLN gross).
+    annex_15: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +66,7 @@ SELLER_KINDS: Final[tuple[SellerKind, ...]] = (
         Item("Podręcznik kursanta z numerem ISBN (książka drukowana)", "szt.", _R5, "18", "65", "0.50", 20, 300),
     )),
     SellerKind(10, ("Komputery", "IT Serwis", "Sklep Komputerowy"), (
-        Item('Laptop 15,6" i5, 16 GB RAM, SSD 512 GB', "szt.", _R23, "2800", "4600", "10", 1, 10),
+        Item('Laptop 15,6" i5, 16 GB RAM, SSD 512 GB', "szt.", _R23, "2800", "4600", "10", 1, 10, annex_15=True),
         Item('Monitor 27" IPS', "szt.", _R23, "650", "1400", "10", 1, 10),
         Item("Stacja dokująca USB-C", "szt.", _R23, "290", "780", "10", 1, 10),
         Item("Licencja oprogramowania biurowego – 12 mies.", "szt.", _R23, "350", "900", "1", 1, 25),

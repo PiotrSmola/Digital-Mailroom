@@ -5,35 +5,24 @@ the PDF renderer and (through the PDF) the image degradation all render the same
 and the manifest stores it as the expected extraction result, so every generated file has
 a known correct answer.
 
-Money is `Decimal` everywhere, never float. Amounts carry exactly 2 decimal places.
-Arithmetic follows the FA(3) conventions (see FIELD_MAP section 10):
-
-- line: `net_value = round_half_up(quantity * unit_net_price, 2)`
-- per VAT rate: `net = sum of line net values`, `vat = round_half_up(net * rate, 2)`
-  (VAT is computed on the per-rate sum, not per line)
-- invoice: `total_net = sum of rate nets`, `total_vat = sum of rate VATs`,
-  `total_gross = total_net + total_vat`
-
-`InvoiceRecord` refuses records that break these rules, so a renderer is never fed an
-inconsistent record. Stage 7 (deliberate defects) can switch off a single check by listing
-its `ConsistencyCheck` value in `defects`; every other check still applies.
+`InvoiceRecord` extends the lenient domain `Invoice` (`domain/types/invoice.py`) with
+`defects` and a strict self-check: it refuses any problem reported by
+`domain.rules.consistency.consistency_problems` (zero tolerance), so a renderer is never
+fed an inconsistent record. Arithmetic: `domain/rules/amounts.py` (FA(3) conventions,
+half-up rounding, VAT on the per-rate sum). Stage 7 (deliberate defects) allows a single
+check to fail by listing its `ConsistencyCheck` code in `defects`; the record must then
+really fail it, and every other check still applies.
 """
 
 import random
-from collections.abc import Sequence
+import re
+import string
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Any, Final, Self
 
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    model_validator,
-)
+from pydantic import model_validator
 
 from digital_mailroom.domain.organization import (
     ORGANIZATION_ADDRESS_LINE1,
@@ -42,8 +31,26 @@ from digital_mailroom.domain.organization import (
     ORGANIZATION_NAME,
     ORGANIZATION_NIP,
 )
-from digital_mailroom.domain.rules.bank_account import generate_nrb, is_valid_nrb
-from digital_mailroom.domain.rules.nip import generate_nip, is_valid_nip
+from digital_mailroom.domain.rules.amounts import (
+    compute_rate_totals,
+    line_net_value,
+    round_money,
+    vat_for,
+)
+from digital_mailroom.domain.rules.bank_account import generate_nrb
+from digital_mailroom.domain.rules.consistency import ConsistencyCheck, consistency_problems
+from digital_mailroom.domain.rules.nip import generate_nip
+from digital_mailroom.domain.types.invoice import (
+    CENT,
+    CURRENCY,
+    Invoice,
+    InvoiceLine,
+    Party,
+    Payment,
+    PaymentForm,
+    RateTotal,
+    VatRate,
+)
 from digital_mailroom.tools.synth.catalogue import (
     LEGAL_FORMS,
     NUMBER_STYLES,
@@ -57,85 +64,60 @@ if TYPE_CHECKING:
     # the manifest usable from the runtime image (e.g. the pipeline reading a manifest).
     from faker import Faker
 
+# The model and the arithmetic live in the domain layer; they are re-exported here so the
+# renderers and tests keep one import location for everything about records.
+__all__ = [
+    "CENT",
+    "CURRENCY",
+    "DEFAULT_SEED",
+    "MPP_THRESHOLD",
+    "REFERENCE_DATE",
+    "ConsistencyCheck",
+    "Defect",
+    "Invoice",
+    "InvoiceLine",
+    "InvoiceRecord",
+    "Party",
+    "Payment",
+    "PaymentForm",
+    "RateTotal",
+    "VatRate",
+    "compute_rate_totals",
+    "generate_invoice_records",
+    "line_net_value",
+    "organization_party",
+    "record_from_json",
+    "record_to_json",
+    "round_money",
+    "sibling_numbers",
+    "vat_for",
+    "with_number",
+]
+
 # Fixed inputs of the reproducible data set. Rules and evaluation use the same fixed
 # reference date and never read the system clock.
 DEFAULT_SEED: Final = 20261115
 REFERENCE_DATE: Final = date(2026, 11, 15)
 
-CURRENCY: Final = "PLN"
-CENT: Final = Decimal("0.01")
-
 # Bounds of the generated data (see generate_invoice_records).
 ISSUE_WINDOW_DAYS: Final = 60
 MAX_LINES: Final = 6
+# Split payment (MPP, FA(3) Adnotacje/P_18A) is mandatory above this gross amount when the
+# invoice lists goods from annex 15 of the VAT act; generated invoices with such goods
+# stay at or below it, so none of them legally requires MPP.
+MPP_THRESHOLD: Final = Decimal("15000.00")
 
 
-# ---------------------------------------------------------------------------- enums
+# ---------------------------------------------------------------------------- defects
 
 
-class VatRate(StrEnum):
-    """VAT rate codes, spelled exactly like FA(3) `FaWiersz/P_12` (`TStawkaPodatku`).
+class Defect(StrEnum):
+    """Deliberate defects a record may declare (stage 7).
 
-    Only the rates of plain domestic cost invoices are supported (MVP: 23, 8, 5, zw).
-    The declaration order is the order of the FA(3) summary fields (P_13_1, P_13_2,
-    P_13_3, P_13_7), which is also the order of `InvoiceRecord.rate_totals`.
-    """
-
-    RATE_23 = "23"
-    RATE_8 = "8"
-    RATE_5 = "5"
-    EXEMPT = "zw"
-
-    @property
-    def percent(self) -> Decimal | None:
-        """The rate as a percentage, or None for exempt sales (`zw`)."""
-        return _RATE_PERCENT[self]
-
-    @property
-    def net_field(self) -> str:
-        """FA(3) `Fa` element that holds the net sum of this rate."""
-        return _RATE_FIELDS[self][0]
-
-    @property
-    def vat_field(self) -> str | None:
-        """FA(3) `Fa` element that holds the VAT of this rate; None for `zw` (no VAT field)."""
-        return _RATE_FIELDS[self][1]
-
-
-_RATE_PERCENT: Final[dict[VatRate, Decimal | None]] = {
-    VatRate.RATE_23: Decimal(23),
-    VatRate.RATE_8: Decimal(8),
-    VatRate.RATE_5: Decimal(5),
-    VatRate.EXEMPT: None,
-}
-
-# FIELD_MAP section 5.2.
-_RATE_FIELDS: Final[dict[VatRate, tuple[str, str | None]]] = {
-    VatRate.RATE_23: ("P_13_1", "P_14_1"),
-    VatRate.RATE_8: ("P_13_2", "P_14_2"),
-    VatRate.RATE_5: ("P_13_3", "P_14_3"),
-    VatRate.EXEMPT: ("P_13_7", None),
-}
-
-
-class PaymentForm(StrEnum):
-    """FA(3) `Platnosc/FormaPlatnosci` codes (`TFormaPlatnosci`)."""
-
-    CASH = "1"
-    CARD = "2"
-    VOUCHER = "3"
-    CHEQUE = "4"
-    CREDIT = "5"
-    TRANSFER = "6"
-    MOBILE = "7"
-
-
-class ConsistencyCheck(StrEnum):
-    """Checks `InvoiceRecord` runs on itself.
-
-    Listing a value in `InvoiceRecord.defects` disables that one check, so stage 7 can
-    build a record with exactly that deliberate flaw. Defects with other names (e.g. a
-    duplicate number, a foreign buyer NIP) disable nothing.
+    The first group are the `ConsistencyCheck` codes: declaring one allows exactly that
+    check to fail, and the record must really fail it. The rest are defects no
+    self-check can see (they need the data set or the reference date); `foreign_buyer_nip`
+    is verified against the organisation's NIP.
     """
 
     LINE_POSITIONS = "line_positions"
@@ -147,259 +129,49 @@ class ConsistencyCheck(StrEnum):
     BUYER_NIP = "buyer_nip"
     BANK_ACCOUNT = "bank_account"
     EXEMPTION_BASIS = "exemption_basis"
+    # Same seller NIP and number as another file of the data set.
+    DUPLICATE_NUMBER = "duplicate_number"
+    # A valid NIP, but not the organisation's: the invoice is addressed to someone else.
+    FOREIGN_BUYER_NIP = "foreign_buyer_nip"
+    # Issue date after the reference date.
+    FUTURE_ISSUE_DATE = "future_issue_date"
 
 
-# ---------------------------------------------------------------- field types
+_CHECK_CODES: Final = frozenset(check.value for check in ConsistencyCheck)
+if _CHECK_CODES - {defect.value for defect in Defect}:
+    raise RuntimeError("every ConsistencyCheck code must be a Defect")
 
 
-def _reject_float(value: Any) -> Any:
-    if isinstance(value, float):
-        raise ValueError("use Decimal or str for amounts, not float")
-    return value
+# ------------------------------------------------------------------------ the record
 
 
-def _max_places(places: int) -> Any:
-    def check(value: Decimal) -> Decimal:
-        if not value.is_finite():
-            raise ValueError("must be a finite number")
-        exponent = value.as_tuple().exponent
-        if isinstance(exponent, int) and exponent < -places:
-            raise ValueError(f"at most {places} decimal places")
-        return value
+class InvoiceRecord(Invoice):
+    """A generated invoice: the ground truth every renderer consumes.
 
-    return check
-
-
-def _money(value: Decimal) -> Decimal:
-    """Exactly 2 decimal places (FA(3) `TKwotowy`); the canonical form of every amount."""
-    return value.quantize(CENT)
-
-
-def _unit_price(value: Decimal) -> Decimal:
-    """At least 2 decimal places: `150` -> `150.00`, `0.125` stays `0.125` (`TKwotowy2`)."""
-    exponent = value.as_tuple().exponent
-    return value.quantize(CENT) if isinstance(exponent, int) and exponent > -2 else value
-
-
-def _quantity(value: Decimal) -> Decimal:
-    """No trailing zeros: `3.00` -> `3`, `1.50` -> `1.5` (FA(3) `TIlosci`)."""
-    if value == value.to_integral_value():
-        return value.quantize(Decimal(1))
-    return value.normalize()
-
-
-def _positive(value: Decimal) -> Decimal:
-    if value <= 0:
-        raise ValueError("must be greater than zero")
-    return value
-
-
-def _collapse_whitespace(value: str) -> str:
-    # FA(3) text fields are xsd:token: the XML and the PDF must show the same string.
-    collapsed = " ".join(value.split())
-    if not collapsed:
-        raise ValueError("must not be blank")
-    return collapsed
-
-
-_DecimalIn = BeforeValidator(_reject_float)
-
-Money = Annotated[Decimal, _DecimalIn, AfterValidator(_max_places(2)), AfterValidator(_money)]
-UnitPrice = Annotated[
-    Decimal,
-    _DecimalIn,
-    AfterValidator(_max_places(8)),
-    AfterValidator(_positive),
-    AfterValidator(_unit_price),
-]
-Quantity = Annotated[
-    Decimal,
-    _DecimalIn,
-    AfterValidator(_max_places(6)),
-    AfterValidator(_positive),
-    AfterValidator(_quantity),
-]
-Text256 = Annotated[str, AfterValidator(_collapse_whitespace), Field(min_length=1, max_length=256)]
-Text512 = Annotated[str, AfterValidator(_collapse_whitespace), Field(min_length=1, max_length=512)]
-NipField = Annotated[str, Field(pattern=r"^[0-9]{10}$")]
-NrbField = Annotated[str, Field(pattern=r"^[0-9]{26}$")]
-CountryCode = Annotated[str, Field(pattern=r"^[A-Z]{2}$")]
-
-
-class _Frozen(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-
-# ------------------------------------------------------------------------ models
-
-
-class Party(_Frozen):
-    """Seller or buyer. The address is two free-text lines, as in FA(3) `TAdres`:
-    `address_line1` = street and number (AdresL1), `address_line2` = postal code and city
-    (AdresL2). `nip` is 10 digits without separators; its checksum is checked by the record.
+    On top of the `Invoice` format checks it runs `consistency_problems` with zero
+    tolerance and refuses any problem that `defects` does not declare; every declared
+    consistency defect must really fail, so `defects` always describes the record.
     """
 
-    name: Text512
-    nip: NipField
-    address_line1: Text512
-    address_line2: Text512
-    country_code: CountryCode = "PL"
-
-
-class InvoiceLine(_Frozen):
-    """One invoice line (FA(3) `FaWiersz`): P_7 name, P_8A unit, P_8B quantity,
-    P_9A unit net price, P_11 net value, P_12 VAT rate."""
-
-    position: int = Field(ge=1)
-    name: Text512
-    unit: Text256
-    quantity: Quantity
-    unit_net_price: UnitPrice
-    net_value: Money
-    vat_rate: VatRate
-
-
-class RateTotal(_Frozen):
-    """Net sum and VAT of one rate (FA(3) `P_13_x` / `P_14_x`). `vat` is 0.00 for `zw`,
-    which has no VAT field in FA(3)."""
-
-    rate: VatRate
-    net: Money
-    vat: Money
-
-
-class Payment(_Frozen):
-    """FA(3) `Platnosc`: due date (`TerminPlatnosci/Termin`), payment form
-    (`FormaPlatnosci`) and the seller's account (`RachunekBankowy/NrRB`, 26 digits)."""
-
-    due_date: date
-    form: PaymentForm
-    bank_account: NrbField | None = None
-
-
-class InvoiceRecord(_Frozen):
-    """A complete, internally consistent cost invoice (plain domestic VAT invoice in PLN)."""
-
-    number: Text256
-    issue_date: date
-    sale_date: date
-    place_of_issue: Text256
-    currency: Literal["PLN"] = CURRENCY
-    seller: Party
-    buyer: Party
-    lines: tuple[InvoiceLine, ...] = Field(min_length=1)
-    rate_totals: tuple[RateTotal, ...] = Field(min_length=1)
-    total_net: Money
-    total_vat: Money
-    total_gross: Money
-    payment: Payment
-    # Legal basis of the exemption; required exactly when a line has the `zw` rate
-    # (FA(3) Adnotacje/Zwolnienie/P_19A), e.g. "art. 43 ust. 1 pkt 37 ustawy o VAT".
-    exemption_basis: Text256 | None = None
     # Deliberate defects (stage 7). Empty for the clean records of stage 1.
-    defects: tuple[str, ...] = ()
+    defects: tuple[Defect, ...] = ()
 
     @model_validator(mode="after")
     def _check_consistency(self) -> Self:
         if len(set(self.defects)) != len(self.defects):
             raise ValueError("defects must not repeat")
-        problems = [
-            f"{check.value}: {message}"
-            for check, message in _consistency_problems(self)
-            if check.value not in self.defects
-        ]
-        if problems:
-            raise ValueError("inconsistent invoice record: " + "; ".join(problems))
+        declared = {defect.value for defect in self.defects}
+        problems = consistency_problems(self, tolerance=Decimal(0))
+        undeclared = [str(problem) for problem in problems if problem.code.value not in declared]
+        if undeclared:
+            raise ValueError("inconsistent invoice record: " + "; ".join(undeclared))
+        failing = {problem.code.value for problem in problems}
+        passing = sorted((declared & _CHECK_CODES) - failing)
+        if passing:
+            raise ValueError("defects declare checks the record passes: " + ", ".join(passing))
+        if Defect.FOREIGN_BUYER_NIP in self.defects and self.buyer.nip == ORGANIZATION_NIP:
+            raise ValueError("defect foreign_buyer_nip declared, but the buyer is the organisation")
         return self
-
-    @property
-    def has_exempt_lines(self) -> bool:
-        return any(line.vat_rate is VatRate.EXEMPT for line in self.lines)
-
-
-# ------------------------------------------------------------------ arithmetic
-
-
-def round_money(value: Decimal) -> Decimal:
-    """Round half up to 0.01, the convention for every computed amount."""
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
-
-
-def line_net_value(quantity: Decimal, unit_net_price: Decimal) -> Decimal:
-    return round_money(quantity * unit_net_price)
-
-
-def vat_for(net: Decimal, rate: VatRate) -> Decimal:
-    """VAT of a per-rate net sum; 0.00 for `zw`."""
-    percent = rate.percent
-    if percent is None:
-        return round_money(Decimal(0))
-    return round_money(net * percent / 100)
-
-
-def compute_rate_totals(lines: Sequence[InvoiceLine]) -> tuple[RateTotal, ...]:
-    """Per-rate totals in `VatRate` declaration order, only for the rates present."""
-    totals: list[RateTotal] = []
-    for rate in VatRate:
-        nets = [line.net_value for line in lines if line.vat_rate is rate]
-        if nets:
-            net = sum(nets, Decimal("0.00"))
-            totals.append(RateTotal(rate=rate, net=net, vat=vat_for(net, rate)))
-    return tuple(totals)
-
-
-def _consistency_problems(record: InvoiceRecord) -> list[tuple[ConsistencyCheck, str]]:
-    problems: list[tuple[ConsistencyCheck, str]] = []
-
-    positions = [line.position for line in record.lines]
-    if positions != list(range(1, len(record.lines) + 1)):
-        problems.append((ConsistencyCheck.LINE_POSITIONS, f"positions {positions}"))
-
-    for line in record.lines:
-        expected = line_net_value(line.quantity, line.unit_net_price)
-        if line.net_value != expected:
-            problems.append(
-                (
-                    ConsistencyCheck.LINE_NET_VALUE,
-                    f"line {line.position} net {line.net_value} != {expected}",
-                )
-            )
-
-    if record.rate_totals != compute_rate_totals(record.lines):
-        problems.append((ConsistencyCheck.RATE_TOTALS, "rate totals do not match the lines"))
-
-    net = sum((total.net for total in record.rate_totals), Decimal("0.00"))
-    vat = sum((total.vat for total in record.rate_totals), Decimal("0.00"))
-    if (record.total_net, record.total_vat, record.total_gross) != (net, vat, net + vat):
-        problems.append(
-            (
-                ConsistencyCheck.TOTALS,
-                f"totals {record.total_net}/{record.total_vat}/{record.total_gross} "
-                f"!= {net}/{vat}/{net + vat}",
-            )
-        )
-
-    if record.payment.due_date < record.issue_date:
-        problems.append((ConsistencyCheck.DUE_DATE, "due date before issue date"))
-    if not is_valid_nip(record.seller.nip):
-        problems.append((ConsistencyCheck.SELLER_NIP, "invalid seller NIP"))
-    if not is_valid_nip(record.buyer.nip):
-        problems.append((ConsistencyCheck.BUYER_NIP, "invalid buyer NIP"))
-
-    account = record.payment.bank_account
-    if record.payment.form is PaymentForm.TRANSFER and account is None:
-        problems.append((ConsistencyCheck.BANK_ACCOUNT, "bank transfer without an account"))
-    if account is not None and not is_valid_nrb(account):
-        problems.append((ConsistencyCheck.BANK_ACCOUNT, "invalid bank account (NRB)"))
-
-    if record.has_exempt_lines != (record.exemption_basis is not None):
-        problems.append(
-            (
-                ConsistencyCheck.EXEMPTION_BASIS,
-                "exemption basis must be given exactly when a line is exempt (zw)",
-            )
-        )
-    return problems
 
 
 # -------------------------------------------------------------- record helpers
@@ -423,6 +195,53 @@ def with_number(record: InvoiceRecord, number: str) -> InvoiceRecord:
     of one record are not flagged as duplicates by the duplicate rule.
     """
     return InvoiceRecord.model_validate({**record.model_dump(), "number": number})
+
+
+def sibling_numbers(record: Invoice, count: int) -> tuple[str, ...]:
+    """`count` distinct invoice numbers of the record's seller, the record's own first.
+
+    The others continue the seller's running number in the same style (`FV/12/11/2026`,
+    `FV/13/11/2026`, ...), so each form of one record can carry its own, plausible number.
+    A number in none of the catalogue styles gets a suffix (`X/1-2`, `X/1-3`).
+    """
+    if count < 1:
+        raise ValueError("count must be at least 1")
+    for style in NUMBER_STYLES:
+        match = _style_pattern(style, record.issue_date).fullmatch(record.number)
+        if match is not None:
+            seq = int(match.group("seq"))
+            others = [_format_number(style, seq + k, record.issue_date) for k in range(1, count)]
+            return (record.number, *others)
+    return (record.number, *[f"{record.number}-{k + 1}" for k in range(1, count)])
+
+
+def _date_fields(issue_date: date) -> dict[str, str]:
+    return {
+        "mm": f"{issue_date.month:02d}",
+        "yyyy": f"{issue_date.year:04d}",
+        "yy": f"{issue_date.year % 100:02d}",
+    }
+
+
+def _format_number(style: str, seq: int, issue_date: date) -> str:
+    return style.format(seq=seq, **_date_fields(issue_date))
+
+
+def _style_pattern(style: str, issue_date: date) -> re.Pattern[str]:
+    """Regex matching the numbers `style` gives for `issue_date`; the group `seq` holds the
+    running number."""
+    values = _date_fields(issue_date)
+    parts: list[str] = []
+    for literal, name, spec, _ in string.Formatter().parse(style):
+        parts.append(re.escape(literal))
+        if name is None:
+            continue
+        if name == "seq":
+            width = int((spec or "").removesuffix("d") or "1")
+            parts.append(rf"(?P<seq>[0-9]{{{width},}})")
+        else:
+            parts.append(re.escape(format(values[name], spec or "")))
+    return re.compile("".join(parts))
 
 
 def record_to_json(record: InvoiceRecord) -> dict[str, Any]:
@@ -473,18 +292,55 @@ def _invoice_number(rng: random.Random, issue_date: date) -> str:
     style = rng.choice(NUMBER_STYLES)
     monthly = "{mm}" in style
     seq = rng.randint(1, 180) if monthly else rng.randint(1, 140 * issue_date.month)
-    return style.format(
-        seq=seq,
-        mm=f"{issue_date.month:02d}",
-        yyyy=f"{issue_date.year:04d}",
-        yy=f"{issue_date.year % 100:02d}",
-    )
+    return _format_number(style, seq, issue_date)
 
 
 def _quantity_for(rng: random.Random, item: Item) -> Decimal:
     if item.half_quantities:
         return Decimal(rng.randint(2 * item.quantity_min, 2 * item.quantity_max)) / 2
     return Decimal(rng.randint(item.quantity_min, item.quantity_max))
+
+
+def _make_lines(specs: list[tuple[Item, Decimal, Decimal]]) -> list[InvoiceLine]:
+    return [
+        InvoiceLine(
+            position=position,
+            name=item.name,
+            unit=item.unit,
+            quantity=quantity,
+            unit_net_price=price,
+            net_value=line_net_value(quantity, price),
+            vat_rate=VatRate(item.rate),
+        )
+        for position, (item, quantity, price) in enumerate(specs, start=1)
+    ]
+
+
+def _gross(lines: list[InvoiceLine]) -> Decimal:
+    return sum((total.net + total.vat for total in compute_rate_totals(lines)), Decimal("0.00"))
+
+
+def _cap_annex_15(specs: list[tuple[Item, Decimal, Decimal]]) -> None:
+    """Lower quantities until an invoice with annex-15 goods is at most `MPP_THRESHOLD`
+    gross: always the largest line that can still go down, one step at a time. Uses no
+    randomness, so the rest of the record is unchanged."""
+    if not any(item.annex_15 for item, _, _ in specs):
+        return
+    while _gross(_make_lines(specs)) > MPP_THRESHOLD:
+        reducible = [
+            index
+            for index, (item, quantity, _) in enumerate(specs)
+            if quantity - _quantity_step(item) >= item.quantity_min
+        ]
+        if not reducible:
+            raise RuntimeError("cannot bring an invoice with annex-15 goods under the threshold")
+        index = max(reducible, key=lambda i: (specs[i][1] * specs[i][2], -i))
+        item, quantity, price = specs[index]
+        specs[index] = (item, quantity - _quantity_step(item), price)
+
+
+def _quantity_step(item: Item) -> Decimal:
+    return Decimal("0.5") if item.half_quantities else Decimal(1)
 
 
 def _generate_one(
@@ -514,21 +370,13 @@ def _generate_one(
 
     count = rng.choices(range(1, MAX_LINES + 1), weights=_LINE_COUNT_WEIGHTS)[0]
     items = rng.sample(kind.items, k=min(count, len(kind.items)))
-    lines: list[InvoiceLine] = []
-    for position, item in enumerate(items, start=1):
+    specs: list[tuple[Item, Decimal, Decimal]] = []
+    for item in items:
         quantity = _quantity_for(rng, item)
         price = _pick_decimal(rng, item.price_min, item.price_max, item.price_step)
-        lines.append(
-            InvoiceLine(
-                position=position,
-                name=item.name,
-                unit=item.unit,
-                quantity=quantity,
-                unit_net_price=price,
-                net_value=line_net_value(quantity, price),
-                vat_rate=VatRate(item.rate),
-            )
-        )
+        specs.append((item, quantity, price))
+    _cap_annex_15(specs)
+    lines = _make_lines(specs)
 
     rate_totals = compute_rate_totals(lines)
     total_net = sum((total.net for total in rate_totals), Decimal("0.00"))
@@ -564,7 +412,10 @@ def generate_invoice_records(
     Deterministic: the same `(seed, reference_date)` gives identical records, and record
     `i` does not depend on `count`. Issue dates fall within 60 days before
     `reference_date` (never after it), the sale date is 0-5 days before the issue date,
-    the due date 7-30 days after it; payment is always a bank transfer.
+    the due date 7-30 days after it; payment is always a bank transfer. Invoices with
+    annex-15 goods (laptops) stay at or below `MPP_THRESHOLD` gross, so none requires
+    split payment. Rates 23, 8, 5 and `zw` occur; `0 KR` is supported by the model and the
+    renderers but not generated (a training company's suppliers do not use it).
     """
     if count < 0:
         raise ValueError("count must not be negative")

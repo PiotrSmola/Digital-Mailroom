@@ -250,12 +250,34 @@ def test_waiving_one_check_keeps_the_others_active() -> None:
     assert build(data | {"defects": ["totals", "seller_nip"]}).defects == ("totals", "seller_nip")
 
 
-def test_unknown_defect_names_waive_nothing() -> None:
+def test_defects_outside_the_checks_waive_nothing() -> None:
     data = base_data()
     assert build(data | {"defects": ["duplicate_number"]}).defects == ("duplicate_number",)
     _m_totals_gross(data)
     with pytest.raises(ValidationError):
         build(data | {"defects": ["duplicate_number"]})
+
+
+def test_unknown_defect_names_are_rejected() -> None:
+    with pytest.raises(ValidationError):
+        build(base_data() | {"defects": ["typo_totals"]})
+
+
+def test_declared_check_defects_must_really_fail() -> None:
+    with pytest.raises(ValidationError, match="passes: totals"):
+        build(base_data() | {"defects": ["totals"]})
+    data = base_data()
+    _m_totals_gross(data)
+    with pytest.raises(ValidationError, match="passes: seller_nip"):
+        build(data | {"defects": ["totals", "seller_nip"]})
+
+
+def test_foreign_buyer_defect_needs_a_buyer_other_than_the_organisation() -> None:
+    with pytest.raises(ValidationError, match="foreign_buyer_nip"):
+        build(base_data() | {"defects": ["foreign_buyer_nip"]})
+    data = base_data()
+    data["buyer"] = data["seller"] | {"nip": "1132853869", "name": "Inna Firma"}
+    assert build(data | {"defects": ["foreign_buyer_nip"]}).defects == ("foreign_buyer_nip",)
 
 
 def test_repeated_defects_are_rejected() -> None:
@@ -433,6 +455,8 @@ def test_text_is_whitespace_collapsed_and_blank_is_rejected() -> None:
     [
         _set(["seller", "nip"], "525-224-84-81"),
         _set(["seller", "nip"], "52522484811"),
+        _set(["seller", "nip"], "0252248481"),  # TNrNIP: first digit not 0
+        _set(["seller", "nip"], "5002248481"),  # TNrNIP: digits 2-3 not both 0
         _set(["seller", "country_code"], "pl"),
         _set(["payment", "bank_account"], "PL" + GOOD_NRB),
         _set(["payment", "bank_account"], "61 1090 1014 0000 0712 1981 2874"),
