@@ -10,6 +10,10 @@ from PIL import Image
 from digital_mailroom.extraction.ksef import validate_fa3
 from digital_mailroom.tools.synth import cli, ksef_xml
 from digital_mailroom.tools.synth.cli import (
+    DEFAULT_COUNT,
+    EARLIEST_REFERENCE_DATE,
+    EXAMPLES_SEED,
+    LATEST_REFERENCE_DATE,
     PDF_LAYOUT,
     GenerationError,
     Options,
@@ -29,7 +33,12 @@ from digital_mailroom.tools.synth.manifest import (
     read_manifest,
     sha256_hex,
 )
-from digital_mailroom.tools.synth.records import DEFAULT_SEED, REFERENCE_DATE
+from digital_mailroom.tools.synth.records import (
+    DEFAULT_SEED,
+    REFERENCE_DATE,
+    generate_invoice_records,
+    sibling_numbers,
+)
 from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf
 
 COUNT = 3
@@ -254,16 +263,18 @@ def test_options_defaults_and_examples_preset() -> None:
     assert not options.clean
     examples = options_from_args(["--examples"])
     assert (examples.out, examples.count, examples.clean) == (EXAMPLES_DIR, 3, True)
+    assert examples.seed == EXAMPLES_SEED
+    assert options_from_args(["--examples", "--seed", "9"]).seed == 9
     custom = options_from_args(
         ["--seed", "5", "--count", "4", "--out", "x", "--forms", "pdf, ksef_xml",
-         "--reference-date", "2025-03-01", "--clean", "--image-profiles", "phone,phone_hard"]
+         "--reference-date", "2026-03-01", "--clean", "--image-profiles", "phone,phone_hard"]
     )  # fmt: skip
     assert custom == Options(
         out=Path("x"),
         seed=5,
         count=4,
         forms=(DocForm.KSEF_XML, DocForm.PDF),
-        reference_date=date(2025, 3, 1),
+        reference_date=date(2026, 3, 1),
         clean=True,
         image_profiles=("phone", "phone_hard"),
     )
@@ -277,3 +288,49 @@ def test_bad_arguments_exit_with_usage_error(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as error:
         options_from_args(argv)
     assert error.value.code == 2
+
+
+def test_reference_date_range_follows_fa3() -> None:
+    assert date(2025, 10, 31) == EARLIEST_REFERENCE_DATE  # 2025-09-01 + 60 days of issue dates
+    assert date(2049, 12, 2) == LATEST_REFERENCE_DATE  # 2050-01-01 - 30 days to the due date
+    edge = options_from_args(["--reference-date", "2025-10-31"])
+    assert edge.reference_date == EARLIEST_REFERENCE_DATE
+    # Without the XML form any date works: PDFs and images have no FA(3) limits.
+    early = options_from_args(["--reference-date", "2020-01-01", "--forms", "pdf,image"])
+    assert early.reference_date == date(2020, 1, 1)
+    with pytest.raises(ValueError, match=r"outside 2025-10-31\.\.2049-12-02"):
+        Options(out=Path("x"), reference_date=date(2025, 10, 30))
+
+
+@pytest.mark.parametrize("value", ["2025-10-30", "2049-12-03", "2000-01-01"])
+def test_a_reference_date_fa3_cannot_express_is_a_usage_error(
+    value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        options_from_args(["--reference-date", value])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert f"argument --reference-date: {value} is outside 2025-10-31..2049-12-02" in message
+    assert "from 2025-09-01" in message
+
+
+def test_a_number_the_model_refuses_is_a_generation_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "sibling_numbers", lambda record, count: ("   ",) * count)
+    with pytest.raises(GenerationError, match=r"^record 0 \(.+\): cannot give invoice/ksef_xml"):
+        generate_dataset(Options(out=tmp_path, count=1, forms=(DocForm.KSEF_XML,)))
+    assert not (tmp_path / MANIFEST_NAME).exists()
+    assert cli.main(["--out", str(tmp_path), "--count", "1", "--forms", "ksef_xml"]) == 1
+
+
+def test_examples_do_not_overlap_the_default_data_set() -> None:
+    def keys(seed: int, count: int) -> set[tuple[str, str]]:
+        return {
+            (record.seller.nip, number)
+            for record in generate_invoice_records(seed, count)
+            for number in sibling_numbers(record, 3)
+        }
+
+    examples = options_from_args(["--examples"])
+    assert not keys(examples.seed, examples.count) & keys(DEFAULT_SEED, DEFAULT_COUNT)

@@ -186,6 +186,7 @@ def test_examples_preset_writes_three_records_and_cleans_first(
         ["--image-profiles", "scan,bogus"],
         ["--image-profiles", ""],
         ["--reference-date", "2026-13-01"],
+        ["--reference-date", "2025-03-01"],
         ["--no-such-option"],
     ],
 )
@@ -199,15 +200,21 @@ def test_invalid_options_exit_2_and_write_nothing(
     assert "usage" in capsys.readouterr().err.lower()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: cli._prepare only catches PermissionError; an --out that is an existing "
-    "file raises FileExistsError (traceback) instead of exit code 1",
-)
-def test_unusable_output_target_is_an_error_exit_not_a_traceback(tmp_path: Path) -> None:
+def test_unusable_output_target_is_an_error_exit_not_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     target = tmp_path / "a-file"
     target.write_text("x")
     assert _run("--count", "1", "--forms", "ksef_xml", "--out", str(target)) == 1
+    assert f"error: the output {target} is a file, not a directory" in capsys.readouterr().err
+    assert target.read_text() == "x"
+    # A file where a form directory should go is an error exit too.
+    out = tmp_path / "out"
+    (out / "invoice").mkdir(parents=True)
+    (out / "invoice" / "ksef_xml").write_text("x")
+    assert _run("--count", "1", "--forms", "ksef_xml", "--out", str(out)) == 1
+    assert "error: cannot write " in capsys.readouterr().err
+    assert not (out / MANIFEST_NAME).exists()
 
 
 def test_image_profiles_cycle_by_record_index(tmp_path: Path) -> None:
