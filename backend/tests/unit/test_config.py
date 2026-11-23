@@ -2,6 +2,8 @@ import pytest
 from pydantic import ValidationError
 
 from digital_mailroom.config import BUILTIN_ALLOWED_HOSTS, Settings, normalise_host
+from digital_mailroom.domain.status import Stage
+from digital_mailroom.pipeline.runner import configured_stage_timeouts
 
 LONG_SECRET = "x" * 32
 
@@ -35,6 +37,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LLM_TEXT_MODEL",
         "LLM_VISION_MODEL",
         "DEMO_USER_PASSWORD",
+        *(f"STAGE_TIMEOUT_{stage.name}" for stage in Stage),
     ):
         monkeypatch.delenv(name, raising=False)
     for name, value in REQUIRED_ENV.items():
@@ -53,6 +56,31 @@ def test_defaults_when_only_required_secrets_are_set() -> None:
     assert settings.rabbitmq_vhost == "/"
     assert settings.demo_user_password is None
     assert settings.allowed_origins == ["http://localhost:8080", "http://127.0.0.1:8080"]
+
+
+def test_stage_timeouts_default_and_come_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert configured_stage_timeouts(Settings()) == {
+        Stage.TEXT: 120.0,
+        Stage.CLASSIFY: 300.0,
+        Stage.EXTRACT: 600.0,
+        Stage.VALIDATE: 60.0,
+        Stage.EXPORT: 120.0,
+    }
+    monkeypatch.setenv("STAGE_TIMEOUT_EXTRACT", "900")
+    monkeypatch.setenv("STAGE_TIMEOUT_TEXT", "2.5")
+    timeouts = configured_stage_timeouts(Settings())
+    assert (timeouts[Stage.EXTRACT], timeouts[Stage.TEXT]) == (900.0, 2.5)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "soon"])
+def test_a_stage_timeout_must_be_a_positive_number(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("STAGE_TIMEOUT_CLASSIFY", value)
+    with pytest.raises(ValidationError, match="stage_timeout_classify"):
+        Settings()
 
 
 @pytest.mark.parametrize("provider", ["fake", "lmstudio", "ollama"])

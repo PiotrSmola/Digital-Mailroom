@@ -7,6 +7,15 @@ from digital_mailroom.config import Settings
 
 Alembic = Callable[..., CompletedProcess[str]]
 
+ALL_TABLES = {
+    "alembic_version",
+    "users",
+    "documents",
+    "stage_runs",
+    "validation_results",
+    "outbox",
+}
+
 
 async def _tables(settings: Settings) -> set[str]:
     connection = await asyncpg.connect(
@@ -32,7 +41,7 @@ async def test_upgrade_downgrade_upgrade_round_trip_on_an_empty_database(
 
     up = alembic(empty_database, "upgrade", "head")
     assert up.returncode == 0, up.stderr
-    assert await _tables(empty_database) == {"alembic_version", "users"}
+    assert await _tables(empty_database) == ALL_TABLES
 
     down = alembic(empty_database, "downgrade", "base")
     assert down.returncode == 0, down.stderr
@@ -40,7 +49,7 @@ async def test_upgrade_downgrade_upgrade_round_trip_on_an_empty_database(
 
     again = alembic(empty_database, "upgrade", "head")
     assert again.returncode == 0, again.stderr
-    assert await _tables(empty_database) == {"alembic_version", "users"}
+    assert await _tables(empty_database) == ALL_TABLES
 
 
 async def test_models_match_migrations(migrated_database: Settings, alembic: Alembic) -> None:

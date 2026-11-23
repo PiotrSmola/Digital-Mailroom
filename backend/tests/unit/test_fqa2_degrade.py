@@ -63,6 +63,7 @@ def _within(value: object, bounds: tuple[float, float], slack: float = 1e-9) -> 
 
 
 @pytest.mark.parametrize("profile", IMAGE_PROFILES)
+@pytest.mark.slow
 def test_with_params_bytes_equal_pdf_to_image_across_seeds(pdf: bytes, profile: str) -> None:
     for seed in SEEDS:
         jpeg, params = pdf_to_image_with_params(pdf, seed=seed, profile=profile)
@@ -71,6 +72,7 @@ def test_with_params_bytes_equal_pdf_to_image_across_seeds(pdf: bytes, profile: 
 
 
 @pytest.mark.parametrize("profile", IMAGE_PROFILES)
+@pytest.mark.slow
 def test_params_survive_a_strict_json_round_trip_unchanged(
     drawn: dict[str, list[dict[str, str | float | bool]]], profile: str
 ) -> None:
@@ -92,6 +94,7 @@ def test_params_dicts_are_independent_between_calls(pdf: bytes) -> None:
 # ------------------------------------------------------- documented ranges
 
 
+@pytest.mark.slow
 def test_scan_params_stay_inside_the_documented_ranges(
     drawn: dict[str, list[dict[str, str | float | bool]]],
 ) -> None:
@@ -123,6 +126,7 @@ def test_scan_params_stay_inside_the_documented_ranges(
 
 
 @pytest.mark.parametrize("profile", ["phone", "phone_hard"])
+@pytest.mark.slow
 def test_phone_params_stay_inside_the_documented_ranges(
     drawn: dict[str, list[dict[str, str | float | bool]]], profile: str
 ) -> None:
@@ -166,6 +170,7 @@ def test_phone_params_stay_inside_the_documented_ranges(
             assert p["hand_shadow_strength"] == 0.0
 
 
+@pytest.mark.slow
 def test_paper_colour_and_ink_never_invert_the_page(
     drawn: dict[str, list[dict[str, str | float | bool]]],
 ) -> None:
@@ -187,6 +192,7 @@ def test_phone_hard_is_stronger_by_profile_not_by_accident() -> None:
 # ------------------------------------------------------- one seed, one scene
 
 
+@pytest.mark.slow
 def test_phone_and_phone_hard_share_the_scene_for_a_seed(
     drawn: dict[str, list[dict[str, str | float | bool]]],
 ) -> None:
@@ -202,6 +208,7 @@ def test_phone_and_phone_hard_share_the_scene_for_a_seed(
             assert hard["hand_shadow"]
 
 
+@pytest.mark.slow
 def test_the_scene_varies_across_seeds(
     drawn: dict[str, list[dict[str, str | float | bool]]],
 ) -> None:
@@ -210,6 +217,7 @@ def test_the_scene_varies_across_seeds(
     assert len({p["light_direction_deg"] for p in drawn["phone"]}) == len(RANGE_SEEDS)
 
 
+@pytest.mark.slow
 def test_strength_scales_with_the_profile_for_one_seed(
     drawn: dict[str, list[dict[str, str | float | bool]]],
 ) -> None:

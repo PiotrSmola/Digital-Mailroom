@@ -14,6 +14,7 @@ dependencies = [
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2.16.3",
     "pypdfium2>=5.15.2",
+    "python-multipart>=0.0.20",
     "sqlalchemy[asyncio]>=2.1.9",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
@@ -107,6 +108,12 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 addopts = ["-ra", "--strict-markers"]
+# `slow`: heavy tests (rendering many PDFs or images, loops over seeds, waiting out real
+# broker delays). docker/check.sh skips them by default (`-m "not slow"`);
+# `scripts/check --all` runs everything, as the gate before merging a stage does.
+markers = [
+    "slow: heavy test, skipped by the default (fast) scripts/check run; use --all",
+]
 # Un-awaited coroutines (e.g. a connection closed from __del__) fail the run.
 filterwarnings = [
     "error::RuntimeWarning",
