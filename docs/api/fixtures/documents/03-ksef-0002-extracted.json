@@ -95,6 +95,8 @@
   "final": null,
   "findings": [],
   "fieldStates": [],
+  "finalFindings": [],
+  "finalFieldStates": [],
   "stageRuns": [
     {
       "id": "4110",
@@ -138,5 +140,7 @@
   ],
   "failure": null,
   "review": null,
-  "availableActions": []
+  "availableActions": [
+    "retry"
+  ]
 }

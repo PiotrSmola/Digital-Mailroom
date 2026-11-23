@@ -127,7 +127,7 @@ enum ContentKind {
 
 "State of one extracted field (`domain/document.py` FieldState). No percentages."
 enum FieldState {
-  "A rule passed for it, or the value is grounded in the source text."
+  "A rule passed for it, the value is grounded in the source text, or (in `finalFieldStates`) a person entered or checked it."
   confirmed
   "It could be grounded, but was not."
   uncertain
@@ -148,7 +148,7 @@ enum UserRole {
 """
 Finding code: a rule (`domain/rules/consistency.py` ConsistencyCheck,
 `domain/rules/invoice.py` InvoiceRule) or a reason the pipeline handed the document to a
-person (`pipeline/contracts.py`, `pipeline/stages/codes.py`). The panel picks its
+person (`pipeline/contracts.py`, `pipeline/stages/codes.py`, `llm/provider.py`). The panel picks its
 sentence by (`code`, `kind`) and fills it from `params`; the table of codes, kinds,
 fields and params is in `docs/api/README.md` ("Findings").
 """
@@ -175,6 +175,7 @@ enum FindingCode {
   no_extractor_for_type
   ksef_schema_invalid
   invalid_extraction
+  invalid_model_answer
 }
 
 """
@@ -220,12 +221,14 @@ enum FindingKind {
   special_procedure
   taxi_lump_sum
   buyer_without_nip
+  settlement_adjustment
   gross_pricing
   discount
   historical_vat_rate
   no_lines
   incomplete_line
   buyer_incomplete
+  partial_payment
   # invalid_extraction: where the refused data came from
   ksef_xml
   model
@@ -233,7 +236,7 @@ enum FindingKind {
 
 """
 Error code of a stage run that did not succeed (`pipeline/contracts.py`,
-`pipeline/stages/codes.py`). Stored in `stage_runs.error_code` and
+`pipeline/stages/codes.py`, `llm/provider.py`). Stored in `stage_runs.error_code` and
 `documents.last_error_code`.
 """
 enum StageErrorCode {
@@ -253,6 +256,8 @@ enum StageErrorCode {
   llm_provider_not_configured
   "The model server did not answer (retryable)."
   llm_provider_unavailable
+  "The model server refused the request itself (HTTP 4xx, e.g. a document too long for the model; not retryable)."
+  llm_request_rejected
   "The document lacks what the stage needs (e.g. no extracted data)."
   invalid_stage_input
 }
@@ -289,7 +294,11 @@ enum DocumentAction {
   approve_with_corrections
   "`POST /reject`."
   reject
-  "`POST /retry`: resume a FAILED document from its failed stage."
+  """
+  `POST /retry`: resume a FAILED document from its failed stage, or (admins only) queue
+  again the stage of a document stuck in a processing status (RECEIVED..EXTRACTED) whose
+  `updatedAt` is more than 15 minutes old.
+  """
   retry
   "`POST /reclassify`: pick the document type by hand; processing resumes at extraction."
   reclassify
@@ -454,12 +463,28 @@ type Document {
   "The data as approved (automatically: a copy of `extracted`; by a person: with corrections)."
   final: DocumentData
   """
-  Rule results and review reasons, in the order the stages wrote them (a rule's
-  problems first, then the rules that passed). Field-state rows are in `fieldStates`.
+  Rule results and review reasons of the pipeline, about `extracted`, in the order the
+  stages wrote them (a rule's problems first, then the rules that passed). Field-state
+  rows are in `fieldStates`. Paths address `extracted`.
   """
   findings: [Finding!]!
-  "One entry per extracted leaf field (absent optional values have none)."
+  "One entry per extracted leaf field (absent optional values have none), about `extracted`."
   fieldStates: [FieldStateEntry!]!
+  """
+  The rules re-run on `final` when a person approved with corrected or typed-in data
+  (`POST /approve` with `data`; the same result `POST /validate` gave for it): every
+  rule's problems, then the rules that held, all from stage `validate`. Paths address
+  `final`. Empty otherwise: after an automatic approval or an approval without data
+  `final` equals `extracted` and `findings` describe it. A person may approve despite
+  failed findings, so they can remain here.
+  """
+  finalFindings: [Finding!]!
+  """
+  One entry per non-null leaf of `final` when `finalFindings` is set (empty otherwise):
+  `rule_failed` when a failed final finding points at it, else `confirmed` (a person
+  entered or checked every value).
+  """
+  finalFieldStates: [FieldStateEntry!]!
   "Every stage run, oldest first."
   stageRuns: [StageRun!]!
   "Set exactly when `status` is FAILED."
@@ -671,6 +696,13 @@ type Stats {
   APPROVED, REJECTED, EXPORTED).
   """
   manualReviewRate: Ratio!
+  """
+  Mean time from receipt (`receivedAt`) to the decision (APPROVED, automatically or by a
+  person, or REJECTED) over the documents received in the range that have been decided,
+  in milliseconds (rounded); null when none has been decided. Exported documents count
+  with their approval.
+  """
+  meanTimeToDecisionMs: Int
 }
 
 type DateRangeValue {

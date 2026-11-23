@@ -40,9 +40,9 @@ Per view (plan, "Interfejs -> Widoki"):
 |---|---|---|---|
 | Login | (none) | `POST /api/auth/login`; app start: `GET /api/auth/me` | (none) |
 | Inbox | `documents(filter, page, order)` with `totalCount`, `statusCounts` | `POST /api/documents` (button and drag-and-drop) | `document.*` invalidates the list |
-| Details | `document(id)`; preview from `pages[].url` (PDF/image) or `file.url` (raw XML) | `approve`, `reject`, `reclassify`, `retry` as listed in `availableActions` | `status_changed`/`removed` for this id |
+| Details | `document(id)`; preview from `pages[].url` (PDF/image) or `file.url` fetched as text (raw XML, shown in a `<pre>`) | `approve`, `reject`, `reclassify`, `retry` as listed in `availableActions`; `validate` before approving with corrections | `status_changed`/`removed` for this id |
 | Errors | `failedDocuments(page)` (`failure.stage`, `failure.errorCode`) | `retry`, `reject` | lists invalidated |
-| Statistics | `stats(range)` | (none) | throttled invalidation |
+| Statistics | `stats(range)`: throughput, stage durations, failure and manual-review rates, mean time to decision (`meanTimeToDecisionMs`), all within the user's scope | (none) | throttled invalidation |
 | Header | `me` | `POST /api/auth/logout` | (none) |
 
 ## Authentication
@@ -69,7 +69,15 @@ get `403 origin_not_allowed`; the WebSocket refuses a foreign `Origin` at the ha
 GraphQL accepts `POST` with `application/json` only (no `GET`), so it is covered too.
 
 The server loads the user on every request (the JWT only carries the id), so deleting a
-user or changing their role or department takes effect immediately.
+user or changing their role or department takes effect immediately. An open WebSocket
+re-loads its user before delivering each event and with every `ping` (25 s) and closes
+when the user changed: 4401 when the user was deleted, 1000 when the role or department
+changed (the panel reconnects and refetches everything under the new scope; `events.md`,
+"Connection").
+
+Sign-in is rate-limited: after 5 failed attempts for one e-mail (or 20 from one address)
+within 15 minutes, `POST /api/auth/login` and `/api/auth/token` answer
+`429 too_many_requests` with `details.retryAfter` (seconds) and a `Retry-After` header.
 
 ## Roles and department scope
 
@@ -98,9 +106,15 @@ user or changing their role or department takes effect immediately.
 | `NEEDS_REVIEW`, type `unknown` | `reject`, `reclassify` |
 | `NEEDS_REVIEW`, invoice with extracted data | `approve`, `approve_with_corrections`, `reject`, `reclassify` |
 | `NEEDS_REVIEW`, invoice without data (unsupported KSeF variant, refused extraction) | `approve_with_corrections`, `reject`, `reclassify` |
-| `NEEDS_REVIEW`, other known types (no data schema until stage 6) | `approve`, `reject`, `reclassify` |
+| `NEEDS_REVIEW`, other known types (no data schema until stage 6) | `approve` (without data: `final` stays null), `reject`, `reclassify` |
 | `FAILED` | `retry`, `reject` |
+| `RECEIVED`, `TEXT_READY`, `CLASSIFIED`, `EXTRACTED` with `updatedAt` more than 15 minutes ago ("stuck"), **admin only** | `retry` (queues the stage for the status again) |
 | anything else | none |
+
+`document_data_required` applies to invoices only: approving another known type without
+data is the normal case until stage 6. `retry` on a processing status that is not stuck
+(or by a reviewer) is `409 document_not_stuck`; on any other status that is not FAILED
+`409 document_not_retryable`.
 
 ## Naming and data conventions
 
@@ -171,21 +185,37 @@ with `Intl` before interpolating.
 | `duplicate` | `already_received` | `number` | `number`, `seller_nip`, `document_ids` (comma-separated ids, link them) | validate |
 | `unknown_doc_type` | (none) | (none) | (none) | classify |
 | `fake_provider_unknown_file` | (none) | (none) | (none) | classify or extract |
-| `unsupported_variant` | one of the 23 `UnsupportedVariant` kinds (`correction`, `foreign_currency`, ...) | (none) | `reason` (= kind), `element` (FA(3) path), `value` (optional) | extract |
+| `unsupported_variant` | one of the 25 `UnsupportedVariant` kinds (`correction`, `foreign_currency`, `settlement_adjustment`, `partial_payment`, ...) | (none) | `reason` (= kind), `element` (FA(3) path), `value` (optional) | extract |
 | `no_extractor_for_type` | (none) | (none) | `doc_type` | extract or validate |
 | `ksef_schema_invalid` | (none) | (none) | `count`, `problems` (English, newline-separated: technical detail) | extract |
 | `invalid_extraction` | `ksef_xml` or `model` | (none) | `count`, `problems` (as above) | extract |
+| `invalid_model_answer` | (none) | (none) | classify: none; extract: `count`, `problems` (as above; may be absent) | classify or extract |
 
 `fake_provider_unknown_file` additionally gets the plan's hint on how to switch to a
-real model. Codes, kinds and fields come from `domain/rules/consistency.py`,
-`domain/rules/invoice.py`, `pipeline/contracts.py`, `pipeline/stages/codes.py` and
+real model. `invalid_model_answer`: the model kept answering something unusable (not JSON,
+not one of the allowed values) after the correction requests; data that is JSON but does
+not fit the invoice model is `invalid_extraction`/`model` instead. Codes, kinds and fields
+come from `domain/rules/consistency.py`, `domain/rules/invoice.py`,
+`pipeline/contracts.py`, `pipeline/stages/codes.py`, `llm/provider.py` and
 `extraction/ksef/variants.py`; `tools/synth/README.md` ("Consistency problems") is the
 backend's own table.
 
 Stage errors (`StageRun.errorCode`, `DocumentFailure.errorCode`, GraphQL enum
 `StageErrorCode`): `unexpected_error`, `stage_timeout`, `invalid_stage_result`,
-`file_not_found`, `unsupported_file_type`, `corrupt_file`, `llm_provider_not_configured`,
-`llm_provider_unavailable`, `invalid_stage_input`.
+`file_not_found`, `unsupported_file_type`, `corrupt_file` (also: no page images could be
+made for the model), `llm_provider_not_configured`, `llm_provider_unavailable`,
+`llm_request_rejected` (the model server refused the request, HTTP 4xx, e.g. a document
+too long for its context; not retryable), `invalid_stage_input`.
+
+**Final findings.** The pipeline's `findings` and `fieldStates` describe `extracted`.
+When a person approves with `data`, the server re-runs the validate-stage rules on
+`final` and stores the result separately, as `Document.finalFindings` and
+`finalFieldStates` (same types; paths address `final`; every rule's row from stage
+`validate`; a leaf is `rule_failed` when a failed finding points at it, otherwise
+`confirmed`). Both stay empty when `final` is a copy of `extracted`. In the database this
+is one findings table with a `target` column (`extracted` | `final`); the API exposes the
+two targets as separate fields, so a query never mixes them and the existing
+`findings` keep their meaning.
 
 ## Error codes
 
@@ -198,6 +228,7 @@ a session gets HTTP 401 `{"code": "not_authenticated"}` before GraphQL runs.
 |---|---|---|---|
 | `not_authenticated` | 401 | everywhere except login, token, logout, health | no or invalid session/token |
 | `invalid_credentials` | 401 | login, token | wrong e-mail or password (never says which) |
+| `too_many_requests` | 429 | login, token | too many failed attempts; `retryAfter` (seconds; also the `Retry-After` header) |
 | `forbidden` | 403 | exports | role may not do this |
 | `origin_not_allowed` | 403 | every POST | cross-site request |
 | `not_found` | 404 | unknown route | |
@@ -213,14 +244,15 @@ a session gets HTTP 401 `{"code": "not_authenticated"}` before GraphQL runs.
 | `document_not_found` | 404 | `/api/documents/{id}/...` | missing, malformed id, or outside scope |
 | `page_not_found` | 404 | page preview | no such page |
 | `document_version_conflict` | 409 | actions | `status`, `version` now |
-| `document_not_reviewable` | 409 | approve | not NEEDS_REVIEW; `status` |
+| `document_not_reviewable` | 409 | approve, validate | not NEEDS_REVIEW; `status` |
 | `document_not_rejectable` | 409 | reject | not NEEDS_REVIEW or FAILED; `status` |
-| `document_not_retryable` | 409 | retry | not FAILED; `status` |
+| `document_not_retryable` | 409 | retry | neither FAILED nor a processing status; `status` |
+| `document_not_stuck` | 409 | retry | a processing status, but `updatedAt` is less than 15 minutes old or the caller is not an admin; `status` |
 | `document_not_reclassifiable` | 409 | reclassify | not NEEDS_REVIEW; `status` |
-| `document_type_required` | 409 | approve | type `unknown`: reclassify first |
-| `invalid_document_data` | 422 | approve | `errors[]` with paths relative to `data` |
-| `document_data_required` | 422 | approve | no `data` and nothing extracted |
-| `document_data_not_supported` | 422 | approve | `data` for a type without a schema in v1 |
+| `document_type_required` | 409 | approve, validate | type `unknown`: reclassify first |
+| `invalid_document_data` | 422 | approve, validate | `errors[]` with paths relative to `data` |
+| `document_data_required` | 422 | approve | an invoice without `data` and with nothing extracted (other types are approved without data) |
+| `document_data_not_supported` | 422 | approve, validate | `data` for a type without a schema in v1 |
 | `note_required` | 422 | reject | reason `other` without a note |
 | `invalid_cursor` | GraphQL | `page.after` | cursor not from this query |
 | `invalid_date_range` | 422 / GraphQL | exports, `stats` | `from` after `to`, or over 366 days |
@@ -252,6 +284,14 @@ and fails when `pl` or `en` lacks one.
 - the server computes what changed (`Review.correctedFields`) from `extracted` and
   `final`, so the audit trail does not depend on the client.
 
+Before the confirmation the panel sends the same invoice to
+`POST /api/documents/{id}/validate`, which answers the findings and field states the rules
+give for it without saving anything; the confirmation dialog lists the changed fields and
+what still fails. Approving then stores exactly that result as `finalFindings` /
+`finalFieldStates` (the server re-runs the rules on `final`; it does not trust a copy from
+the client). Remaining failed findings do not block the approval: a person may approve
+what a rule flags (a seller's arithmetic error is still the invoice as issued).
+
 The payload is a few kilobytes. `fixtures/check.mjs` verifies that every invoice the
 fixtures return through GraphQL validates as `InvoiceInput`, so the panel can send back
 what it shows.
@@ -265,7 +305,7 @@ what it shows.
 | Statuses, stages, codes, findings, field states, stage runs, `version` | implemented in the pipeline (stage 2); the API exposes them in stage 4 |
 | `pipeline/actions.retry_document`, `reclassify_document` | implemented (stage 2); endpoints in stage 4 |
 | Auth (login, token, logout, me, cookie, Origin check), `scope_documents` | stage 4 |
-| File and page preview endpoints, approve, reject | stage 4 |
+| File and page preview endpoints, approve, validate, reject | stage 4 |
 | GraphQL (Strawberry, DataLoader) | stage 4 |
 | WebSocket `/ws` | stage 4 |
 | Exports CSV/XML, other document types' data, `export` stage | stage 6 |
@@ -286,15 +326,36 @@ Backend changes this contract asks of stage 4 (beyond implementing the endpoints
 - A JSON error handler for FastAPI's 404/405/422 and unexpected exceptions, so every
   error has the `{code, details?}` shape.
 - An API-layer converter for field paths and data keys (snake_case <-> camelCase).
+- `POST /validate` and the rule re-run on approval with `data`: `findings.target`
+  (`extracted` | `final`, default `extracted`), so the two sets of findings and field
+  states live side by side; GraphQL reads them as `findings`/`fieldStates` and
+  `finalFindings`/`finalFieldStates`.
+- `retry` for stuck documents (admin, processing status, `updated_at` older than 15
+  minutes): queue the status's stage again with a new correlation id, bump the version and
+  emit `document.status_changed`.
+- Sign-in rate limiting (per e-mail and per client address, 15-minute window) with
+  `429 too_many_requests`.
+- The WebSocket re-check of the user (`events.md`, "Connection").
+- **A registry per code family.** Every code the backend can write or send lives in one
+  registry per family (finding codes, finding kinds, stage error codes, REST error codes),
+  collected from the modules that define them (`pipeline/contracts.py`,
+  `pipeline/stages/codes.py`, `llm/provider.py`, `domain/rules/*`,
+  `extraction/ksef/variants.py`, the API's error codes), and a backend test asserts that
+  each registry equals the matching enum of `schema.graphql` (`FindingCode`,
+  `FindingKind`, `StageErrorCode`) or `ErrorCode` in `openapi.yaml`. A new code then
+  fails the backend gate until the contract (and with it the panel's translations) has
+  it. Contract 1.0 missed `invalid_model_answer`, `llm_request_rejected`,
+  `settlement_adjustment` and `partial_payment` for lack of exactly this test.
 
 ## Decisions (where the plan left a choice)
 
 1. camelCase at the API boundary, including field paths; `params` verbatim.
 2. GraphQL enum values = backend codes (lower case except statuses); FA(3) codes as
    scalars.
-3. Approve takes the whole corrected invoice (above); the server does not re-run the
-   rules on approval: a person may approve what a rule flagged, the findings stay as the
-   pipeline wrote them.
+3. Approve takes the whole corrected invoice (above). With `data` the server re-runs the
+   rules on `final` and stores them apart from the pipeline's findings (`finalFindings`,
+   `finalFieldStates`); `POST /validate` gives the same result beforehand without saving.
+   Remaining failed findings never block an approval.
 4. Optimistic concurrency with `version` on every action (optional for integrations).
 5. Reviewer scope includes their own uploads without a department; department-less
    documents from the seed are admin-only.
@@ -307,8 +368,16 @@ Backend changes this contract asks of stage 4 (beyond implementing the endpoints
     part of the filter and list every status.
 11. Exports select by received day (Europe/Warsaw), the day that matters for the VAT
     deduction; CSV is RFC 4180 with dot decimals and formula-injection guarding.
-12. Files are served inline with `nosniff`, immutable caching by SHA-256, and a CSP
-    sandbox for XML; e-mails always as attachments.
+12. Files are served with `nosniff`; PDFs, images and page PNGs inline, XML and e-mails
+    always as attachments (the panel fetches XML as text and shows it in a `<pre>`).
+    Caching is `private, no-cache` with the SHA-256 as ETag (revalidated, so access is
+    checked on every use); XML also gets a CSP sandbox.
+13. Identical bytes are a `409 duplicate_document` for good, also after the first upload
+    was rejected.
+14. Admins may `retry` a document stuck in a processing status for more than 15 minutes.
+15. Sign-in is rate-limited (`429 too_many_requests` with `retryAfter`).
+16. An open WebSocket follows changes of its user: it re-loads the user before each event
+    and with each ping and closes (4401 deleted, 1000 role or department changed).
 
 ## Using the contract in the panel
 

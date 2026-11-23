@@ -250,5 +250,6 @@
   "manualReviewRate": {
     "count": 128,
     "total": 341
-  }
+  },
+  "meanTimeToDecisionMs": 9663412
 }

@@ -25,11 +25,11 @@ invoice data; findings and field states come from the backend's validate-stage f
 |---|---|---|
 | `01-ksef-0000-exported` | EXPORTED | KSeF XML, exempt (`zw`) lines; approved automatically and exported |
 | `02-ksef-0001-approved` | APPROVED | KSeF XML approved automatically (export not run yet); uploaded by the accounting reviewer |
-| `03-ksef-0002-extracted` | EXTRACTED | KSeF XML waiting for validation (`extracted` set, no findings yet) |
+| `03-ksef-0002-extracted` | EXTRACTED | KSeF XML waiting for validation (`extracted` set, no findings yet); untouched for over an hour, so stuck: `retry` for the admin |
 | `04-pdf-0000-needs-review-uncertain` | NEEDS_REVIEW | PDF, every rule passes, but fields are `uncertain` (no grounding before stage 3); only NIPs and the bank account `confirmed` |
-| `05-pdf-0001-approved-corrected` | APPROVED | PDF; the model read the due date day/month swapped (`due_date` rule failed), the reviewer corrected it (`review.correctedFields`) |
+| `05-pdf-0001-approved-corrected` | APPROVED | PDF; the model read the due date day/month swapped (`due_date` rule failed), the reviewer corrected it (`review.correctedFields`); the rules re-ran on the corrected data and all passed (`finalFindings`, `finalFieldStates` all `confirmed`) |
 | `06-pdf-0002-needs-review-rule-failed` | NEEDS_REVIEW | PDF; gross total misread (`totals`/`gross_mismatch`, `totalGross` `rule_failed`) plus uncertain fields |
-| `07-scan-0000-classified` | CLASSIFIED | scan classified by a model, extraction queued |
+| `07-scan-0000-classified` | CLASSIFIED | scan classified by a model, extraction queued an hour ago and never ran: stuck, `retry` for the admin |
 | `08-phone-0001-failed-classify` | FAILED | phone photo; the model server never answered: 3 retries (5 s, 30 s, 120 s), then failed; no department (admin only) |
 | `09-scan-0002-failed-extract` | FAILED | scan; extraction timed out, then the model server went away; accounting |
 | `10-ksef-correction-unsupported` | NEEDS_REVIEW | KSeF correction (`unsupported_variant`/`correction`), no extracted data: only `approve_with_corrections` |
@@ -38,19 +38,30 @@ invoice data; findings and field states come from the backend's validate-stage f
 | `13-unknown-rejected` | REJECTED | file the fake model does not know (`fake_provider_unknown_file`), rejected by the admin (`not_for_organization` with a note) |
 | `14-unknown-needs-review` | NEEDS_REVIEW | the same situation, waiting for a manual type choice (`reject`, `reclassify`) |
 
-Fixtures are written from the **admin's** point of view. For a reviewer, a mock:
+Fixtures are written from the **admin's** point of view at 2026-11-23T11:00:00Z (the
+`hello` of `events/hello.json`): a document in a processing status whose `updatedAt` is
+more than 15 minutes before that is stuck and offers the admin `retry` (03, 07). For a
+reviewer, a mock:
 
 - keeps the documents in scope: `department === user.department`, or
   `department === null && uploadedBy?.id === user.id`
   (for `users/reviewer-accounting.json`: 01-07, 09, 10, 11);
 - sets `stageRuns[].errorMessage` to `null` (admin-only);
-- leaves `availableActions` as they are (within scope the roles act alike).
+- drops `retry` from documents in a processing status (only admins retry stuck documents);
+  every other action is the same for both roles within scope.
+
+A live mock computes `availableActions` itself (status, type, data, role and the current
+time), so the fixture documents 03, 07, 11 and 12, which never move on in a mock, all
+become stuck for the admin once their `updatedAt` is 15 minutes in the past.
 
 Lists (`documents`, `failedDocuments`) are not stored: the mock filters, sorts and pages
 `documents/*.json` and computes `totalCount` and `statusCounts`. The `rest/*.request.json`
 files are valid requests against these documents (their `version` matches), and
 `events/` follow them (`document.removed` is what the accounting reviewer gets when
-`11-email-received` is classified as a customer e-mail).
+`11-email-received` is classified as a customer e-mail). `rest/validate.*.json` are a
+`POST /validate` of document 06 with the gross total fixed but the net total mistyped by
+10 zl (two `totals` problems remain); `rest/too-many-requests.response.json` is a
+rate-limited sign-in.
 
 ## Checking
 
@@ -65,7 +76,8 @@ executes every GraphQL fixture against `schema.graphql` with a query selecting a
 fields (enums, nullability, scalars, and no missing or extra keys), validates REST and
 WebSocket fixtures against their OpenAPI schemas, validates every fixture invoice as a
 REST `InvoiceInput`, and checks invariants a schema cannot express (failure iff FAILED,
-review vs status, durations, field-state findings, summary).
+review vs status, durations, field-state findings, summary, actions per status, final
+findings only for approved data with one field state per leaf).
 
 ## Regenerating
 

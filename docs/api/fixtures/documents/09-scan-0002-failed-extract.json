@@ -28,6 +28,8 @@
   "final": null,
   "findings": [],
   "fieldStates": [],
+  "finalFindings": [],
+  "finalFieldStates": [],
   "stageRuns": [
     {
       "id": "4132",
