@@ -25,6 +25,18 @@ from digital_mailroom.tools.synth.records import (
 )
 
 _SHA = "a" * 64
+# A shape like `degrade.pdf_to_image_with_params` gives: str, float, int and bool values.
+_DEGRADATION: dict[str, str | float | int | bool] = {
+    "profile": "scan",
+    "rotation_deg": -0.7316402137490861,
+    "gamma": 1.0,
+    "edge_shadow": False,
+    "edge_shadow_edge": "none",
+    "dust_specks": 3,
+    "jpeg_quality": 85,
+    "width": 1654,
+    "height": 2339,
+}
 
 
 def _entry_args(**overrides: Any) -> dict[str, Any]:
@@ -94,7 +106,57 @@ def test_extra_fields_enums_and_frozen() -> None:
     with pytest.raises(ValidationError):
         entry.seed = 2  # type: ignore[misc]
     assert entry.profile is None
+    assert entry.degradation is None
     assert entry.defects == ()
+
+
+def _image_args(**overrides: Any) -> dict[str, Any]:
+    image = {"path": "a.jpg", "form": "image", "profile": "scan", "degradation": _DEGRADATION}
+    return _entry_args(**image) | overrides
+
+
+def test_image_entry_keeps_degradation_value_types() -> None:
+    entry = ManifestEntry(**_image_args())
+    assert entry.degradation == _DEGRADATION
+    assert entry.degradation is not None
+    for key, value in _DEGRADATION.items():
+        assert type(entry.degradation[key]) is type(value), key
+    back = ManifestEntry.model_validate_json(entry.model_dump_json())
+    assert back == entry
+    assert back.degradation is not None
+    for key, value in _DEGRADATION.items():
+        assert type(back.degradation[key]) is type(value), key  # 85 stays int, 1.0 float
+    assert back.model_dump_json() == entry.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"degradation": None},  # an image needs its parameters
+        {"degradation": {}},
+        {"profile": None},  # ... and a profile
+        {"profile": "phone"},  # the parameters' profile must match
+        {"degradation": {k: v for k, v in _DEGRADATION.items() if k != "profile"}},
+        {"degradation": _DEGRADATION | {"corners": [1, 2]}},  # flat values only
+        {"degradation": _DEGRADATION | {"nested": {"a": 1}}},
+        {"degradation": _DEGRADATION | {"missing": None}},
+    ],
+)
+def test_invalid_image_entries(overrides: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        ManifestEntry(**_image_args(**overrides))
+
+
+@pytest.mark.parametrize("form", ["pdf", "ksef_xml"])
+@pytest.mark.parametrize(
+    "overrides",
+    [{"profile": "scan"}, {"degradation": _DEGRADATION}, {"profile": "scan", "degradation": {}}],
+)
+def test_xml_and_pdf_entries_take_no_profile_or_degradation(
+    form: str, overrides: dict[str, Any]
+) -> None:
+    with pytest.raises(ValidationError, match="has no profile or degradation"):
+        ManifestEntry(**_entry_args(form=form, **overrides))
 
 
 def test_sha256_hex_matches_hashlib() -> None:
@@ -111,16 +173,18 @@ def _entries() -> list[ManifestEntry]:
     entries = []
     for index, record in enumerate(records):
         numbered = with_number(record, f"FV/{index}/ą")
+        image = index == 2
         entries.append(
             invoice_entry(
-                path=f"invoices/{index:04d}.pdf",
+                path=f"invoices/{index:04d}.{'jpg' if image else 'pdf'}",
                 data=f"bytes-{index}".encode(),
                 record=numbered,
-                form=DocForm.PDF,
+                form=DocForm.IMAGE if image else DocForm.PDF,
                 layout="basic",
                 split=Split.TEST if index else Split.DEV,
                 seed=index,
-                profile="scan" if index == 2 else None,
+                profile="scan" if image else None,
+                degradation=_DEGRADATION if image else None,
             )
         )
     return entries
@@ -142,10 +206,12 @@ def test_invoice_entry_fields() -> None:
     assert entry.expected == record_to_json(record)
     assert entry.defects == record.defects == ()
     assert entry.profile is None
+    assert entry.degradation is None
 
 
 def test_write_and_read_round_trip_bytes_and_encoding(tmp_path: Path) -> None:
     entries = _entries()
+    assert entries[2].degradation == _DEGRADATION
     path = tmp_path / "nested" / "dir" / "manifest.jsonl"  # parents are created
     write_manifest(path, entries)
     raw = path.read_bytes()
@@ -239,6 +305,8 @@ def test_entry_is_hashable_free_of_mutation_through_expected() -> None:
         split=Split.DEV,
         seed=1,
         profile="phone",
+        degradation=_DEGRADATION | {"profile": "phone"},
     )
     assert entry.form is DocForm.IMAGE
     assert entry.profile == "phone"
+    assert entry.degradation == _DEGRADATION | {"profile": "phone"}

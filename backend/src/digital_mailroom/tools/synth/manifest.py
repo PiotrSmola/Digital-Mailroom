@@ -1,9 +1,10 @@
 """Manifest of a generated data set: one JSONL line per generated file.
 
 Each entry names a file (relative to the directory holding the manifest), its SHA-256,
-how it was made (document type, form, layout, degradation profile, split, seed) and the
-ground truth: `expected` is the record the pipeline should extract, as JSON-safe data
-(Decimals as strings, dates ISO), and `defects` lists the deliberate defects.
+how it was made (document type, form, layout, degradation profile and the values drawn
+for it, split, seed) and the ground truth: `expected` is the record the pipeline should
+extract, as JSON-safe data (Decimals as strings, dates ISO), and `defects` lists the
+deliberate defects.
 
 Locations, relative to the working directory (`/app` in the tools image, where
 `./datasets` of the repository is mounted):
@@ -17,11 +18,14 @@ import re
 from collections.abc import Iterable
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import Final, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 from digital_mailroom.tools.synth.records import InvoiceRecord, record_from_json, record_to_json
+
+# Values drawn by `degrade.pdf_to_image_with_params` for one image: flat, JSON-safe.
+type DegradationParams = dict[str, str | float | int | bool]
 
 DATASETS_DIR: Final = Path("datasets")
 GENERATED_DIR: Final = DATASETS_DIR / "generated"
@@ -57,8 +61,11 @@ class ManifestEntry(BaseModel):
     # Layout id: the PDF template ("basic", ...), "fa3" for KSeF XML; an image keeps the
     # layout of the PDF it was rasterised from.
     layout: str = Field(min_length=1)
-    # Degradation profile ("scan", "phone") for images; None for XML and PDF.
+    # Degradation profile ("scan", "phone", "phone_hard") for images; None for XML and PDF.
     profile: str | None = None
+    # The values drawn for an image (`degrade.pdf_to_image_with_params`), its "profile"
+    # key equal to `profile`; None for XML and PDF.
+    degradation: DegradationParams | None = None
     split: Split
     seed: int
     expected: dict[str, JsonValue]
@@ -81,6 +88,23 @@ class ManifestEntry(BaseModel):
             raise ValueError(f"must be a normalised relative POSIX file path, got {value!r}")
         return value
 
+    @model_validator(mode="after")
+    def _degradation_matches_form(self) -> Self:
+        """An image has a profile and its drawn values; XML and PDF have neither."""
+        if self.form is DocForm.IMAGE:
+            if not self.profile:
+                raise ValueError("an image entry needs a profile")
+            if not self.degradation:
+                raise ValueError("an image entry needs its degradation parameters")
+            if self.degradation.get("profile") != self.profile:
+                raise ValueError(
+                    f"degradation profile {self.degradation.get('profile')!r} "
+                    f"differs from the entry's profile {self.profile!r}"
+                )
+        elif self.profile is not None or self.degradation is not None:
+            raise ValueError(f"a {self.form.value} entry has no profile or degradation")
+        return self
+
     def expected_invoice(self) -> InvoiceRecord:
         """The ground truth as a record (doc_type `invoice` only)."""
         if self.doc_type is not DocType.INVOICE:
@@ -102,8 +126,12 @@ def invoice_entry(
     split: Split,
     seed: int,
     profile: str | None = None,
+    degradation: DegradationParams | None = None,
 ) -> ManifestEntry:
-    """Manifest entry for a rendered invoice file; `data` are the file's bytes."""
+    """Manifest entry for a rendered invoice file; `data` are the file's bytes.
+
+    An image needs `profile` and `degradation`; XML and PDF take neither.
+    """
     return ManifestEntry(
         path=path,
         sha256=sha256_hex(data),
@@ -111,6 +139,7 @@ def invoice_entry(
         form=form,
         layout=layout,
         profile=profile,
+        degradation=degradation,
         split=split,
         seed=seed,
         expected=record_to_json(record),

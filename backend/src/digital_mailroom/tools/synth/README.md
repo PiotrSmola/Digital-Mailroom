@@ -21,6 +21,7 @@ Add `--build` to `run` after changing the code (the `tools` image contains the s
 | `--count N` | 30 (3 with `--examples`) | number of records; each gives one file per form |
 | `--out DIR` | `datasets/generated` (`datasets/examples` with `--examples`) | output directory, relative to `/app`, where `./datasets` of the repository is mounted |
 | `--forms LIST` | `ksef_xml,pdf,image` | comma-separated subset of the forms |
+| `--image-profiles LIST` | `scan,phone` | image profiles used in turn by record index, from `scan`, `phone`, `phone_hard` (e.g. `phone_hard` for the stage-7 set); a repeated name weights it; an unknown name is a usage error (exit 2) |
 | `--reference-date YYYY-MM-DD` | `2026-11-15` (`REFERENCE_DATE`) | issue dates fall within 60 days before it |
 | `--clean` | off | delete the output directory first; refused outside `datasets/` and for `datasets/` itself |
 | `--examples` | off | the small committed preset: 3 records into `datasets/examples/`, cleaned first |
@@ -37,7 +38,7 @@ XML fails the FA(3) schema or the output is not writable. On Linux set `TOOLS_UI
   manifest.jsonl                  one JSON object per file, in record order
   invoice/ksef_xml/0000.xml       FA(3) XML, schema-valid
   invoice/pdf/0000.pdf            PDF, layout "basic", real text layer
-  invoice/image/0000-scan.jpg     scan- or phone-like JPEG (profile in the name)
+  invoice/image/0000-scan.jpg     degraded JPEG (profile in the name: scan, phone, phone_hard)
   invoice/ksef_xml/0001.xml ...   file name = record index, 4 digits
 ```
 
@@ -48,8 +49,10 @@ For record `i` (all derived from `(seed, i)`, independent of `--count` and `--fo
   the same style (`sibling_numbers`: `FV/12/11/2026`, `FV/13/11/2026`, `FV/14/11/2026`), so
   the duplicate rule never pairs them. Each manifest entry's `expected` carries its file's
   number. The image is rendered from a PDF with the image's own number (not the PDF file).
-- **Image profile** alternates `scan`, `phone`, `scan`, ...; the image seed is a hash of
-  `(seed, i)`.
+- **Image profile** is `--image-profiles[i % n]` (by default `scan`, `phone`, `scan`, ...);
+  the image seed is a hash of `(seed, i)`, independent of the profile, so a `phone_hard`
+  run shows the same scenes (desk, light direction, ...) as the `phone` images of the same
+  seed, with stronger values. The entry's `degradation` records the values drawn.
 - **Split** `dev` / `test` from a hash of `(seed, i)`, about 70/30; all forms of a record
   share it.
 
@@ -284,10 +287,15 @@ def pdf_to_image_with_params(
 One `ManifestEntry` per generated file: `path` (POSIX, relative to the manifest's
 directory), `sha256`, `doc_type` (`invoice`), `form` (`ksef_xml` | `pdf` | `image`),
 `layout` (`fa3` for XML, the PDF layout for PDFs and images), `profile` (images only),
+`degradation` (images only: the flat dict of values `pdf_to_image_with_params` drew for
+that image, str / float / int / bool values, its `profile` key equal to the entry's),
 `split` (`dev` | `test`), `seed`, `expected` (`record_to_json` of the file's record) and
-`defects`. `path` must name a file: `.`, `..`, absolute, backslash and drive paths
-(`C:/x`) are rejected. `invoice_entry(...)` builds one from the bytes and the record;
+`defects`. An image entry must have `profile` and `degradation`; an XML or PDF entry must
+have neither (`null`). `path` must name a file: `.`, `..`, absolute, backslash and drive
+paths (`C:/x`) are rejected. `invoice_entry(...)` builds one from the bytes and the record;
 `write_manifest` / `read_manifest` handle `manifest.jsonl` (UTF-8, LF, one object per line).
+Manifests written before `degradation` existed fail validation on their image entries;
+regenerate them.
 
 The full set goes to `datasets/generated/` (gitignored, reproducible from the seed).
 `datasets/examples/` (3 records x 3 forms, about 1.6 MB, with its own manifest) is
