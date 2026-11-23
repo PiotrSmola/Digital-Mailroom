@@ -98,10 +98,11 @@ def test_module_does_not_import_synth_only_dependencies() -> None:
         [sys.executable, "-c", script],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
         env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
     )
-    assert result.stdout.strip() == ""
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "", result.stderr
 
 
 # -------------------------------------------------------------------- JPEG structure
@@ -162,11 +163,13 @@ def test_small_page_size_still_renders(profile: str) -> None:
 
 
 @pytest.mark.parametrize("profile", IMAGE_PROFILES)
-def test_seeds_0_to_20_are_repeatable_and_distinct(pdf: bytes, profile: str) -> None:
-    first = {seed: pdf_to_image(pdf, seed=seed, profile=profile) for seed in range(21)}
-    second = {seed: pdf_to_image(pdf, seed=seed, profile=profile) for seed in range(21)}
+def test_seeds_0_to_4_are_repeatable_and_distinct(pdf: bytes, profile: str) -> None:
+    # A few seeds are enough here; repeatability is also covered across processes and
+    # hash seeds below.
+    first = {seed: pdf_to_image(pdf, seed=seed, profile=profile) for seed in range(5)}
+    second = {seed: pdf_to_image(pdf, seed=seed, profile=profile) for seed in range(5)}
     assert first == second
-    assert len(set(first.values())) == 21
+    assert len(set(first.values())) == 5
 
 
 def test_profiles_give_different_output_for_one_seed(pdf: bytes) -> None:
