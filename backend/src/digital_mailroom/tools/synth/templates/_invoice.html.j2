@@ -117,21 +117,23 @@
 {%- endmacro %}
 
 {#- Unpaid: the gross is the amount due. Paid: the gross stays visible as "Razem brutto",
-    and nothing is left to pay. -#}
+    and nothing is left to pay. "Słownie" spells the gross, so it always directly follows
+    the line that prints the gross; on a paid invoice "Do zapłaty: 0,00" comes after it. -#}
 {% macro total_due(record) -%}
 {% if record.payment.paid %}
 <div class="total-due">
   <span class="total-due-label">Razem brutto:</span>
   <span class="total-due-value nowrap">{{ record.total_gross | amount }} {{ record.currency }}</span>
 </div>
+<div class="in-words">Słownie: <span class="text">{{ record.total_gross | amount_words | text }}</span></div>
 <div class="in-words">Do zapłaty: <span class="nowrap">0,00 {{ record.currency }}</span></div>
 {% else %}
 <div class="total-due">
   <span class="total-due-label">Razem do zapłaty:</span>
   <span class="total-due-value nowrap">{{ record.total_gross | amount }} {{ record.currency }}</span>
 </div>
-{% endif %}
 <div class="in-words">Słownie: <span class="text">{{ record.total_gross | amount_words | text }}</span></div>
+{%- endif %}
 {%- endmacro %}
 
 {% macro signatures() -%}
