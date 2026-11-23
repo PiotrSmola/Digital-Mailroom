@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Digital Mailroom</title>
+    <script>
+      // Apply the stored theme and language before the first paint, so a dark-theme user
+      // never sees a light flash. Keys and values must match src/lib/theme.ts and i18n.ts.
+      (function () {
+        var root = document.documentElement;
+        var theme = 'system';
+        var language = 'pl';
+        try {
+          theme = localStorage.getItem('dm.theme') || 'system';
+          language = localStorage.getItem('dm.language') || 'pl';
+        } catch (e) {
+          // Storage can be unavailable (privacy mode, blocked cookies); use the defaults.
+        }
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        root.setAttribute('data-theme', theme);
+        root.style.colorScheme = theme;
+        if (language === 'pl' || language === 'en') root.lang = language;
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

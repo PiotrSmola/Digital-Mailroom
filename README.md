@@ -8,8 +8,84 @@ it to the right department. People only handle the exceptions, in a live-updatin
 
 The demo organisation is a fictional training company, "Centrum Szkoleń Zawodowych Wektra".
 
-> Work in progress. Setup instructions, architecture notes and evaluation results will be added as the
-> project develops.
+> Work in progress. The foundation is in place: the Docker stack, database migrations, demo users,
+> the API skeleton with health checks and the panel shell (Polish/English, light/dark theme).
+> Document processing, the language-model integration, sign-in and the review screens are upcoming.
+
+## Getting started
+
+### Prerequisites
+
+- [Docker Desktop](https://docs.docker.com/get-docker/) (Docker Engine with Compose v2). Everything
+  else (Python, Node.js, PostgreSQL, RabbitMQ) runs in containers; nothing else is installed on the host.
+- Optional: [Ollama](https://ollama.com/) or [LM Studio](https://lmstudio.ai/) for a real local model.
+  Without one the project runs with `LLM_PROVIDER=fake`, which needs no GPU.
+
+The scripts come in two flavours with the same behaviour: `.sh` for Git Bash, Linux and macOS, and
+`.ps1` for Windows PowerShell.
+
+### First start
+
+```bash
+bash scripts/setup.sh
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+Setup checks Docker, creates `.env` from `.env.example` with random secrets (an existing `.env` is never
+overwritten; only missing keys are added), looks for LM Studio and Ollama and suggests an
+`LLM_PROVIDER`, builds the images, starts the stack, waits until every service is healthy and prints:
+
+- the panel at <http://127.0.0.1:8080/> (the API is behind it: `/docs`, `/health`, `/api`),
+- the RabbitMQ management UI at <http://127.0.0.1:15672/>,
+- the demo logins and their password.
+
+Ports and all other settings live in `.env`; every key is documented in `.env.example`.
+Both ports are published on `127.0.0.1` only. To open the panel from another machine, change the
+`web` port mapping in `compose.yaml` and add the host name or IP you use to `EXTRA_ALLOWED_HOSTS`
+in `.env` (the API rejects unknown `Host` headers).
+
+### Everyday commands
+
+| Command | What it does |
+|---|---|
+| `scripts/dev` | Starts the stack with live reload: backend (uvicorn `--reload`) and panel (Vite HMR). Extra arguments go to `docker compose up`, e.g. `-d`. |
+| `scripts/check` | Runs the quality gate in throwaway containers: ruff, mypy, migrations, pytest, ESLint, `tsc`, Vitest. Removes the test stack afterwards. |
+| `scripts/doctor` | Diagnoses the setup: Docker versions, port conflicts, whether LM Studio/Ollama are reachable from a container, GPU memory. |
+| `scripts/reset` | Stops the stack and deletes its volumes (database, broker, documents) after a confirmation (`-y` / `-Force` skips it). |
+| `docker compose down` | Stops the stack and keeps the data. |
+
+Run them as `bash scripts/<name>.sh` or `powershell -ExecutionPolicy Bypass -File scripts\<name>.ps1`.
+
+### Using a local model (optional)
+
+`LLM_PROVIDER` in `.env` selects the model backend: `fake` (default), `lmstudio` or `ollama`.
+Restart the stack after changing it. (The setting is already read; the processing that uses the model
+is upcoming.) `LMSTUDIO_BASE_URL` and `OLLAMA_BASE_URL` are OpenAI-compatible endpoints and end in
+`/v1`.
+
+- **Ollama in Docker** (needs an NVIDIA GPU):
+  1. `docker compose --profile ollama up -d ollama`. The service reserves an NVIDIA GPU, so on a
+     machine without one (or without GPU support in Docker) this command fails. Use Ollama on the
+     host instead.
+  2. Download a model into the container's volume: `docker compose exec ollama ollama pull <model>`.
+  3. In `.env` set `LLM_PROVIDER=ollama`, `OLLAMA_BASE_URL=http://ollama:11434/v1`, and set
+     `LLM_TEXT_MODEL` / `LLM_VISION_MODEL` to Ollama model names (as shown by
+     `docker compose exec ollama ollama list`), not LM Studio identifiers.
+- **Ollama or LM Studio on the host:** containers reach the host as `host.docker.internal`. Both
+  must listen on more than `127.0.0.1`: in LM Studio enable "Serve on Local Network"; for Ollama set
+  `OLLAMA_HOST=0.0.0.0` before starting it. With Ollama, the model names rule above applies too.
+  `scripts/setup` and `scripts/doctor` check this from inside a container and print a hint.
+
+### What cannot be automated
+
+- Installing Docker Desktop (and, on Windows, enabling WSL 2 when the installer asks for it).
+- Installing LM Studio or Ollama, downloading a model and starting its server. In LM Studio, start the
+  server in the Developer tab and enable "Serve on Local Network", otherwise containers cannot reach it.
+- GPU support in Docker for the Ollama container: an NVIDIA GPU, its driver on the host and GPU
+  support enabled in Docker Desktop.
 
 ## License
 

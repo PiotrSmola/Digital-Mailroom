@@ -1,0 +1,79 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+/*
+ * Tailwind utilities read the design tokens. The default palette is removed so that every
+ * colour in the UI comes from tokens.css (and therefore works in both themes).
+ */
+@theme inline {
+  --color-*: initial;
+  --color-canvas: var(--dm-color-canvas);
+  --color-surface: var(--dm-color-surface);
+  --color-surface-muted: var(--dm-color-surface-muted);
+  --color-border: var(--dm-color-border);
+  --color-border-strong: var(--dm-color-border-strong);
+  --color-fg: var(--dm-color-text);
+  --color-fg-muted: var(--dm-color-text-muted);
+  --color-accent: var(--dm-color-accent);
+  --color-accent-hover: var(--dm-color-accent-hover);
+  --color-on-accent: var(--dm-color-on-accent);
+  --color-accent-subtle: var(--dm-color-accent-subtle);
+  --color-focus: var(--dm-color-focus);
+  --color-success: var(--dm-color-success);
+  --color-success-subtle: var(--dm-color-success-subtle);
+  --color-warning: var(--dm-color-warning);
+  --color-warning-subtle: var(--dm-color-warning-subtle);
+  --color-danger: var(--dm-color-danger);
+  --color-danger-subtle: var(--dm-color-danger-subtle);
+  --color-info: var(--dm-color-info);
+  --color-info-subtle: var(--dm-color-info-subtle);
+
+  --font-sans: var(--dm-font-sans);
+  --font-mono: var(--dm-font-mono);
+
+  --radius-sm: var(--dm-radius-sm);
+  --radius-md: var(--dm-radius-md);
+  --radius-lg: var(--dm-radius-lg);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-width: 320px;
+    background-color: var(--dm-color-canvas);
+    color: var(--dm-color-text);
+    font-family: var(--dm-font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--dm-color-focus);
+    outline-offset: 2px;
+  }
+
+  a {
+    color: var(--dm-color-accent);
+    text-underline-offset: 2px;
+  }
+
+  a:hover {
+    color: var(--dm-color-accent-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

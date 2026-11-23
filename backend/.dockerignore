@@ -1,0 +1,13 @@
+**/__pycache__
+**/*.py[cod]
+.venv
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+Dockerfile
+.dockerignore
+# Never send local secrets into an image.
+**/.env
+**/.env.*

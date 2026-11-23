@@ -1,0 +1,184 @@
+# Digital Mailroom: production-like stack (the default).
+#
+#   docker compose up -d --wait        start everything (scripts/setup does this for you)
+#   docker compose --profile ollama up -d ollama   optional: a local model in Docker (GPU)
+#
+# Only the panel (nginx, which also proxies the API) and the RabbitMQ management UI are
+# published, and only on 127.0.0.1. Settings come from .env (see .env.example).
+#
+# The project name below can be overridden with COMPOSE_PROJECT_NAME or `-p`, so a second
+# clone can run next to this one (give it different ports in its .env).
+name: digital-mailroom
+
+x-healthcheck-timing: &healthcheck-timing
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 30s
+  start_interval: 2s
+
+# One backend image for api, migrate and seed (built once). Image names carry the project
+# name, so a second clone with another COMPOSE_PROJECT_NAME does not overwrite them.
+x-backend-build: &backend-build
+  context: ./backend
+  target: runtime
+
+# Settings shared by every container that runs the backend image.
+x-backend-environment: &backend-environment
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DATA_DIR: /data
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-8080},http://127.0.0.1:${WEB_PORT:-8080}}
+  # Added to the host names the API always accepts (127.0.0.1, localhost, api, web).
+  EXTRA_ALLOWED_HOSTS: ${EXTRA_ALLOWED_HOSTS:-}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-mailroom}
+  POSTGRES_USER: ${POSTGRES_USER:-mailroom}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set; run scripts/setup to create .env}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: ${RABBITMQ_USER:-mailroom}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is not set; run scripts/setup to create .env}
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set; run scripts/setup to create .env}
+  WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:?WEBHOOK_HMAC_SECRET is not set; run scripts/setup to create .env}
+  LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+  LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+  LLM_TEXT_MODEL: ${LLM_TEXT_MODEL:-google/gemma-4-12b-qat}
+  LLM_VISION_MODEL: ${LLM_VISION_MODEL:-google/gemma-4-12b-qat}
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mailroom}
+      POSTGRES_USER: ${POSTGRES_USER:-mailroom}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set; run scripts/setup to create .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # -h 127.0.0.1: check over TCP. The Unix socket already answers while the image's
+      # init scripts run against a temporary, socket-only server.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      <<: *healthcheck-timing
+
+  rabbitmq:
+    image: rabbitmq:4.4-management-alpine
+    restart: unless-stopped
+    # A fixed hostname keeps the node name (and therefore its data directory) stable.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-mailroom}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is not set; run scripts/setup to create .env}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    healthcheck:
+      # Proves the listeners (AMQP 5672 included) accept TCP connections, not only that the
+      # Erlang node runs.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      <<: *healthcheck-timing
+
+  # One-shot: bring the database schema to the latest migration.
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-environment
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # One-shot, idempotent: load demo data (for now the demo users).
+  seed:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    command: ["python", "-m", "digital_mailroom.tools.seed"]
+    environment:
+      <<: *backend-environment
+      # Only the seed needs the demo password; the API never sees it.
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:?DEMO_USER_PASSWORD is not set; run scripts/setup to create .env}
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  api:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    restart: unless-stopped
+    environment:
+      <<: *backend-environment
+      # Trust X-Forwarded-* only from peers on private (Docker) networks. The proxy in
+      # front (nginx, or Vite in dev mode) is the edge and overwrites X-Forwarded-For with
+      # the address of its own client, so a browser cannot spoof request.client.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fd00::/8}
+    # The LLM runs on the host (LM Studio / Ollama); make the host reachable on Linux too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - data:/data
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
+      <<: *healthcheck-timing
+
+  web:
+    image: ${COMPOSE_PROJECT_NAME}-web
+    build:
+      context: ./frontend
+      target: runtime
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      <<: *healthcheck-timing
+
+  # Optional: Ollama in Docker with the NVIDIA GPU (`--profile ollama`). Not started by
+  # default. Point the backend at it with OLLAMA_BASE_URL=http://ollama:11434/v1.
+  ollama:
+    image: ollama/ollama:0.40.17
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes:
+      - ollama_models:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      <<: *healthcheck-timing
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+  # Shared document storage (/data); workers mount it too once they exist.
+  data:
+  ollama_models:
