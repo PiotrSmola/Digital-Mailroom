@@ -13,10 +13,14 @@ and the stage timeout fires.
 The result types check themselves when they are built (`__post_init__`): codes are
 snake_case and at most 64 characters, `params` and the JSON columns hold only JSON values
 (a Decimal or a date must already be a string) and no text contains a NUL character
-(PostgreSQL refuses it). A violation raises `ValueError` inside the handler, which the
-runner treats like any exception: retried, then FAILED. It never loops. The one
-exception is `DocumentUpdates.source_text`: extracted text often contains NUL, so the
-runner strips it there instead of refusing it.
+(PostgreSQL refuses it) or a lone surrogate (not valid UTF-8; the driver cannot encode
+it). A violation raises `ValueError` inside the handler, which the runner treats like
+any exception: retried, then FAILED. It never loops. The one exception is NUL in
+`DocumentUpdates.source_text`: extracted text often contains it, so the runner strips it
+there instead of refusing it.
+
+Blocking work that may hang or crash in native code (pdfium; OCR in stage 3) runs in a
+child process via `pipeline.isolation.run_isolated`, which kills it on timeout.
 """
 
 import dataclasses
@@ -69,10 +73,20 @@ def check_code(value: str, what: str = "code") -> None:
         raise ValueError(f"{what} must be snake_case, at most {CODE_LENGTH} characters: {value!r}")
 
 
+def check_encodable(value: str, what: str) -> None:
+    """Raise ValueError unless `value` is valid UTF-8 text: no lone surrogate (e.g. a
+    `\\udcXX` left by `surrogateescape` decoding), which the driver cannot send."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{what} contains a lone surrogate (not valid UTF-8)") from None
+
+
 def check_text(value: str, what: str) -> None:
-    """Raise ValueError if `value` contains a NUL character."""
+    """Raise ValueError if `value` contains a NUL character or a lone surrogate."""
     if "\x00" in value:
         raise ValueError(f"{what} contains a NUL character")
+    check_encodable(value, what)
 
 
 def check_json(value: object, what: str) -> None:
@@ -270,8 +284,8 @@ class Finding:
 class DocumentUpdates:
     """Columns a handler sets on the document; None leaves a column unchanged.
 
-    `source_text` may contain NUL characters (the runner strips them); `extracted` and
-    `final` must be JSON data (`check_json`).
+    `source_text` may contain NUL characters (the runner strips them) but no lone
+    surrogate; `extracted` and `final` must be JSON data (`check_json`).
     """
 
     content_kind: ContentKind | None = None
@@ -290,8 +304,10 @@ class DocumentUpdates:
             value = getattr(self, name)
             if value is not None and not isinstance(value, kind):
                 raise ValueError(f"{name} must be a {kind.__name__}, got {value!r}")
-        if self.source_text is not None and not isinstance(self.source_text, str):
-            raise ValueError("source_text must be a string")
+        if self.source_text is not None:
+            if not isinstance(self.source_text, str):
+                raise ValueError("source_text must be a string")
+            check_encodable(self.source_text, "source_text")
         for name in ("extracted", "final"):
             value = getattr(self, name)
             if value is not None:

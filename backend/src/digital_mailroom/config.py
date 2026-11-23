@@ -120,6 +120,17 @@ class Settings(BaseSettings):
     llm_text_model: str = "google/gemma-4-12b-qat"
     llm_vision_model: str = "google/gemma-4-12b-qat"
 
+    # Longest a stage handler may run, in seconds, before the attempt counts as failed
+    # (`stage_timeout`, retried); `STAGE_TIMEOUT_<STAGE>` in the environment. A stopping
+    # worker finishes the message it is processing, so Docker's `stop_grace_period` of a
+    # worker (compose.yaml) must exceed the longest timeout of its stages: raise both
+    # together.
+    stage_timeout_text: float = Field(default=120.0, gt=0)
+    stage_timeout_classify: float = Field(default=300.0, gt=0)
+    stage_timeout_extract: float = Field(default=600.0, gt=0)
+    stage_timeout_validate: float = Field(default=60.0, gt=0)
+    stage_timeout_export: float = Field(default=120.0, gt=0)
+
     # Password for the demo accounts created by `tools.seed`. Only the seed needs it.
     demo_user_password: SecretStr | None = None
 

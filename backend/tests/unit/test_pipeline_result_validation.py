@@ -61,6 +61,9 @@ def test_codes_must_be_short_snake_case(code: str) -> None:
         "NUL \x00 inside",
         {"nested": ["ok", {"deep": b"bytes"}]},
         {"key\x00": 1},
+        "lone surrogate \ud800",
+        {"key\udcff": 1},
+        ["ok", {"deep": "x\udfff"}],
     ],
 )
 def test_json_values_only(value: Any) -> None:
@@ -79,6 +82,20 @@ def test_text_fields_refuse_nul() -> None:
         Fail("corrupt_file", "ok", model="fa\x00ke")
     with pytest.raises(ValueError, match="NUL"):
         Finding(code="totals", passed=True, field="lines[0]\x00")
+
+
+def test_text_fields_refuse_lone_surrogates() -> None:
+    """Not valid UTF-8: the driver cannot send it, so it fails in the handler."""
+    with pytest.raises(ValueError, match="surrogate"):
+        Retry("model_timeout", "bad \ud800 message")
+    with pytest.raises(ValueError, match="surrogate"):
+        Fail("corrupt_file", "ok", model="fa\udcffke")
+    with pytest.raises(ValueError, match="surrogate"):
+        Finding(code="totals", passed=True, field="lines[0]\udc80")
+    with pytest.raises(ValueError, match="surrogate"):
+        DocumentUpdates(source_text="ab\ud800cd")
+    # A valid pair of code units is one astral character, not a lone surrogate.
+    DocumentUpdates(source_text="emoji \U0001f600")
 
 
 def test_wrong_types_are_refused() -> None:
