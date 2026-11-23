@@ -20,6 +20,7 @@ LlmProvider = Literal["fake", "lmstudio", "ollama"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 MIN_SECRET_LENGTH = 32
+DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 # Host names the API always accepts: the browser on this machine, and the Compose service
 # names used inside the network: `api` (healthcheck, direct calls) and `web` (requests
@@ -82,6 +83,9 @@ class Settings(BaseSettings):
     # The committed example set (`datasets/examples`: manifest.jsonl and its files): the
     # answers of the `fake` model provider and the sample uploads of the seed.
     examples_dir: Path = Path("/datasets/examples")
+    # Largest accepted upload in bytes. A KSeF XML invoice is about 1 MB at most (3 MB
+    # with attachments); scans and photos are bigger. nginx in front allows 25 MB.
+    max_upload_bytes: int = Field(default=DEFAULT_MAX_UPLOAD_BYTES, gt=0)
     allowed_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:8080", "http://127.0.0.1:8080"]
     )
