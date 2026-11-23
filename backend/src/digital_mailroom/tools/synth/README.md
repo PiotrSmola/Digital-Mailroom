@@ -27,8 +27,9 @@ Add `--build` to `run` after changing the code (the `tools` image contains the s
 | `--examples` | off | the small committed preset: 3 records into `datasets/examples/`, cleaned first |
 
 Without `--clean`, files of an earlier, larger run stay next to the new ones (only the
-manifest lists what this run wrote). The run ends with exit code 1 and no manifest when an
-XML fails the FA(3) schema or the output is not writable. On Linux set `TOOLS_UID` and
+manifest lists what this run wrote). The run ends with exit code 1 and no manifest when a
+record cannot be rendered (for example a record FA(3) cannot express; the message names
+the record and the file) or the output is not writable. On Linux set `TOOLS_UID` and
 `TOOLS_GID` in `.env` (see `.env.example`) so the container user owns `./datasets`.
 
 ### Output
@@ -92,9 +93,9 @@ them as `Any` (`pyproject.toml`). Keep their calls behind small typed functions.
 | `domain/rules/amounts.py`, `domain/rules/consistency.py` | foundation | done: arithmetic, `consistency_problems` |
 | `catalogue.py` | foundation | done: seller kinds, items, legal forms, number styles (data only) |
 | `manifest.py` | foundation | done: `ManifestEntry`, JSONL read/write |
-| `ksef_xml.py` + `digital_mailroom/extraction/ksef/` | KSeF agent | contract below |
-| `render_pdf.py` + `templates/` | PDF agent | contract below |
-| `degrade.py` | image agent | contract below |
+| `ksef_xml.py` + `digital_mailroom/extraction/ksef/` | KSeF agent | done: contract below |
+| `render_pdf.py` + `templates/` | PDF agent | done: contract below |
+| `degrade.py` | image agent | done: contract below |
 | `cli.py` + `__main__.py` | integration step | done: `python -m digital_mailroom.tools.synth` |
 
 ## The record (`records.py`)
@@ -167,8 +168,8 @@ use the system clock). Identifier helpers for formatting live in the domain laye
    bytes, across processes and runs: no system clock, no `uuid4`, no unseeded randomness, no
    global `random`, no environment-dependent paths in the output. Randomness comes only from
    `random.Random(seed)` (or a value derived from the arguments).
-2. **No network.** Nothing is fetched (WeasyPrint `url_fetcher` refuses remote URLs; lxml
-   parsers use `no_network=True`).
+2. **No network.** Nothing is fetched (the WeasyPrint `url_fetcher` refuses every URL;
+   lxml parsers use `no_network=True`).
 3. **Errors.** An unknown `layout` / `profile` raises `ValueError` naming the valid ones.
    A renderer never returns partial output; failures raise.
 4. **Read-only input.** Never mutate or re-create the record; render what it holds.
@@ -179,7 +180,7 @@ use the system clock). Identifier helpers for formatting live in the domain laye
 ## `ksef_xml.py` (KSeF agent)
 
 ```python
-def render_ksef_xml(record: InvoiceRecord) -> bytes: ...
+def render_ksef_xml(record: Invoice) -> bytes: ...
 ```
 
 - Returns a UTF-8 FA(3) document (`<?xml version="1.0" encoding="UTF-8"?>`), schema
@@ -191,23 +192,39 @@ def render_ksef_xml(record: InvoiceRecord) -> bytes: ...
   `f"{record.issue_date.isoformat()}T09:00:00Z"`. `SystemInfo` = `Digital-Mailroom synth`.
 - `P_6` only when `sale_date != issue_date`. Summary fields via `VatRate.net_field` /
   `vat_field`. With an exemption basis: `Zwolnienie` = `P_19`=1 + `P_19A`=basis, otherwise
-  `P_19N`=1.
-- Every output must pass `validate_fa3`.
+  `P_19N`=1. Optional values that are None (`P_19A`, `NrRB`) leave their element out; an
+  element is never written empty.
+- Every output passes `validate_fa3`: the renderer validates its own output and never
+  returns an invalid document. The lenient `Invoice` can hold values FA(3) cannot express;
+  for those it raises `ValueError` naming the problem: a rate listed twice in
+  `rate_totals` (checked up front), and through the validator's messages an issue date
+  before 2025-09-01 (`DataWytworzeniaFa` is derived from it), an amount with more than 16
+  integer digits or a country code outside the schema's list. The generator's records
+  never hit these; the command line turns such an error into exit code 1.
 
-Validator, part of the runtime package because the stage-2 pipeline parses KSeF too
-(only `lxml`, no `synth` dependencies):
+Validator and parser, part of the runtime package because the stage-2 pipeline parses
+KSeF too (only `lxml`, no `synth` dependencies):
 
 ```python
-# digital_mailroom/extraction/ksef/__init__.py (+ validate.py or similar)
-def validate_fa3(xml: bytes) -> list[str]: ...
+# digital_mailroom/extraction/ksef/__init__.py (implemented in schema.py)
+def parse_fa3(xml: bytes) -> tuple[etree._Element | None, list[str]]: ...
+def validate_fa3(xml: bytes) -> list[str]: ...  # parse_fa3(xml)[1]
 ```
 
+- `parse_fa3` is the only way to read an invoice; the stage-2 extractor takes the tree from
+  it and never builds a parser of its own. Its parser fetches nothing, expands no entities
+  and loads no DTD. `root` is None for malformed XML and for a document with a DOCTYPE; a
+  well-formed but schema-invalid document still gives its root.
+- Both return an empty problem list for a valid document and one `"line N: message"` per
+  problem otherwise. Malformed XML is reported in the list, not raised.
 - The XSD closure is copied into `digital_mailroom/extraction/ksef/xsd/` (entry point
   `schemat.xsd`, `schemaLocation` rewritten to local files, as in the bundle's `xsd/`),
-  together with a short `SOURCES.md` (origin URLs and SHA-256).
-- Returns an empty list for a valid document and one message per problem otherwise
-  (`"line N: message"`). Malformed XML is reported in the list, not raised. The schema is
-  loaded once per process; a remote reference fails loudly instead of being fetched.
+  together with a short `SOURCES.md` (origin URLs and SHA-256). The schema is loaded once
+  per process; a remote reference in it raises `RemoteResourceError` naming the URL, and
+  nothing is fetched.
+- The schema facts shared by readers and writers live in `extraction.ksef` too:
+  `FA3_NAMESPACE`, `FA3_SCHEMA_VERSION`, `FA3_FORM_CODE`, `FA3_SYSTEM_CODE`,
+  `FA3_FORM_VARIANT` and `SUMMARY_NET_FIELDS` (the `P_13_x` net-sum fields in XSD order).
 
 ## `render_pdf.py` (PDF agent)
 
@@ -215,13 +232,16 @@ def validate_fa3(xml: bytes) -> list[str]: ...
 PDF_LAYOUTS: tuple[str, ...] = ("basic",)
 
 
-def render_invoice_pdf(record: InvoiceRecord, layout: str = "basic") -> bytes: ...
+def render_invoice_pdf(record: Invoice, layout: str = "basic") -> bytes: ...
+def render_invoice_html(record: Invoice, layout: str = "basic") -> str: ...  # debugging
 ```
 
-- HTML/Jinja2 → WeasyPrint. Templates in `tools/synth/templates/` (e.g.
-  `invoice_basic.html.j2` + CSS), loaded with `PackageLoader` or a path next to the module,
-  `autoescape=True`, `undefined=StrictUndefined`. Stage 7 adds layouts; keep layout-specific
-  markup in templates and the formatting in shared filters.
+- HTML/Jinja2 → WeasyPrint. Templates in `tools/synth/templates/`: one
+  `invoice_<layout>.html.j2` per layout extending `_base.html.j2`, shared macros in
+  `_invoice.html.j2`, CSS in `common.css` + `<layout>.css`; loaded from the directory next
+  to the module with `autoescape=True`, `undefined=StrictUndefined`. CSS is inserted raw
+  through the `stylesheet()` global, not rendered as a template. Stage 7 adds layouts; keep
+  layout-specific markup in templates and the formatting in shared filters.
 - A4, one page for up to 6 lines, a real text layer (no text as images), one of the
   bundled fonts.
 - Shows every field of the record a reader needs: "Faktura VAT" and the number, issue date,
@@ -231,9 +251,19 @@ def render_invoice_pdf(record: InvoiceRecord, layout: str = "basic") -> bytes: .
   if set, the exemption basis.
 - Polish formatting is the renderer's choice and may vary between layouts (e.g.
   `1 234,50 zł`, `15.11.2026`, NIP `583-274-10-92`, rate `23%` / `zw`), but the printed
-  values must be the record's values.
-- WeasyPrint output was checked to be byte-identical across processes for identical HTML;
-  keep it that way (no dates in metadata, no random ids).
+  values must be the record's values. A None that reaches the output prints as a dash.
+- Text layer: record text goes through the `text` filter (the invoice number through
+  `nobreak`), which puts a WORD JOINER (U+2060) around every `-`, `/` and dash inside a
+  word, so words wrap only at spaces (`nobreak`: not at all) and the text layer gives back
+  the record's exact values: no U+FFFE for a line-end hyphen, no halves of
+  `Kowalska-Nowakowska` or `FV/12/11/2026` joined by a space. WeasyPrint draws no glyph
+  for U+2060. Only a word wider than its cell still breaks, as a last resort
+  (`overflow-wrap: anywhere`, class `text`).
+- Byte-identical output for the same record and layout within one `tools` image build (no
+  dates or ids in the templates or metadata, `pdf_identifier=False`); keep it that way.
+  Across builds the bytes may change: the WeasyPrint version is the PDF `/Producer`, and
+  layout and font embedding depend on Pango, HarfBuzz, fontconfig and the fonts from apt
+  and on the packages pinned in `uv.lock`.
 
 ## `degrade.py` (image agent)
 
@@ -257,12 +287,13 @@ def pdf_to_image_with_params(
   bitmap would exceed 40 MP or be under 16 px on a side, and a render error in PDFium.
 - `pdf_to_image_with_params` returns the same bytes plus the values drawn for that image:
   a flat, JSON-safe dict with a fixed key set per profile kind (an effect that was not
-  applied keeps its key with `False` / `0.0` / `"none"`). Scan: rotation, paper colour,
-  ink level, gamma, blur, noise, edge shadow (on/off, edge, width, strength), dust specks.
-  Phone: page fill, rotation, keystone, offset, page corners on the canvas, desk, drop
-  shadow, vignette, light gradient and direction, hand shadow (on/off, strength), light
-  gains, exposure, blur, noise. Both: `profile`, `jpeg_quality`, `width`, `height`.
-  Angles are degrees, counter-clockwise. Meant to be stored in the manifest.
+  applied keeps its key with `False` / `0.0` / `"none"`). Both kinds: `profile`,
+  `jpeg_quality`, `width`, `height`, rotation, paper colour, ink level, gamma, blur, noise.
+  Scan adds dpi, edge shadow (on/off, edge, width, strength) and dust specks. Phone adds
+  page fill and scale, keystone, offset, page corners on the canvas, desk (and its grain
+  axis), drop shadow (strength, offset), vignette, light gradient, direction and gains, hand
+  shadow (on/off, strength), exposure and chroma noise. Angles are degrees,
+  counter-clockwise. Stored in the manifest as the image entry's `degradation`.
 - Profiles, and the mean (worst seed) of 29 key tokens that Tesseract `-l pol` reads
   exactly from the test invoice, seeds 1-12 / 1-72 (clean render 29/29):
 
