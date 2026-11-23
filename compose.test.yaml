@@ -47,7 +47,10 @@ services:
       - /var/lib/rabbitmq:uid=100,gid=101,mode=0700
     healthcheck:
       # Proves the AMQP listener accepts connections, not only that the node runs.
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      # Waits for the server's Erlang cookie and runs the CLI as the rabbitmq user: run as
+      # root before the server starts, the CLI would create a root-owned cookie and the
+      # server would exit with "Error when reading .../.erlang.cookie: eacces".
+      test: ["CMD-SHELL", "test -f /var/lib/rabbitmq/.erlang.cookie && su-exec rabbitmq rabbitmq-diagnostics -q check_port_connectivity"]
       <<: *test-healthcheck-timing
 
   # Backend: ruff, ruff format --check, mypy, migrations, pytest.

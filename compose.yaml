@@ -78,8 +78,10 @@ services:
       - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     healthcheck:
       # Proves the listeners (AMQP 5672 included) accept TCP connections, not only that the
-      # Erlang node runs.
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      # Erlang node runs. Waits for the server's Erlang cookie and runs the CLI as the
+      # rabbitmq user: run as root before the server starts (first start on an empty
+      # volume), the CLI would create a root-owned cookie that the server cannot read.
+      test: ["CMD-SHELL", "test -f /var/lib/rabbitmq/.erlang.cookie && su-exec rabbitmq rabbitmq-diagnostics -q check_port_connectivity"]
       <<: *healthcheck-timing
 
   # One-shot: bring the database schema to the latest migration.
