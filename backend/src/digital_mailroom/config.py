@@ -17,6 +17,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
 LlmProvider = Literal["fake", "lmstudio", "ollama"]
+LlmReasoningEffort = Literal["none", "low", "medium", "high"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 MIN_SECRET_LENGTH = 32
@@ -119,6 +120,43 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://host.docker.internal:11434/v1"
     llm_text_model: str = "google/gemma-4-12b-qat"
     llm_vision_model: str = "google/gemma-4-12b-qat"
+    # Sent as the bearer token; LM Studio and Ollama ignore it (a proxy in front may not).
+    llm_api_key: SecretStr = SecretStr("not-needed")
+    # Longest one model request may take. The classify/extract stage timeouts bound the
+    # whole call as well (a request never outlives its stage).
+    llm_request_timeout_seconds: float = Field(default=240.0, gt=0)
+    # Tokens the answer may use (an invoice with 20 lines needs about 3000); the
+    # reasoning budget of `llm_reasoning_effort` is added on top, because a thinking
+    # model's hidden tokens count against `max_tokens` too.
+    llm_max_tokens: int = Field(default=4096, gt=0)
+    # `reasoning_effort` for thinking models; "none" switches thinking off where the
+    # server supports that (extraction needs no reasoning, and it costs time).
+    llm_reasoning_effort: LlmReasoningEffort = "none"
+    # Fixed sampling seed (with temperature 0): repeated runs give the same answer.
+    llm_seed: int = 0
+    # Correction requests after an answer that is not valid JSON for the schema (each
+    # one sends the validation errors back to the model).
+    llm_correction_attempts: int = Field(default=2, ge=0, le=5)
+    # Vision input: at most this many pages per document, each at most this many pixels
+    # on its longer side.
+    llm_max_pages: int = Field(default=3, ge=1, le=20)
+    llm_image_max_side: int = Field(default=1600, ge=256, le=8192)
+    # Longest document text sent to the model, in characters. Polish text is about 3
+    # characters per token, so 40 000 characters are about 13k tokens: with the prompt,
+    # schema, page images (about 1.1k tokens each) and the answer this stays inside a
+    # 32k context (the recommended LM Studio setting); lower it for a 16k context.
+    llm_max_text_chars: int = Field(default=40_000, ge=1_000)
+    # Extraction from a PDF with a text layer also sends its page images (to the vision
+    # model): the text layer has the exact characters but loses the table layout (which
+    # number is the quantity, which the unit price); the images show it.
+    llm_pdf_page_images: bool = True
+    # `scripts/doctor` warns when generation is slower than this (tokens per second):
+    # a 12B model fully on a GPU makes 30 or more, on the CPU a handful.
+    llm_min_tokens_per_second: float = Field(default=15.0, gt=0)
+
+    # OCR (Tesseract) of one document's pages, in its child process; keep it under
+    # STAGE_TIMEOUT_TEXT together with the PDF text reading.
+    ocr_timeout_seconds: float = Field(default=60.0, gt=0)
 
     # Longest a stage handler may run, in seconds, before the attempt counts as failed
     # (`stage_timeout`, retried); `STAGE_TIMEOUT_<STAGE>` in the environment. A stopping
