@@ -15,10 +15,13 @@ For each delivery (see README.md, "The runner"):
    outbox rows (the next stage or the retry, carrying the new version; the status event;
    a copy for `dead`);
 5. acknowledge only after the commit. A guarded update that matches no row means another
-   delivery won: roll back and acknowledge. A result the database refuses (a data or
-   integrity error) is a bug in the handler: the document goes to FAILED
-   (`INVALID_STAGE_RESULT`) in a fresh transaction, so it can never loop. A connection
-   problem leaves nothing written: the delivery is requeued after a growing pause.
+   delivery won: roll back and acknowledge. A connection problem (`is_connection_error`)
+   leaves nothing written: the delivery is requeued after a growing pause. Anything else
+   (a result the database or the driver refuses, `is_data_error`, or a bug) would fail
+   the same way again: the document goes to FAILED (`INVALID_STAGE_RESULT`) in a fresh
+   transaction, so it can never loop.
+
+Stage timeouts come from the settings (`STAGE_TIMEOUT_<STAGE>`, `configured_stage_timeouts`).
 
 `StageRunner.process` holds the logic and returns what to do with the delivery, so it can
 be tested without a broker; `StageRunner.handle_delivery` applies that to an aio-pika
@@ -39,7 +42,16 @@ import structlog
 from aio_pika.abc import AbstractIncomingMessage
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.exc import DataError, DBAPIError, IntegrityError, StatementError
+from sqlalchemy.exc import (
+    DataError,
+    DBAPIError,
+    DisconnectionError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    StatementError,
+)
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from digital_mailroom.config import Settings
@@ -99,18 +111,24 @@ MAX_REQUEUE_DELAY_SECONDS: Final = 30.0
 # Stages that call a language model: one handler call at a time per process, so the
 # model serves one request at once whatever the prefetch.
 MODEL_STAGES: Final = frozenset({Stage.CLASSIFY, Stage.EXTRACT})
-# Longest a handler may run before the attempt counts as failed (retryable).
-DEFAULT_STAGE_TIMEOUTS: Final[Mapping[Stage, float]] = MappingProxyType(
-    {
-        Stage.TEXT: 120.0,
-        Stage.CLASSIFY: 300.0,
-        Stage.EXTRACT: 600.0,
-        Stage.VALIDATE: 60.0,
-        Stage.EXPORT: 120.0,
-    }
-)
+# SQLSTATE classes of errors about the data itself: 22 data exception (a value too long,
+# invalid text or JSON, a character the encoding cannot hold), 23 integrity constraint
+# violation.
+DATA_SQLSTATE_CLASSES: Final = frozenset({"22", "23"})
+# SQLSTATE classes of errors that go away by themselves: 08 connection exception, 40
+# transaction rollback (serialization failure, deadlock), 53 insufficient resources, 55
+# object not in prerequisite state (lock not available), 57 operator intervention
+# (shutdown, query cancelled), 58 system error.
+TRANSIENT_SQLSTATE_CLASSES: Final = frozenset({"08", "40", "53", "55", "57", "58"})
 
 _STAGE_ORDER: Final = tuple(Stage)
+
+
+def configured_stage_timeouts(settings: Settings) -> Mapping[Stage, float]:
+    """Longest a handler may run, per stage (`Settings.stage_timeout_<stage>`)."""
+    return MappingProxyType(
+        {stage: float(getattr(settings, f"stage_timeout_{stage.value}")) for stage in Stage}
+    )
 
 
 class Disposition(enum.Enum):
@@ -144,18 +162,81 @@ def _stage_and_later(stage: Stage) -> tuple[Stage, ...]:
     return _STAGE_ORDER[_STAGE_ORDER.index(stage) :]
 
 
-def is_data_error(exc: BaseException) -> bool:
-    """Whether the database refused the data itself (retrying the same write cannot help).
+def _causes(exc: BaseException) -> list[BaseException]:
+    """`exc` and everything behind it: the driver error (`.orig`), `__cause__`,
+    `__context__`, transitively (each exception once)."""
+    found: list[BaseException] = []
+    pending: list[BaseException | None] = [exc]
+    while pending and len(found) < 32:
+        current = pending.pop(0)
+        if current is None or any(current is seen for seen in found):
+            continue
+        found.append(current)
+        orig = getattr(current, "orig", None)
+        pending += [
+            orig if isinstance(orig, BaseException) else None,
+            current.__cause__,
+            current.__context__,
+        ]
+    return found
 
-    Data and integrity errors (a value too long, a NUL byte, a violated constraint) and
-    values SQLAlchemy could not even bind are; connection problems, timeouts and other
-    driver errors are not.
+
+def _sqlstate_class(exc: BaseException) -> str | None:
+    # asyncpg's errors carry `sqlstate`; SQLAlchemy's adapter copies it to the DB-API
+    # error as `sqlstate` and `pgcode`.
+    for name in ("sqlstate", "pgcode"):
+        value = getattr(exc, name, None)
+        if isinstance(value, str) and len(value) == 5:
+            return value[:2]
+    return None
+
+
+def is_data_error(exc: BaseException) -> bool:
+    """Whether the database (or the driver) refused the data itself, so retrying the same
+    write cannot help.
+
+    Classified by what is behind the error, not by SQLAlchemy's wrapper class: the asyncpg
+    adapter turns only integrity errors into `IntegrityError`; a value too long or invalid
+    JSON arrives as a plain `DBAPIError`. Data errors are SQLSTATE class 22 or 23
+    (asyncpg's `DataError` and `IntegrityConstraintViolationError` families), a value the
+    driver could not encode (a lone surrogate: `UnicodeEncodeError`, or another
+    `ValueError`, in the cause chain), and a value SQLAlchemy could not even bind
+    (`StatementError` that is not a driver error).
     """
-    if isinstance(exc, DataError | IntegrityError):
-        return True
-    if isinstance(exc, DBAPIError):
+    for cause in _causes(exc):
+        if isinstance(cause, DataError | IntegrityError | ValueError):
+            return True
+        if _sqlstate_class(cause) in DATA_SQLSTATE_CLASSES:
+            return True
+    return isinstance(exc, StatementError) and not isinstance(exc, DBAPIError)
+
+
+def is_connection_error(exc: BaseException) -> bool:
+    """Whether `exc` is the database being unreachable or briefly unable to serve: a
+    refused, reset or closed connection, a timeout, a transient SQLSTATE class (see
+    `TRANSIENT_SQLSTATE_CLASSES`). Nothing was written; the same work may succeed later.
+
+    A data error (`is_data_error`) is never one, even when the driver reports it as an
+    `InterfaceError`.
+    """
+    if is_data_error(exc):
         return False
-    return isinstance(exc, StatementError)
+    for cause in _causes(exc):
+        if isinstance(cause, DBAPIError) and cause.connection_invalidated:
+            return True
+        if isinstance(
+            cause,
+            OperationalError
+            | InterfaceError
+            | DisconnectionError
+            | SQLAlchemyTimeoutError
+            | OSError
+            | TimeoutError,
+        ):
+            return True
+        if _sqlstate_class(cause) in TRANSIENT_SQLSTATE_CLASSES:
+            return True
+    return False
 
 
 # ------------------------------------------------------------------------- lookups
@@ -212,15 +293,16 @@ class StageRunner:
         settings: Settings,
         session_factory: async_sessionmaker[AsyncSession],
         handlers: Mapping[Stage, StageHandler],
-        stage_timeouts: Mapping[Stage, float] = DEFAULT_STAGE_TIMEOUTS,
+        stage_timeouts: Mapping[Stage, float] | None = None,
         requeue_delay: float = DEFAULT_REQUEUE_DELAY_SECONDS,
         max_requeue_delay: float = MAX_REQUEUE_DELAY_SECONDS,
         clock: Callable[[], datetime] = _now,
     ) -> None:
+        """`stage_timeouts` overrides the settings' timeouts of the stages it names."""
         self._settings = settings
         self._session_factory = session_factory
         self._handlers = dict(handlers)
-        self._stage_timeouts = {**DEFAULT_STAGE_TIMEOUTS, **stage_timeouts}
+        self._stage_timeouts = {**configured_stage_timeouts(settings), **(stage_timeouts or {})}
         self._requeue_delay = requeue_delay
         self._max_requeue_delay = max(requeue_delay, max_requeue_delay)
         self._clock = clock
@@ -330,11 +412,14 @@ class StageRunner:
             logger.info("stage_result_discarded", reason="document_changed")
             return Disposition.ACK
         except Exception as exc:
-            if not is_data_error(exc):
+            if is_connection_error(exc):
                 logger.error("stage_commit_failed", error=type(exc).__name__)
                 return Disposition.REQUEUE
+            # Refused data or a bug: the same write would fail again, so never requeue.
             # Never log the exception text: database messages can echo the data.
-            logger.error("stage_result_refused", error=type(exc).__name__)
+            logger.error(
+                "stage_result_refused", error=type(exc).__name__, data_error=is_data_error(exc)
+            )
             return await self._record_refused(run, exc)
         if outcome["outcome"] == StageOutcome.OK.value:
             logger.info("stage_finished", **outcome)
@@ -353,7 +438,7 @@ class StageRunner:
         except _StaleWrite:
             return Disposition.ACK
         except Exception as second:
-            if not is_data_error(second):
+            if is_connection_error(second):
                 logger.error("stage_commit_failed", error=type(second).__name__)
                 return Disposition.REQUEUE
             # Cannot happen with the runner's own values; never loop on it either.
@@ -400,7 +485,7 @@ class StageRunner:
                     )
                 )
         except Exception as exc:
-            if is_data_error(exc):  # e.g. the document was deleted meanwhile
+            if not is_connection_error(exc):  # e.g. the document was deleted meanwhile
                 logger.warning("stage_skip_not_recorded", error=type(exc).__name__)
                 return Disposition.ACK
             logger.error("stage_commit_failed", error=type(exc).__name__)

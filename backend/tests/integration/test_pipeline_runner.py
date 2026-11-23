@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.exc import DataError, OperationalError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from digital_mailroom.config import Settings
@@ -54,7 +54,13 @@ from digital_mailroom.pipeline.contracts import (
     StageHandler,
     StageResult,
 )
-from digital_mailroom.pipeline.runner import DatabaseLookups, Disposition, StageRunner
+from digital_mailroom.pipeline.runner import (
+    DatabaseLookups,
+    Disposition,
+    StageRunner,
+    is_connection_error,
+    is_data_error,
+)
 
 Factory = async_sessionmaker[AsyncSession]
 
@@ -641,19 +647,46 @@ class _RefusingRunner(StageRunner):
         raise self.error
 
 
+def _unchecked(instance: Any, **values: Any) -> Any:
+    """`instance` with `values` set behind its `__post_init__` checks: a handler bug the
+    contract would normally catch, so what the database does with it can be tested."""
+    for name, value in values.items():
+        object.__setattr__(instance, name, value)
+    return instance
+
+
+def _refused_results() -> dict[str, Advance]:
+    return {
+        # The driver cannot encode a lone surrogate (UnicodeEncodeError behind a DBAPIError).
+        "surrogate_in_source_text": Advance(
+            DocumentStatus.TEXT_READY,
+            updates=_unchecked(
+                DocumentUpdates(content_kind=ContentKind.TEXT), source_text="ab\ud800cd"
+            ),
+        ),
+        # JSON with a lone surrogate escape: PostgreSQL refuses it (SQLSTATE 22P02/22P05).
+        "surrogate_in_finding_params": Advance(
+            DocumentStatus.TEXT_READY,
+            findings=(_unchecked(Finding(code="probe", passed=False), params={"v": "x\udcff"}),),
+        ),
+        # validation_results.field is VARCHAR(256): string_data_right_truncation (22001).
+        "too_long_varchar": Advance(
+            DocumentStatus.TEXT_READY,
+            findings=(_unchecked(Finding(code="probe", passed=False), field="f" * 300),),
+        ),
+    }
+
+
+@pytest.mark.parametrize("case", sorted(_refused_results()))
 async def test_a_result_the_database_refuses_fails_the_document(
-    session_factory: Factory, settings: Settings
+    session_factory: Factory, settings: Settings, case: str
 ) -> None:
+    """Real refusals from PostgreSQL and asyncpg end in FAILED at once, never a requeue."""
     document_id = await _add_document(session_factory)
-    runner = _RefusingRunner(
-        DataError("UPDATE documents ...", {}, Exception("invalid byte sequence")),
-        settings=settings,
-        session_factory=session_factory,
-        handlers={Stage.TEXT: _returning(Advance(DocumentStatus.TEXT_READY))},
-        requeue_delay=0,
-    )
+    runner = _runner(session_factory, settings, {Stage.TEXT: _returning(_refused_results()[case])})
     body = _message(document_id, Stage.TEXT).to_json_bytes()
     assert await runner.process(Stage.TEXT, body) is Disposition.ACK
+    assert runner.requeue_pause() == 0.0
 
     document = await _document(session_factory, document_id)
     assert (document.status, document.failed_stage, document.last_error_code) == (
@@ -661,7 +694,77 @@ async def test_a_result_the_database_refuses_fails_the_document(
         Stage.TEXT,
         INVALID_STAGE_RESULT,
     )
+    assert document.source_text is None
+    assert await _findings(session_factory, document_id) == []
+    assert [run.outcome for run in await _runs(session_factory, document_id)] == [
+        StageOutcome.FAILED
+    ]
     assert [row.exchange for row in await _outbox(session_factory)] == ["events", DEAD_EXCHANGE]
+
+
+async def test_an_unexpected_error_while_recording_fails_the_document(
+    session_factory: Factory, settings: Settings
+) -> None:
+    """Not a connection problem: the same write would fail again, so no requeue loop."""
+    document_id = await _add_document(session_factory)
+    runner = _RefusingRunner(
+        RuntimeError("a bug"),
+        settings=settings,
+        session_factory=session_factory,
+        handlers={Stage.TEXT: _returning(Advance(DocumentStatus.TEXT_READY))},
+        requeue_delay=0,
+    )
+    body = _message(document_id, Stage.TEXT).to_json_bytes()
+    assert await runner.process(Stage.TEXT, body) is Disposition.ACK
+    document = await _document(session_factory, document_id)
+    assert (document.status, document.last_error_code) == (
+        DocumentStatus.FAILED,
+        INVALID_STAGE_RESULT,
+    )
+
+
+class _SqlState(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+def _wrapped(orig: BaseException, kind: type[DBAPIError] = DBAPIError) -> DBAPIError:
+    return kind("UPDATE documents ...", {}, orig)
+
+
+def _chained(outer: Exception, inner: BaseException) -> Exception:
+    outer.__cause__ = inner
+    return outer
+
+
+@pytest.mark.parametrize(
+    ("error", "data", "connection"),
+    [
+        (_wrapped(_SqlState("22001")), True, False),  # value too long
+        (_wrapped(_SqlState("22P02")), True, False),  # invalid JSON text
+        (_wrapped(_SqlState("23505")), True, False),  # unique violation
+        (
+            _wrapped(_chained(Exception("enc"), UnicodeEncodeError("utf-8", "\ud800", 0, 1, "x"))),
+            True,
+            False,
+        ),
+        # asyncpg reports some refused arguments as an InterfaceError: still data.
+        (_wrapped(_chained(Exception("arg"), ValueError("bad")), InterfaceError), True, False),
+        (_wrapped(ConnectionRefusedError(), OperationalError), False, True),
+        (_wrapped(ConnectionResetError()), False, True),
+        (_wrapped(Exception("connection is closed"), InterfaceError), False, True),
+        (_wrapped(_SqlState("57P01")), False, True),  # admin shutdown
+        (_wrapped(_SqlState("40001")), False, True),  # serialization failure
+        (TimeoutError(), False, True),
+        (_wrapped(_SqlState("42703")), False, False),  # undefined column: a bug
+        (RuntimeError("bug"), False, False),
+    ],
+)
+def test_database_errors_are_classified_by_their_cause(
+    error: Exception, data: bool, connection: bool
+) -> None:
+    assert (is_data_error(error), is_connection_error(error)) == (data, connection)
 
 
 async def test_a_lost_database_connection_requeues_with_a_growing_pause(
