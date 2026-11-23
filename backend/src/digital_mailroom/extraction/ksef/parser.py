@@ -4,8 +4,10 @@ The document is read with `parse_fa3` (safe, offline, schema-checked), then:
 
 1. not a `Faktura` at all -> `NotKsef` (the text stage never sends such a file here);
 2. a `Faktura` of another structure, or an FA(3) variant `Invoice` cannot hold
-   (`variants.unsupported_variant`) -> `Unsupported` with the reason;
-3. schema-invalid -> `SchemaInvalid` with the validator's messages;
+   (`variants.unsupported_variant`, e.g. a correction or a partly paid invoice) ->
+   `Unsupported` with the reason;
+3. schema-invalid -> `SchemaInvalid` with the validator's messages (also an FA(3)
+   document missing `Fa` or `Fa/RodzajFaktury`, whose variant cannot be told);
 4. otherwise the elements are mapped to a lenient `Invoice` -> `Extracted`.
 
 The mapping takes element texts as they are and does no arithmetic, except the overall net
@@ -17,7 +19,8 @@ optional parts stay absent: no unit, quantity or price on a utility bill, no `Pl
 - payment: the first `TerminPlatnosci/Termin`, `FormaPlatnosci`, the first
   `RachunekBankowy/NrRB` (spaces and a `PL` prefix removed); paid when `Zaplacono` = 1 or
   the instalments add up to the whole (`ZnacznikZaplatyCzesciowej` = 2), with the payment
-  date (`DataZaplaty`, or the last instalment's date);
+  date (`DataZaplaty`, or the last instalment's date). Partly paid
+  (`ZnacznikZaplatyCzesciowej` = 1) never gets here: it is the `partial_payment` variant;
 - exemption basis: `P_19A`, else `P_19B`, else `P_19C`.
 """
 

@@ -1,8 +1,9 @@
 """The KSeF FA(3) extractor on the 26 official MF samples and on edited copies of them.
 
-In scope (plain domestic VAT invoices in PLN): 1, 9, 24, 25, 26. They become `Invoice`s
-the consistency rules accept; every other sample gets the one reason FIELD_MAP section 11
-gives for it (the first check that hits decides).
+In scope (plain domestic VAT invoices in PLN): 1, 9, 24, 25. They become `Invoice`s the
+consistency rules accept; every other sample gets the one reason FIELD_MAP section 11
+gives for it (the first check that hits decides). 4 and 26 have an extra settlement
+(`Rozliczenie`) that changes the amount payable: `settlement_adjustment`.
 """
 
 from pathlib import Path
@@ -28,7 +29,7 @@ EXPECTED: dict[int, UnsupportedVariant | None] = {
     1: None,
     2: V.CORRECTION,
     3: V.CORRECTION,
-    4: V.DISCOUNT,
+    4: V.SETTLEMENT_ADJUSTMENT,  # DoZaplaty 63279.92, P_15 64279.92 (and a P_10)
     5: V.CORRECTION,
     6: V.CORRECTION,
     7: V.CORRECTION,
@@ -50,7 +51,7 @@ EXPECTED: dict[int, UnsupportedVariant | None] = {
     23: V.FOREIGN_CURRENCY,
     24: None,
     25: None,
-    26: None,
+    26: V.SETTLEMENT_ADJUSTMENT,  # a deposit: DoZaplaty 36.5, P_15 31.5
 }
 
 
@@ -112,8 +113,14 @@ def test_utility_bills_without_quantities(number: int) -> None:
         assert (line.unit, line.quantity, line.unit_net_price) == (None, None, None)
 
 
+def _without_settlement(number: int) -> bytes:
+    text = _xml(number).decode("utf-8")
+    start, end = text.index("<Rozliczenie>"), text.index("</Rozliczenie>") + len("</Rozliczenie>")
+    return (text[:start] + text[end:]).encode("utf-8")
+
+
 def test_sample_26_without_payment_block() -> None:
-    result = _extract(_xml(26))
+    result = _extract(_without_settlement(26))
     assert isinstance(result, Extracted)
     assert result.invoice.payment.model_dump() == {
         "due_date": None,
@@ -164,6 +171,43 @@ def test_edited_sample_1_is_unsupported(
     assert (result.variant.reason, result.variant.element) == (reason, element)
 
 
+def test_a_settlement_that_leaves_the_amount_payable_is_tolerated() -> None:
+    """Sample 24: zero charges and deductions, `DoZaplaty` equal to `P_15` (53.63)."""
+    assert "<DoZaplaty>53.63</DoZaplaty>" in _xml(24).decode("utf-8")
+    assert isinstance(_extract(_xml(24)), Extracted)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "element"),
+    [
+        (
+            "<DoZaplaty>53.63</DoZaplaty>",
+            "<DoZaplaty>50.00</DoZaplaty>",
+            "Fa/Rozliczenie/DoZaplaty",
+        ),
+        (
+            "<DoZaplaty>53.63</DoZaplaty>",
+            "<DoRozliczenia>3.00</DoRozliczenia>",
+            "Fa/Rozliczenie/DoRozliczenia",
+        ),
+        (  # charges (the first `Kwota` is the interest charge) without a stated result
+            "<Kwota>0.00</Kwota>",
+            "<Kwota>4.00</Kwota>",
+            "Fa/Rozliczenie",
+        ),
+    ],
+)
+def test_a_settlement_that_changes_the_amount_payable_is_unsupported(
+    old: str, new: str, element: str
+) -> None:
+    xml = _edit(24, old, new)
+    if element == "Fa/Rozliczenie":
+        xml = xml.replace(b"<DoZaplaty>53.63</DoZaplaty>", b"")
+    result = _extract(xml)
+    assert isinstance(result, Unsupported), result
+    assert (result.variant.reason, result.variant.element) == (V.SETTLEMENT_ADJUSTMENT, element)
+
+
 def test_a_zero_discount_is_tolerated() -> None:
     xml = _edit(1, "<P_11>", "<P_10>0</P_10><P_11>")
     assert isinstance(_extract(xml), Extracted)
@@ -188,6 +232,71 @@ def test_schema_invalid_plain_invoice() -> None:
     result = _extract(xml)
     assert isinstance(result, SchemaInvalid)
     assert result.problems
+
+
+def _paid_in_instalments(marker: str) -> bytes:
+    """Sample 1 with its payment at issue replaced by two instalments (`marker` 1 or 2)."""
+    xml = _edit(1, "<Zaplacono>1</Zaplacono>", _instalments(marker))
+    return xml.replace(b"<DataZaplaty>2026-01-27</DataZaplaty>", b"", 1)
+
+
+def _instalments(marker: str) -> str:
+    return (
+        f"<ZnacznikZaplatyCzesciowej>{marker}</ZnacznikZaplatyCzesciowej>"
+        "<ZaplataCzesciowa><KwotaZaplatyCzesciowej>1000</KwotaZaplatyCzesciowej>"
+        "<DataZaplatyCzesciowej>2026-01-20</DataZaplatyCzesciowej></ZaplataCzesciowa>"
+        "<ZaplataCzesciowa><KwotaZaplatyCzesciowej>51</KwotaZaplatyCzesciowej>"
+        "<DataZaplatyCzesciowej>2026-01-29</DataZaplatyCzesciowej></ZaplataCzesciowa>"
+    )
+
+
+def test_a_partly_paid_invoice_is_unsupported() -> None:
+    """Partly paid (marker 1): `Invoice` holds only paid or unpaid; never extracted."""
+    result = _extract(_paid_in_instalments("1"))
+    assert isinstance(result, Unsupported), result
+    assert result.variant.params() == {
+        "reason": "partial_payment",
+        "element": "Fa/Platnosc/ZnacznikZaplatyCzesciowej",
+        "value": "1",
+    }
+
+
+def test_an_invoice_paid_in_instalments_is_paid() -> None:
+    result = _extract(_paid_in_instalments("2"))
+    assert isinstance(result, Extracted), result
+    assert result.invoice.payment.paid
+    assert str(result.invoice.payment.payment_date) == "2026-01-29"
+
+
+def test_a_structural_variant_outranks_partial_payment() -> None:
+    # Sample 8 is partly paid too, but a margin-scheme invoice first.
+    assert "<ZnacznikZaplatyCzesciowej>1<" in _xml(8).decode("utf-8")
+    result = _extract(_xml(8))
+    assert isinstance(result, Unsupported)
+    assert result.variant.reason is V.MARGIN_SCHEME
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("<RodzajFaktury>VAT</RodzajFaktury>", ""),
+        ("<KodWaluty>PLN</KodWaluty>", ""),
+    ],
+    ids=["no_RodzajFaktury", "no_KodWaluty"],
+)
+def test_fa3_without_a_required_variant_element_is_schema_invalid(old: str, new: str) -> None:
+    """Not `not_fa3` or `foreign_currency`: the header says FA(3), the schema says what
+    is missing."""
+    result = _extract(_edit(1, old, new))
+    assert isinstance(result, SchemaInvalid), result
+    assert result.problems
+
+
+def test_fa3_without_fa_is_schema_invalid() -> None:
+    text = _xml(1).decode("utf-8")
+    start, end = text.index("<Fa>"), text.index("</Fa>") + len("</Fa>")
+    result = _extract((text[:start] + text[end:]).encode("utf-8"))
+    assert isinstance(result, SchemaInvalid), result
 
 
 @pytest.mark.parametrize(
