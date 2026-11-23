@@ -163,6 +163,9 @@ services:
     volumes:
       - data:/data
     security_opt: ["no-new-privileges:true"]
+    # The longest io stage timeout is 120 s (text; STAGE_TIMEOUT_TEXT), but PDF reading
+    # inside it is capped at 60 s and the rest is quick, so 30 s covers a normal drain;
+    # a message cut off here is redelivered.
     stop_grace_period: 30s
     depends_on: &pipeline-depends-on
       postgres:
@@ -191,8 +194,10 @@ services:
       - data:/data
       - ./datasets:/datasets:ro
     security_opt: ["no-new-privileges:true"]
-    # A model call can take a while; let the one in progress finish.
-    stop_grace_period: 90s
+    # On `docker stop` the worker finishes the message in progress, which may take up to
+    # the extract stage timeout (STAGE_TIMEOUT_EXTRACT, 600 s by default) plus the commit;
+    # the grace period leaves a 30 s margin above it. Raise both together.
+    stop_grace_period: 630s
     depends_on: *pipeline-depends-on
     healthcheck: *heartbeat-healthcheck
 
