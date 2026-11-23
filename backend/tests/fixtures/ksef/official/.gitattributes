@@ -1,0 +1,3 @@
+# Official MF sample invoices: keep them byte-identical (original, mostly CRLF, line
+# endings), so the SHA-256 values in README.md hold in every checkout.
+*.xml -text
