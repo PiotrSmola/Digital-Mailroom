@@ -1,12 +1,16 @@
-import { Mail } from 'lucide-react';
+import { FlaskConical } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet, ScrollRestoration, useLocation } from 'react-router';
 
-import { ORGANIZATION_NAME } from '../config/organization';
-import { LanguageSwitcher } from './LanguageSwitcher';
+import { mocksActive } from '@mocks/start';
+import { BrandMark } from './BrandMark';
+import { DisplaySettings } from './DisplaySettings';
 import { MAIN_CONTENT_ID } from './layout';
-import { ThemeSwitcher } from './ThemeSwitcher';
+import { LiveStatusNotice, LiveUpdates } from './shell/LiveUpdates';
+import { MainNav } from './shell/MainNav';
+import { MobileNav } from './shell/MobileNav';
+import { UserMenu } from './shell/UserMenu';
 
 /**
  * After client-side navigation, move focus to the new page's <h1> (see PageHeading), so
@@ -32,6 +36,11 @@ function useFocusPageOnNavigation() {
   return mainRef;
 }
 
+/**
+ * The signed-in frame: a header (menu button below 1024 px, brand, display settings,
+ * account menu), the side navigation from 1024 px, and the page in <main>. It also keeps
+ * the live-updates socket open while mounted.
+ */
 export function AppShell() {
   const { t } = useTranslation();
   const mainRef = useFocusPageOnNavigation();
@@ -49,41 +58,45 @@ export function AppShell() {
         {t('app.skipToContent')}
       </a>
 
-      <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-2 sm:px-6">
-          <Link
-            to="/"
-            className="flex min-h-11 min-w-0 items-center gap-3 rounded-md text-fg no-underline hover:text-fg"
-          >
-            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-accent text-on-accent">
-              <Mail aria-hidden="true" className="size-5" />
-            </span>
-            <span className="flex min-w-0 flex-col leading-tight">
-              <span className="font-semibold">{t('app.name')}</span>
-              {/* Wraps instead of truncating: narrow screens and enlarged text keep it all. */}
-              <span className="text-sm break-words text-fg-muted">{ORGANIZATION_NAME}</span>
-            </span>
-          </Link>
+      <LiveUpdates />
 
-          <div
-            role="group"
-            aria-label={t('header.settings')}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <ThemeSwitcher />
-            <LanguageSwitcher />
+      <header className="sticky top-0 z-30 border-b border-border bg-surface">
+        <div className="flex min-h-[var(--dm-header-height)] items-center gap-3 px-4 sm:px-6">
+          <MobileNav />
+          <Link to="/" className="flex min-h-11 min-w-0 items-center rounded-md no-underline">
+            <BrandMark compact />
+          </Link>
+          <div className="ml-auto flex items-center gap-3">
+            <DisplaySettings className="max-lg:hidden" />
+            <UserMenu />
           </div>
         </div>
       </header>
 
-      <main
-        ref={mainRef}
-        id={MAIN_CONTENT_ID}
-        tabIndex={-1}
-        className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 focus:outline-none sm:px-6 sm:py-8"
-      >
-        <Outlet />
-      </main>
+      <div className="flex flex-1">
+        {/* The column runs the full page height; its content stays in view while scrolling. */}
+        <aside className="w-[var(--dm-sidebar-width)] shrink-0 border-r border-border bg-surface max-lg:hidden">
+          <div className="sticky top-[var(--dm-header-height)] flex h-[calc(100dvh-var(--dm-header-height))] flex-col justify-between px-3 py-5">
+            <MainNav />
+            {mocksActive ? (
+              <p className="flex items-center gap-2 px-3 text-sm text-fg-muted">
+                <FlaskConical aria-hidden="true" className="size-4 shrink-0" />
+                {t('auth.mockTitle')}
+              </p>
+            ) : null}
+          </div>
+        </aside>
+
+        <main
+          ref={mainRef}
+          id={MAIN_CONTENT_ID}
+          tabIndex={-1}
+          className="mx-auto w-full max-w-6xl min-w-0 flex-1 px-4 py-6 focus:outline-none sm:px-6 sm:py-8 lg:px-10"
+        >
+          <LiveStatusNotice />
+          <Outlet />
+        </main>
+      </div>
 
       {/* Scroll to the top on navigation; restore the position on back/forward. */}
       <ScrollRestoration />
