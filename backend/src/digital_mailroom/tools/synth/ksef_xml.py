@@ -16,8 +16,8 @@ from typing import Any, Final
 
 from lxml import etree
 
+from digital_mailroom.domain.types.invoice import Invoice, Party, RateTotal
 from digital_mailroom.extraction.ksef import FA3_NAMESPACE, FA3_SCHEMA_VERSION
-from digital_mailroom.tools.synth.records import InvoiceRecord, Party, RateTotal
 
 SYSTEM_INFO: Final = "Digital-Mailroom synth"
 XML_DECLARATION: Final = b'<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -68,7 +68,7 @@ def _day(value: date) -> str:
     return value.isoformat()
 
 
-def _header(root: _Element, record: InvoiceRecord) -> None:
+def _header(root: _Element, record: Invoice) -> None:
     header = _sub(root, "Naglowek")
     _sub(
         header,
@@ -91,7 +91,7 @@ def _party_identity(parent: _Element, party: Party) -> None:
     _sub(address, "AdresL2", party.address_line2)
 
 
-def _parties(root: _Element, record: InvoiceRecord) -> None:
+def _parties(root: _Element, record: Invoice) -> None:
     _party_identity(_sub(root, "Podmiot1"), record.seller)
     buyer = _sub(root, "Podmiot2")
     _party_identity(buyer, record.buyer)
@@ -117,7 +117,7 @@ def _rate_totals(fa: _Element, totals: tuple[RateTotal, ...]) -> None:
             _sub(fa, vat_field, _number(total.vat))
 
 
-def _annotations(fa: _Element, record: InvoiceRecord) -> None:
+def _annotations(fa: _Element, record: Invoice) -> None:
     notes = _sub(fa, "Adnotacje")
     for flag in ("P_16", "P_17", "P_18", "P_18A"):
         _sub(notes, flag, _NO)
@@ -132,7 +132,7 @@ def _annotations(fa: _Element, record: InvoiceRecord) -> None:
     _sub(_sub(notes, "PMarzy"), "P_PMarzyN", _MARKER)
 
 
-def _lines(fa: _Element, record: InvoiceRecord) -> None:
+def _lines(fa: _Element, record: Invoice) -> None:
     for line in record.lines:
         row = _sub(fa, "FaWiersz")
         _sub(row, "NrWierszaFa", str(line.position))
@@ -144,7 +144,7 @@ def _lines(fa: _Element, record: InvoiceRecord) -> None:
         _sub(row, "P_12", line.vat_rate.value)
 
 
-def _payment(fa: _Element, record: InvoiceRecord) -> None:
+def _payment(fa: _Element, record: Invoice) -> None:
     payment = record.payment
     block = _sub(fa, "Platnosc")
     _sub(_sub(block, "TerminPlatnosci"), "Termin", _day(payment.due_date))
@@ -153,7 +153,7 @@ def _payment(fa: _Element, record: InvoiceRecord) -> None:
         _sub(_sub(block, "RachunekBankowy"), "NrRB", payment.bank_account)
 
 
-def _invoice_body(root: _Element, record: InvoiceRecord) -> None:
+def _invoice_body(root: _Element, record: Invoice) -> None:
     fa = _sub(root, "Fa")
     _sub(fa, "KodWaluty", record.currency)
     _sub(fa, "P_1", _day(record.issue_date))
@@ -169,8 +169,12 @@ def _invoice_body(root: _Element, record: InvoiceRecord) -> None:
     _payment(fa, record)
 
 
-def render_ksef_xml(record: InvoiceRecord) -> bytes:
-    """The record as a UTF-8 FA(3) document (default namespace, XSD element order)."""
+def render_ksef_xml(record: Invoice) -> bytes:
+    """The invoice as a UTF-8 FA(3) document (default namespace, XSD element order).
+
+    Takes any `Invoice` (usually an `InvoiceRecord`); it prints the values as they are and
+    does not check that they add up.
+    """
     root = etree.Element(f"{{{FA3_NAMESPACE}}}Faktura", nsmap={None: FA3_NAMESPACE})
     _header(root, record)
     _parties(root, record)

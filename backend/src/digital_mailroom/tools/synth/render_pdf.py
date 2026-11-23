@@ -22,8 +22,8 @@ from markupsafe import Markup, escape
 
 from digital_mailroom.domain.rules.bank_account import format_nrb
 from digital_mailroom.domain.rules.nip import format_nip
+from digital_mailroom.domain.types.invoice import Invoice, PaymentForm, RateTotal, VatRate
 from digital_mailroom.tools.synth.catalogue import LEGAL_FORMS
-from digital_mailroom.tools.synth.records import InvoiceRecord, PaymentForm, RateTotal, VatRate
 
 PDF_LAYOUTS: Final[tuple[str, ...]] = ("basic",)
 
@@ -245,7 +245,7 @@ def _environment() -> Environment:
     return env
 
 
-def render_invoice_html(record: InvoiceRecord, layout: str = "basic") -> str:
+def render_invoice_html(record: Invoice, layout: str = "basic") -> str:
     """The HTML the PDF is laid out from (useful for debugging a layout)."""
     if layout not in PDF_LAYOUTS:
         raise ValueError(f"unknown PDF layout {layout!r}; valid layouts: {', '.join(PDF_LAYOUTS)}")
@@ -253,7 +253,7 @@ def render_invoice_html(record: InvoiceRecord, layout: str = "basic") -> str:
     return template.render(record=record)
 
 
-def render_invoice_pdf(record: InvoiceRecord, layout: str = "basic") -> bytes:
+def render_invoice_pdf(record: Invoice, layout: str = "basic") -> bytes:
     """A4 PDF of the invoice in the given layout (one page for up to 6 lines)."""
     return _html_to_pdf(render_invoice_html(record, layout))
 

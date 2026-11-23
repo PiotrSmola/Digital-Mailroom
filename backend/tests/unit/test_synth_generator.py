@@ -15,6 +15,7 @@ from digital_mailroom.domain.rules.bank_account import is_valid_nrb
 from digital_mailroom.domain.rules.nip import is_valid_nip
 from digital_mailroom.tools.synth.records import (
     DEFAULT_SEED,
+    MPP_THRESHOLD,
     REFERENCE_DATE,
     InvoiceRecord,
     PaymentForm,
@@ -22,6 +23,8 @@ from digital_mailroom.tools.synth.records import (
     generate_invoice_records,
     organization_party,
     record_to_json,
+    sibling_numbers,
+    with_number,
 )
 
 _SAMPLE = 400
@@ -165,7 +168,8 @@ def test_identifiers_and_payment(sample: list[InvoiceRecord]) -> None:
 
 def test_all_vat_rates_and_exemption_appear(sample: list[InvoiceRecord]) -> None:
     seen = {line.vat_rate for record in sample for line in record.lines}
-    assert seen == set(VatRate)
+    # `0 KR` is supported by the model and the renderers but not generated.
+    assert seen == set(VatRate) - {VatRate.RATE_0}
     exempt = [r for r in sample if r.has_exempt_lines]
     plain = [r for r in sample if not r.has_exempt_lines]
     assert exempt
@@ -221,3 +225,44 @@ def test_text_is_canonical(sample: list[InvoiceRecord]) -> None:
             assert line.quantity == line.quantity.normalize() or line.quantity == int(line.quantity)
             assert str(line.net_value).count(".") == 1
             assert len(str(line.net_value).split(".")[1]) == 2
+
+
+def test_invoices_with_annex_15_goods_stay_within_the_split_payment_threshold() -> None:
+    laptop = "Laptop"
+    capped = 0
+    for seed in (1, 2, 3, 42, DEFAULT_SEED):
+        for record in generate_invoice_records(seed=seed, count=300):
+            if any(line.name.startswith(laptop) for line in record.lines):
+                capped += 1
+                assert record.total_gross <= MPP_THRESHOLD == Decimal("15000.00")
+    assert capped > 20  # laptops really occur
+
+
+def test_sibling_numbers_continue_the_running_number_in_the_same_style() -> None:
+    base = generate_invoice_records(seed=1, count=1)[0]
+    cases = {
+        "FV/12/11/2026": ("FV/12/11/2026", "FV/13/11/2026", "FV/14/11/2026"),
+        "2026/11/0099": ("2026/11/0099", "2026/11/0100", "2026/11/0101"),
+        "F-00007/2026": ("F-00007/2026", "F-00008/2026", "F-00009/2026"),
+        "FV 9/2026": ("FV 9/2026", "FV 10/2026", "FV 11/2026"),
+        "999/11/26": ("999/11/26", "1000/11/26", "1001/11/26"),
+        "FS/2026/000123": ("FS/2026/000123", "FS/2026/000124", "FS/2026/000125"),
+        "ABC 1": ("ABC 1", "ABC 1-2", "ABC 1-3"),  # no catalogue style: suffix
+    }
+    record = base.model_copy(update={"issue_date": date(2026, 11, 3)})
+    for number, expected in cases.items():
+        assert sibling_numbers(record.model_copy(update={"number": number}), 3) == expected
+    assert sibling_numbers(record, 1) == (record.number,)
+    with pytest.raises(ValueError, match="at least 1"):
+        sibling_numbers(record, 0)
+
+
+def test_sibling_numbers_of_generated_records_are_distinct_and_valid() -> None:
+    for record in generate_invoice_records(seed=11, count=100):
+        numbers = sibling_numbers(record, 3)
+        assert numbers[0] == record.number
+        assert len(set(numbers)) == 3
+        for number in numbers:
+            assert with_number(record, number).number == number
+        # generated numbers always follow a catalogue style, never the suffix fallback
+        assert not numbers[1].startswith(record.number + "-")
