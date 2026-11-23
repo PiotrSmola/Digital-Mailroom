@@ -10,7 +10,8 @@ Optional values that are None leave their row out: place of issue, second addres
 payment form, due date, bank account, exemption basis, and the whole payment block when
 the invoice states no payment detail. A line without unit, quantity or unit price prints a
 dash in that cell. A paid invoice prints "Zapłacono: <payment date>" instead of the due
-date, and "Razem brutto" with "Do zapłaty: 0,00 PLN" instead of "Razem do zapłaty". Every
+date, and "Razem brutto", its "Słownie" and then "Do zapłaty: 0,00 PLN" instead of "Razem
+do zapłaty" and its "Słownie" (the amount in words always follows the gross). Every
 filter takes None (the text filters print a dash, the formatting ones hand it on to
 `finalize`), so a None that reaches the output prints as a dash, never as "None" and
 never as an error.

@@ -307,9 +307,22 @@ def test_paid_invoice_shows_the_payment_date_and_nothing_due(base: InvoiceRecord
         assert "Forma płatności" in output
     assert "<th>Zapłacono:</th><td" in html
     assert "Zapłacono: 20.11.2026" in text
-    assert f"Razem brutto: {gross} PLN" in text
-    assert "Do zapłaty: 0,00 PLN" in text
-    assert "Słownie:" in text
+    # "Słownie" spells the gross, so it directly follows "Razem brutto"; nothing is due.
+    words = render_pdf.amount_in_words(base.total_gross)
+    assert f"Razem brutto: {gross} PLN Słownie: {words} Do zapłaty: 0,00 PLN" in text
+    assert text.count("Słownie:") == 1
+    assert html.index("Razem brutto:") < html.index("Słownie:") < html.index("Do zapłaty:")
+
+
+def test_unpaid_invoice_spells_the_amount_due_right_after_it(base: InvoiceRecord) -> None:
+    html, text = _rendered(base)
+    gross = render_pdf.format_amount(base.total_gross)
+    words = render_pdf.amount_in_words(base.total_gross)
+    assert f"Razem do zapłaty: {gross} PLN Słownie: {words}" in text
+    assert text.count("Słownie:") == 1
+    for output in (html, text):
+        assert "Razem brutto" not in output
+        assert "Do zapłaty: 0,00" not in output
 
 
 def test_invoice_without_payment_details_has_no_payment_block(base: InvoiceRecord) -> None:
