@@ -52,9 +52,10 @@ async def handle(ctx: StageContext, document: DocumentSnapshot) -> StageResult: 
 The result types validate themselves in `__post_init__`: codes (`code`, `kind`,
 `error_code`) are snake_case, at most 64 characters; `params`, `extracted` and `final`
 hold only JSON values (`check_json`: Decimals and dates already strings, finite floats,
-string keys); no text contains NUL (`\x00`). A violation raises `ValueError` in the
-handler, i.e. retried and then FAILED, never an endless loop. Exception:
-`DocumentUpdates.source_text` may contain NUL; the runner strips it.
+string keys); no text contains NUL (`\x00`) or a lone surrogate (not valid UTF-8, the
+driver cannot encode it). A violation raises `ValueError` in the handler, i.e. retried
+and then FAILED, never an endless loop. Exception: `DocumentUpdates.source_text` may
+contain NUL; the runner strips it.
 
 Handlers:
 
@@ -62,11 +63,17 @@ Handlers:
 - read the file with `document.file_path(ctx.data_dir)`, never with a path of their own;
 - use `ctx.lookups` for the read-only queries they need (the invoice duplicate check);
 - may raise: the runner treats any exception as `Retry(UNEXPECTED_ERROR, repr(exc))`;
-- run blocking or CPU-heavy work (PDF parsing, images, OCR) via `asyncio.to_thread`:
-  handlers share the worker's event loop;
-- finish within the stage timeout (`runner.DEFAULT_STAGE_TIMEOUTS`: text 120 s,
-  classify 300 s, extract 600 s, validate 60 s), or the runner cancels them and
-  records `Retry(STAGE_TIMEOUT)`;
+- run blocking or CPU-heavy work via `asyncio.to_thread`: handlers share the worker's
+  event loop. Native code that may hang, crash or is not thread-safe (pdfium; Tesseract
+  in stage 3) runs in a child process instead, `pipeline.isolation.run_isolated(fn,
+  *args, timeout=...)`, which kills the child on its timeout or when the handler is
+  cancelled (a thread cannot be stopped, and a lock it held would block every later
+  call);
+- finish within the stage timeout (settings `STAGE_TIMEOUT_<STAGE>`, read by
+  `runner.configured_stage_timeouts`: text 120 s, classify 300 s, extract 600 s,
+  validate 60 s, export 120 s), or the runner cancels them and records
+  `Retry(STAGE_TIMEOUT)`. A worker's Docker `stop_grace_period` exceeds the longest
+  timeout of its stages (worker-llm: 630 s for extract's 600 s);
 - do not emit events: the runner emits `document.status_changed` for every status change;
 - record a `model` name (`fake`, the LM Studio model id) when they called a model.
 
@@ -74,7 +81,7 @@ What each stage sets:
 
 | Stage | Input | Success | Sets |
 |---|---|---|---|
-| text | RECEIVED | TEXT_READY | `content_kind`, `source_text` (none for XML and plain images in stage 2: Tesseract is stage 3) |
+| text | RECEIVED | TEXT_READY | `content_kind` (from the `content_type` intake stored; bytes that contradict it are `corrupt_file`), `source_text` (none for XML and plain images in stage 2: Tesseract is stage 3) |
 | classify | TEXT_READY | CLASSIFIED, or NEEDS_REVIEW for `unknown` | `doc_type`, `department` (invoice -> `accounting`) |
 | extract | CLASSIFIED | EXTRACTED, or NEEDS_REVIEW (`unsupported_variant`, `fake_provider_unknown_file`, `no_extractor_for_type`) | `extracted` (JSON of `Invoice`, amounts as strings) |
 | validate | EXTRACTED | APPROVED (all rules passed, no `uncertain` field) or NEEDS_REVIEW | `final` = `extracted` when APPROVED; findings with field states |
@@ -129,13 +136,18 @@ For each delivery on `q.<stage>`:
      stage_routing_key(stage), payload=message, headers={"x-error-code": code})`.
    - The guarded `UPDATE` matching zero rows means another delivery won: roll back,
      ack, nothing else.
-6. Ack only after the commit. If the transaction fails, the error decides:
-   - the database refused the data (`DataError`, `IntegrityError`, a value that could
-     not be bound): a handler bug; record `Fail(INVALID_STAGE_RESULT)` in a fresh
-     transaction (FAILED, `failed_stage`) and ack, so it cannot loop;
-   - anything else (connection lost, database down): nothing was written; wait (1 s,
-     doubling per consecutive error up to 30 s), then nack with `requeue=True`. The
-     status and version guard makes the redelivery safe.
+6. Ack only after the commit. If the transaction fails, the cause decides (classified
+   by what is behind SQLAlchemy's wrapper: asyncpg reports most data errors as a plain
+   `DBAPIError`):
+   - a connection problem (`runner.is_connection_error`: refused, reset or closed
+     connection, timeout, SQLSTATE class 08, 40, 53, 55, 57 or 58): nothing was
+     written; wait (1 s, doubling per consecutive error up to 30 s), then nack with
+     `requeue=True`. The status and version guard makes the redelivery safe;
+   - anything else, above all data the database or the driver refuses
+     (`runner.is_data_error`: SQLSTATE class 22 or 23, a value the driver cannot
+     encode such as a lone surrogate, a value that could not be bound): the same write
+     would fail again; record `Fail(INVALID_STAGE_RESULT)` in a fresh transaction
+     (FAILED, `failed_stage`) and ack, so it cannot loop.
 
 Versions: every writer of a stage message sets `StageMessage.version` to the version its
 own write gave the document: intake 1, the runner `seen + 1` (Advance and Retry), the

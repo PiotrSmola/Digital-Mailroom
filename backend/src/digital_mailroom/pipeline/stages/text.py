@@ -1,18 +1,32 @@
 """Stage `text`: what kind of file this is, and its text (RECEIVED -> TEXT_READY).
 
-The kind comes from the bytes, not from the name a sender gave the file:
+The kind follows the content type intake decided from the file's bytes and stored on the
+document (`documents.content_type`, see `intake.filetypes`); the bytes are checked again
+for consistency, and a file that does not match its stored type is `corrupt_file`:
 
-- `%PDF-` -> the text layer (pypdfium2). With at least `MIN_PDF_TEXT_CHARS` printable
-  characters it is `text`; with fewer it is a scan in a PDF: `image` (its pages are
-  rendered and read by OCR in stage 3), keeping whatever text there is;
-- JPEG / PNG signatures -> `image`, no text before OCR (stage 3);
-- an `.eml` file (by extension or `message/rfc822`) -> `email`: the main headers and the
-  plain-text body (HTML stripped when there is no plain part), charsets decoded;
-- XML whose root is a KSeF `Faktura` -> `xml`, no source text: the extractor reads the XML
-  itself. Other XML is an unsupported file; malformed XML or XML with a DOCTYPE is corrupt.
+- `application/pdf` (must start with `%PDF-`) -> the text layer (pdfium). With at least
+  `MIN_PDF_TEXT_CHARS` printable characters it is `text`; with fewer it is a scan in a
+  PDF: `image` (its pages are rendered and read by OCR in stage 3), keeping whatever text
+  there is;
+- `image/jpeg`, `image/png` (with their signatures) -> `image`, no text before OCR
+  (stage 3);
+- `message/rfc822` -> `email`: the main headers and the plain-text body (HTML stripped
+  when there is no plain part), charsets decoded;
+- `application/xml` whose root is a KSeF `Faktura` -> `xml`, no source text: the
+  extractor reads the XML itself. Other XML is an unsupported file; malformed XML or XML
+  with a DOCTYPE is corrupt.
 
-Anything else fails at once (`unsupported_file_type`), as does a file that breaks its own
-format (`corrupt_file`).
+Any other content type fails at once (`unsupported_file_type`), as does a file that
+breaks its own format (`corrupt_file`).
+
+pdfium runs in a child process per file (`pipeline.isolation.run_isolated`): it is not
+thread-safe, and a call stuck in native code cannot be cancelled in a thread, so the
+child is killed after `PDF_TIMEOUT_SECONDS` (or when the stage timeout cancels the
+handler) and the next file starts clean. A PDF pdfium refuses, on opening or on any page,
+is `corrupt_file` (not retried); a timeout is `stage_timeout` and a crashed reader
+`unexpected_error` (both retried, then FAILED). Text is cleaned (`clean_text`): no
+control characters, and a lone surrogate (a broken text layer, undecodable e-mail bytes)
+becomes U+FFFD, so the source text is always valid UTF-8.
 """
 
 import asyncio
@@ -20,9 +34,7 @@ import email.parser
 import email.policy
 import html.parser
 import re
-import threading
 from email.message import EmailMessage
-from pathlib import PurePosixPath
 from typing import Final
 
 import pypdfium2
@@ -32,6 +44,8 @@ from digital_mailroom.domain.status import DocumentStatus
 from digital_mailroom.extraction.ksef import parse_fa3
 from digital_mailroom.extraction.ksef.variants import INVOICE_ROOT, local_name
 from digital_mailroom.pipeline.contracts import (
+    STAGE_TIMEOUT,
+    UNEXPECTED_ERROR,
     Advance,
     DocumentSnapshot,
     DocumentUpdates,
@@ -40,34 +54,42 @@ from digital_mailroom.pipeline.contracts import (
     StageContext,
     StageResult,
 )
+from digital_mailroom.pipeline.isolation import IsolatedCrash, IsolatedTimeout, run_isolated
 from digital_mailroom.pipeline.stages.codes import (
     CORRUPT_FILE,
     FILE_NOT_FOUND,
     UNSUPPORTED_FILE_TYPE,
 )
 
+# Content types intake stores (`intake.filetypes`) and the signatures the files start with.
+PDF_CONTENT_TYPE: Final = "application/pdf"
+JPEG_CONTENT_TYPE: Final = "image/jpeg"
+PNG_CONTENT_TYPE: Final = "image/png"
+XML_CONTENT_TYPE: Final = "application/xml"
+EML_CONTENT_TYPE: Final = "message/rfc822"
 PDF_MAGIC: Final = b"%PDF-"
-# PDF readers accept the header anywhere in the first kilobyte.
-PDF_MAGIC_WINDOW: Final = 1024
 JPEG_MAGIC: Final = b"\xff\xd8\xff"
 PNG_MAGIC: Final = b"\x89PNG\r\n\x1a\n"
+IMAGE_MAGIC: Final = {JPEG_CONTENT_TYPE: JPEG_MAGIC, PNG_CONTENT_TYPE: PNG_MAGIC}
 UTF8_BOM: Final = b"\xef\xbb\xbf"
 UTF16_BOMS: Final = (b"\xff\xfe", b"\xfe\xff")
-EML_EXTENSION: Final = ".eml"
-EML_CONTENT_TYPE: Final = "message/rfc822"
 # A PDF with fewer non-whitespace characters than this in its text layer is a scan.
 MIN_PDF_TEXT_CHARS: Final = 50
 # Text is read from at most this many pages (an invoice has one or two).
 MAX_PDF_TEXT_PAGES: Final = 50
+# Longest reading one PDF may take (in its child process) before the child is killed;
+# well under the text stage timeout, so the handler reports it itself.
+PDF_TIMEOUT_SECONDS: Final = 60.0
 # E-mail headers kept in the source text, in this order.
 EMAIL_HEADERS: Final = ("From", "To", "Cc", "Date", "Subject")
 
-# pdfium is not thread-safe: one call at a time per process (worker-io runs handlers
-# concurrently, each in a thread).
-_PDFIUM_LOCK: Final = threading.Lock()
 # Control characters PostgreSQL text cannot hold (NUL) or that carry no text; tab and
 # newline stay.
 _CONTROL: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# Any code point in the surrogate range is a lone surrogate in a Python string.
+_SURROGATE: Final = re.compile("[\ud800-\udfff]")
+# pdfium marks a soft hyphen at a line break with U+FFFE.
+_PDFIUM_SOFT_HYPHEN: Final = "￾"
 
 
 class _FileProblem(Exception):
@@ -77,35 +99,45 @@ class _FileProblem(Exception):
 
 
 def clean_text(text: str) -> str:
-    """Line ends as `\\n`, pdfium's soft hyphen (U+FFFE) as `-`, no control characters."""
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("￾", "-")
+    """Line ends as `\\n`, pdfium's soft hyphen (U+FFFE) as `-`, no control characters,
+    lone surrogates as U+FFFD (so the text is valid UTF-8)."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace(_PDFIUM_SOFT_HYPHEN, "-")
+    text = _SURROGATE.sub("�", text)
     return _CONTROL.sub("", text).strip()
 
 
 # ---------------------------------------------------------------------------- PDF
 
 
-def pdf_text(data: bytes) -> str:
+def pdf_text(data: bytes) -> tuple[str, str]:
     """The text layer of every page (up to `MAX_PDF_TEXT_PAGES`), pages separated by a
-    blank line. Raises `_FileProblem(corrupt_file)` for a PDF pdfium cannot open."""
-    with _PDFIUM_LOCK:
-        try:
-            document = pypdfium2.PdfDocument(data)
-        except pypdfium2.PdfiumError as error:
-            raise _FileProblem(CORRUPT_FILE, f"PDF cannot be opened: {error}") from None
-        try:
-            pages: list[str] = []
-            for index in range(min(len(document), MAX_PDF_TEXT_PAGES)):
-                page = document[index]
+    blank line, as `("text", text)`; or `("corrupt", reason)` when pdfium refuses the
+    file or one of its pages.
+
+    Runs in a child process (`run_isolated`): it returns its expected failure instead of
+    raising one (exceptions with their own constructor do not survive pickling).
+    """
+    try:
+        document = pypdfium2.PdfDocument(data)
+    except pypdfium2.PdfiumError as error:
+        return "corrupt", f"PDF cannot be opened: {error}"
+    pages: list[str] = []
+    try:
+        for index in range(min(len(document), MAX_PDF_TEXT_PAGES)):
+            page = document[index]
+            try:
                 textpage = page.get_textpage()
                 try:
                     pages.append(str(textpage.get_text_range()))
                 finally:
                     textpage.close()
-                    page.close()
-            return "\n\n".join(pages)
-        finally:
-            document.close()
+            finally:
+                page.close()
+    except pypdfium2.PdfiumError as error:
+        return "corrupt", f"PDF page {len(pages) + 1} cannot be read: {error}"
+    finally:
+        document.close()
+    return "text", "\n\n".join(pages)
 
 
 def _printable_count(text: str) -> int:
@@ -199,50 +231,72 @@ def _check_ksef_xml(data: bytes) -> None:
 # --------------------------------------------------------------------------- stage
 
 
-def _is_email(document: DocumentSnapshot) -> bool:
-    suffix = PurePosixPath(document.stored_path).suffix.lower()
-    original = PurePosixPath(document.original_filename).suffix.lower()
-    content_type = document.content_type.split(";", 1)[0].strip().lower()
-    return EML_EXTENSION in (suffix, original) or content_type == EML_CONTENT_TYPE
+def media_type(content_type: str) -> str:
+    """`content_type` without parameters, in lower case."""
+    return content_type.split(";", 1)[0].strip().lower()
 
 
-def read_content(data: bytes, document: DocumentSnapshot) -> tuple[ContentKind, str | None]:
-    """The content kind and the source text (None when there is none) of a file.
+def read_content(data: bytes, content_type: str) -> tuple[ContentKind, str | None]:
+    """The content kind and the source text (None when there is none) of a file that is
+    not a PDF, stored as `content_type`.
 
-    Blocking (pdfium, lxml): call it in a worker thread. Raises `_FileProblem`.
+    Blocking (lxml, e-mail parsing): call it in a worker thread. Raises `_FileProblem`.
     """
-    if PDF_MAGIC in data[:PDF_MAGIC_WINDOW]:
-        text = clean_text(pdf_text(data))
-        kind = (
-            ContentKind.TEXT if _printable_count(text) >= MIN_PDF_TEXT_CHARS else ContentKind.IMAGE
-        )
-        return kind, text or None
-    if data.startswith((JPEG_MAGIC, PNG_MAGIC)):
+    stored = media_type(content_type)
+    if stored in IMAGE_MAGIC:
+        if not data.startswith(IMAGE_MAGIC[stored]):
+            raise _FileProblem(CORRUPT_FILE, f"stored as {stored} but the bytes are not one")
         return ContentKind.IMAGE, None
-    if _is_email(document):
+    if stored == EML_CONTENT_TYPE:
         return ContentKind.EMAIL, clean_text(email_text(data)) or None
-    if _looks_like_xml(data):
+    if stored == XML_CONTENT_TYPE:
+        if not _looks_like_xml(data):
+            raise _FileProblem(CORRUPT_FILE, f"stored as {stored} but the bytes are not XML")
         _check_ksef_xml(data)
         return ContentKind.XML, None
     raise _FileProblem(
         UNSUPPORTED_FILE_TYPE,
-        f"unsupported file type ({document.content_type or 'unknown content type'}): "
+        f"unsupported file type ({content_type or 'unknown content type'}): "
         "expected PDF, JPEG, PNG, .eml or KSeF XML",
     )
 
 
+def _text_ready(kind: ContentKind, text: str | None) -> Advance:
+    return Advance(
+        DocumentStatus.TEXT_READY,
+        updates=DocumentUpdates(content_kind=kind, source_text=text),
+    )
+
+
 class TextStage:
+    def __init__(self, *, pdf_timeout: float = PDF_TIMEOUT_SECONDS) -> None:
+        self._pdf_timeout = pdf_timeout
+
     async def __call__(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult:
         path = document.file_path(ctx.data_dir)
         try:
             data = await asyncio.to_thread(path.read_bytes)
         except FileNotFoundError:
             return Retry(FILE_NOT_FOUND, f"stored file not found: {document.stored_path}")
+        if media_type(document.content_type) == PDF_CONTENT_TYPE:
+            return await self._pdf(data)
         try:
-            kind, text = await asyncio.to_thread(read_content, data, document)
+            kind, text = await asyncio.to_thread(read_content, data, document.content_type)
         except _FileProblem as problem:
             return Fail(problem.code, str(problem))
-        return Advance(
-            DocumentStatus.TEXT_READY,
-            updates=DocumentUpdates(content_kind=kind, source_text=text),
-        )
+        return _text_ready(kind, text)
+
+    async def _pdf(self, data: bytes) -> StageResult:
+        if not data.startswith(PDF_MAGIC):
+            return Fail(CORRUPT_FILE, "stored as application/pdf but does not start with %PDF-")
+        try:
+            outcome, value = await run_isolated(pdf_text, data, time_limit=self._pdf_timeout)
+        except IsolatedTimeout:
+            return Retry(STAGE_TIMEOUT, f"reading the PDF took longer than {self._pdf_timeout:g} s")
+        except IsolatedCrash as error:
+            return Retry(UNEXPECTED_ERROR, clean_text(f"the PDF reader failed: {error}"))
+        if outcome != "text":
+            return Fail(CORRUPT_FILE, clean_text(value))
+        text = clean_text(value)
+        enough = _printable_count(text) >= MIN_PDF_TEXT_CHARS
+        return _text_ready(ContentKind.TEXT if enough else ContentKind.IMAGE, text or None)

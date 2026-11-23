@@ -10,12 +10,15 @@ findings of validate.
 import dataclasses
 import hashlib
 import json
+import re
+import time
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import pypdfium2
 import pytest
 from pydantic import SecretStr
 
@@ -28,6 +31,8 @@ from digital_mailroom.pipeline.contracts import (
     FAKE_PROVIDER_UNKNOWN_FILE,
     FIELD_STATE,
     NO_EXTRACTOR_FOR_TYPE,
+    STAGE_TIMEOUT,
+    UNEXPECTED_ERROR,
     UNSUPPORTED_VARIANT,
     Advance,
     DocumentSnapshot,
@@ -38,7 +43,9 @@ from digital_mailroom.pipeline.contracts import (
     StageResult,
     stored_path_for,
 )
+from digital_mailroom.pipeline.isolation import IsolatedCrash, IsolatedTimeout, run_isolated
 from digital_mailroom.pipeline.stages import build_handlers
+from digital_mailroom.pipeline.stages import text as text_stage
 from digital_mailroom.pipeline.stages.codes import (
     CORRUPT_FILE,
     FILE_NOT_FOUND,
@@ -46,6 +53,7 @@ from digital_mailroom.pipeline.stages.codes import (
     LLM_PROVIDER_NOT_CONFIGURED,
     UNSUPPORTED_FILE_TYPE,
 )
+from digital_mailroom.pipeline.stages.text import clean_text, pdf_text
 
 OFFICIAL_DIR = Path(__file__).parents[1] / "fixtures/ksef/official"
 EXAMPLES = Path(__file__).resolve().parents[3] / "datasets" / "examples"
@@ -53,12 +61,12 @@ REFERENCE = date(2026, 11, 23)
 
 # Official samples: the extracted ones (in scope) and the reason of every other one (the
 # full table with the reasons is in test_ksef_extractor.py).
-IN_SCOPE = (1, 9, 24, 25, 26)
+IN_SCOPE = (1, 9, 24, 25)
 OFFICIAL_REASONS: dict[int, str | None] = {
     number: None if number in IN_SCOPE else reason
     for number, reason in {
         **dict.fromkeys((2, 3, 5, 6, 7, 11, 12, 13, 18), "correction"),
-        4: "discount",
+        **dict.fromkeys((4, 26), "settlement_adjustment"),
         **dict.fromkeys((8, 19), "margin_scheme"),
         10: "advance",
         **dict.fromkeys((14, 17), "settlement"),
@@ -100,14 +108,28 @@ def make_settings(data_dir: Path, examples_dir: Path, provider: LlmProvider = "f
     )
 
 
+# The content type intake stores for each extension it gives a file.
+CONTENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".xml": "application/xml",
+    ".eml": "message/rfc822",
+}
+
+
 def store(
     data_dir: Path,
     data: bytes,
     extension: str,
     *,
-    content_type: str = "application/octet-stream",
+    content_type: str | None = None,
     reference_date: date = REFERENCE,
 ) -> DocumentSnapshot:
+    """The file stored as intake would; the content type follows the extension unless
+    given (unknown extensions: `application/octet-stream`)."""
+    if content_type is None:
+        content_type = CONTENT_TYPES.get(extension, "application/octet-stream")
     sha = hashlib.sha256(data).hexdigest()
     stored = stored_path_for(sha, extension)
     target = data_dir / stored
@@ -421,6 +443,13 @@ async def test_html_only_email_is_read_as_text(pipeline: Pipeline, tmp_path: Pat
         (b"<Faktura><unclosed></Faktura>", ".xml", CORRUPT_FILE),
         (b'<!DOCTYPE Faktura [<!ENTITY e "x">]><Faktura>&e;</Faktura>', ".xml", CORRUPT_FILE),
         (b"%PDF-1.4\nthis is not a pdf", ".pdf", CORRUPT_FILE),
+        # The bytes contradict the content type intake stored.
+        (b"junk before %PDF-1.4\n", ".pdf", CORRUPT_FILE),
+        (b"%PDF-1.4\n", ".jpg", CORRUPT_FILE),
+        (b"\xff\xd8\xff\xe0rest", ".png", CORRUPT_FILE),
+        (b"plain words", ".xml", CORRUPT_FILE),
+        # Never decided by the bytes alone: XML stored under another type is unsupported.
+        (b"<?xml version='1.0'?><Faktura/>", ".bin", UNSUPPORTED_FILE_TYPE),
     ],
 )
 async def test_text_stage_fails_on_bad_files(
@@ -429,6 +458,64 @@ async def test_text_stage_fails_on_bad_files(
     result = await pipeline.run(Stage.TEXT, store(tmp_path / "data", data, extension))
     assert isinstance(result, Fail)
     assert result.error_code == code
+
+
+async def test_the_stored_content_type_decides_the_kind(pipeline: Pipeline, tmp_path: Path) -> None:
+    pdf = make_pdf(["Faktura VAT nr 7/2026 " * 4])
+    document = store(tmp_path / "data", pdf, ".bin", content_type="Application/PDF; x=1")
+    result = await pipeline.run(Stage.TEXT, document)
+    assert isinstance(result, Advance)
+    assert result.updates.content_kind is ContentKind.TEXT
+    assert result.updates.source_text is not None and "7/2026" in result.updates.source_text
+
+
+async def test_a_pdf_page_pdfium_refuses_is_a_corrupt_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(self: object) -> None:
+        raise pypdfium2.PdfiumError("Failed to load text page.")
+
+    monkeypatch.setattr(pypdfium2.PdfPage, "get_textpage", refuse)
+    # In process here (the monkeypatch does not reach a child process).
+    outcome, reason = pdf_text(make_pdf(["x"]))
+    assert outcome == "corrupt"
+    assert reason.startswith("PDF page 1 cannot be read")
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [(IsolatedTimeout("slow"), STAGE_TIMEOUT), (IsolatedCrash("died"), UNEXPECTED_ERROR)],
+)
+async def test_a_stuck_or_crashed_pdf_reader_is_retried(
+    pipeline: Pipeline,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    code: str,
+) -> None:
+    async def failing(*args: object, time_limit: float) -> object:
+        raise error
+
+    monkeypatch.setattr(text_stage, "run_isolated", failing)
+    result = await pipeline.run(Stage.TEXT, store(tmp_path / "data", make_pdf(["x"]), ".pdf"))
+    assert isinstance(result, Retry)
+    assert result.error_code == code
+
+
+async def test_a_pdf_that_hangs_does_not_block_the_next_one(
+    pipeline: Pipeline, tmp_path: Path
+) -> None:
+    """The reader of a stuck file is killed; the next PDF is read as usual."""
+    with pytest.raises(IsolatedTimeout):
+        await run_isolated(time.sleep, 30, time_limit=0.5)
+    pdf = make_pdf(["Faktura VAT nr 8/2026 " * 4])
+    result = await pipeline.run(Stage.TEXT, store(tmp_path / "data", pdf, ".pdf"))
+    assert isinstance(result, Advance)
+    assert result.updates.content_kind is ContentKind.TEXT
+
+
+def test_clean_text_replaces_lone_surrogates() -> None:
+    assert clean_text("a\udcffb\ud800\r\nc\x00") == "a�b�\nc"
 
 
 async def test_missing_file_is_retried(pipeline: Pipeline, tmp_path: Path) -> None:
@@ -494,8 +581,10 @@ async def test_validate_refuses_data_that_is_not_an_invoice(
 
 
 async def test_our_official_sample_is_approved(pipeline: Pipeline, tmp_path: Path) -> None:
-    """Sample 26 with the organisation as buyer: every rule passes, every field confirmed."""
-    xml = (OFFICIAL_DIR / "FA_3_Przyklad_26.xml").read_bytes()
+    """Sample 26 with the organisation as buyer and without its deposit settlement
+    (`Rozliczenie`, an unsupported variant): every rule passes, every field confirmed."""
+    sample = (OFFICIAL_DIR / "FA_3_Przyklad_26.xml").read_bytes()
+    xml = re.sub(rb"<Rozliczenie>.*</Rozliczenie>", b"", sample)
     xml = xml.replace(b"<NIP>2222222222</NIP>", f"<NIP>{ORGANIZATION_NIP}</NIP>".encode())
     document, results = await pipeline.until_stop(store(tmp_path / "data", xml, ".xml"))
     assert document.status is DocumentStatus.APPROVED
