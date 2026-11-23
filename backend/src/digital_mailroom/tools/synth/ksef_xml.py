@@ -2,13 +2,22 @@
 
 The output follows the FA(3) reference bundle (FIELD_MAP.md): a plain domestic VAT
 invoice in PLN, elements in XSD order, `Podmiot2/JST` and `GV` = 2, the full `Adnotacje`
-block and a bank-transfer `Platnosc`. Every value is printed from the record; nothing is
-computed here.
+block and a `Platnosc` block. Every value is printed from the record; nothing is computed
+here. Optional values that are None (`P_19A`, `NrRB`) leave their element out; an element
+is never written empty.
+
+The renderer takes the lenient `Invoice`, which accepts values FA(3) cannot express (two
+totals for one rate, dates outside the schema's range, amounts with more than 16 integer
+digits, country codes outside the schema's list, ...). It never returns such a document:
+duplicate rates and rates without an FA(3) summary field raise `ValueError` up front, and
+every document is validated against the bundled schema before it is returned, so anything
+else the schema refuses raises `ValueError` with the validator's messages.
 
 Pure and byte-deterministic: the creation timestamp comes from the issue date, never from
 the clock, and the serialisation has no environment-dependent parts.
 """
 
+from collections import Counter
 from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
@@ -17,7 +26,17 @@ from typing import Any, Final
 from lxml import etree
 
 from digital_mailroom.domain.types.invoice import Invoice, Party, RateTotal
-from digital_mailroom.extraction.ksef import FA3_NAMESPACE, FA3_SCHEMA_VERSION
+from digital_mailroom.extraction.ksef import (
+    FA3_FORM_CODE,
+    FA3_FORM_VARIANT,
+    FA3_NAMESPACE,
+    FA3_SCHEMA_VERSION,
+    FA3_SYSTEM_CODE,
+    SUMMARY_NET_FIELDS,
+    validate_fa3,
+)
+
+__all__ = ["SUMMARY_NET_FIELDS", "SYSTEM_INFO", "XML_DECLARATION", "render_ksef_xml"]
 
 SYSTEM_INFO: Final = "Digital-Mailroom synth"
 XML_DECLARATION: Final = b'<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -27,36 +46,18 @@ _NO: Final = "2"
 _MARKER: Final = "1"
 _INVOICE_KIND: Final = "VAT"
 
-# Net-sum fields of `Fa` in XSD sequence order (FIELD_MAP 5, item 7); each `P_14_x` follows
-# its `P_13_x`. The summary is ordered by this schema sequence rather than by `VatRate`'s
-# declaration order, so any rate whose `net_field` is listed here renders in a valid order.
-SUMMARY_NET_FIELDS: Final = (
-    "P_13_1",
-    "P_13_2",
-    "P_13_3",
-    "P_13_4",
-    "P_13_5",
-    "P_13_6_1",
-    "P_13_6_2",
-    "P_13_6_3",
-    "P_13_7",
-    "P_13_8",
-    "P_13_9",
-    "P_13_10",
-    "P_13_11",
-)
-
 # lxml is untyped; elements are `Any` and stay inside this module.
 _Element = Any
 
 
-def _sub(
-    parent: _Element, tag: str, text: str | None = None, attrib: Mapping[str, str] | None = None
-) -> _Element:
-    element = etree.SubElement(parent, f"{{{FA3_NAMESPACE}}}{tag}", attrib=dict(attrib or {}))
+def _node(parent: _Element, tag: str, attrib: Mapping[str, str] | None = None) -> _Element:
+    return etree.SubElement(parent, f"{{{FA3_NAMESPACE}}}{tag}", attrib=dict(attrib or {}))
+
+
+def _leaf(parent: _Element, tag: str, text: str | None) -> None:
+    """A value element; left out when the value is None (never written empty)."""
     if text is not None:
-        element.text = text
-    return element
+        _node(parent, tag).text = text
 
 
 def _number(value: Decimal) -> str:
@@ -69,34 +70,34 @@ def _day(value: date) -> str:
 
 
 def _header(root: _Element, record: Invoice) -> None:
-    header = _sub(root, "Naglowek")
-    _sub(
+    header = _node(root, "Naglowek")
+    form = _node(
         header,
         "KodFormularza",
-        "FA",
-        {"kodSystemowy": "FA (3)", "wersjaSchemy": FA3_SCHEMA_VERSION},
+        {"kodSystemowy": FA3_SYSTEM_CODE, "wersjaSchemy": FA3_SCHEMA_VERSION},
     )
-    _sub(header, "WariantFormularza", "3")
-    _sub(header, "DataWytworzeniaFa", f"{_day(record.issue_date)}T09:00:00Z")
-    _sub(header, "SystemInfo", SYSTEM_INFO)
+    form.text = FA3_FORM_CODE
+    _leaf(header, "WariantFormularza", FA3_FORM_VARIANT)
+    _leaf(header, "DataWytworzeniaFa", f"{_day(record.issue_date)}T09:00:00Z")
+    _leaf(header, "SystemInfo", SYSTEM_INFO)
 
 
 def _party_identity(parent: _Element, party: Party) -> None:
-    identity = _sub(parent, "DaneIdentyfikacyjne")
-    _sub(identity, "NIP", party.nip)
-    _sub(identity, "Nazwa", party.name)
-    address = _sub(parent, "Adres")
-    _sub(address, "KodKraju", party.country_code)
-    _sub(address, "AdresL1", party.address_line1)
-    _sub(address, "AdresL2", party.address_line2)
+    identity = _node(parent, "DaneIdentyfikacyjne")
+    _leaf(identity, "NIP", party.nip)
+    _leaf(identity, "Nazwa", party.name)
+    address = _node(parent, "Adres")
+    _leaf(address, "KodKraju", party.country_code)
+    _leaf(address, "AdresL1", party.address_line1)
+    _leaf(address, "AdresL2", party.address_line2)
 
 
 def _parties(root: _Element, record: Invoice) -> None:
-    _party_identity(_sub(root, "Podmiot1"), record.seller)
-    buyer = _sub(root, "Podmiot2")
+    _party_identity(_node(root, "Podmiot1"), record.seller)
+    buyer = _node(root, "Podmiot2")
     _party_identity(buyer, record.buyer)
-    _sub(buyer, "JST", _NO)
-    _sub(buyer, "GV", _NO)
+    _leaf(buyer, "JST", _NO)
+    _leaf(buyer, "GV", _NO)
 
 
 def _summary_position(total: RateTotal) -> int:
@@ -108,63 +109,76 @@ def _summary_position(total: RateTotal) -> int:
         ) from None
 
 
+def _check_rate_totals(totals: tuple[RateTotal, ...]) -> None:
+    """FA(3) has one `P_13_x` / `P_14_x` pair per rate: refuse what it cannot express."""
+    for total in totals:
+        _summary_position(total)
+    counts = Counter(total.rate for total in totals)
+    repeated = sorted(rate.value for rate, count in counts.items() if count > 1)
+    if repeated:
+        raise ValueError(
+            "rate_totals lists a rate more than once (FA(3) has one summary field per rate): "
+            + ", ".join(repr(rate) for rate in repeated)
+        )
+
+
 def _rate_totals(fa: _Element, totals: tuple[RateTotal, ...]) -> None:
     # Driven only by `net_field` / `vat_field`: no VAT element when `vat_field` is None.
     for total in sorted(totals, key=_summary_position):
-        _sub(fa, total.rate.net_field, _number(total.net))
+        _leaf(fa, total.rate.net_field, _number(total.net))
         vat_field = total.rate.vat_field
         if vat_field is not None:
-            _sub(fa, vat_field, _number(total.vat))
+            _leaf(fa, vat_field, _number(total.vat))
 
 
 def _annotations(fa: _Element, record: Invoice) -> None:
-    notes = _sub(fa, "Adnotacje")
+    notes = _node(fa, "Adnotacje")
     for flag in ("P_16", "P_17", "P_18", "P_18A"):
-        _sub(notes, flag, _NO)
-    exemption = _sub(notes, "Zwolnienie")
+        _leaf(notes, flag, _NO)
+    exemption = _node(notes, "Zwolnienie")
     if record.exemption_basis is not None:
-        _sub(exemption, "P_19", _MARKER)
-        _sub(exemption, "P_19A", record.exemption_basis)
+        _leaf(exemption, "P_19", _MARKER)
+        _leaf(exemption, "P_19A", record.exemption_basis)
     else:
-        _sub(exemption, "P_19N", _MARKER)
-    _sub(_sub(notes, "NoweSrodkiTransportu"), "P_22N", _MARKER)
-    _sub(notes, "P_23", _NO)
-    _sub(_sub(notes, "PMarzy"), "P_PMarzyN", _MARKER)
+        _leaf(exemption, "P_19N", _MARKER)
+    _leaf(_node(notes, "NoweSrodkiTransportu"), "P_22N", _MARKER)
+    _leaf(notes, "P_23", _NO)
+    _leaf(_node(notes, "PMarzy"), "P_PMarzyN", _MARKER)
 
 
 def _lines(fa: _Element, record: Invoice) -> None:
     for line in record.lines:
-        row = _sub(fa, "FaWiersz")
-        _sub(row, "NrWierszaFa", str(line.position))
-        _sub(row, "P_7", line.name)
-        _sub(row, "P_8A", line.unit)
-        _sub(row, "P_8B", _number(line.quantity))
-        _sub(row, "P_9A", _number(line.unit_net_price))
-        _sub(row, "P_11", _number(line.net_value))
-        _sub(row, "P_12", line.vat_rate.value)
+        row = _node(fa, "FaWiersz")
+        _leaf(row, "NrWierszaFa", str(line.position))
+        _leaf(row, "P_7", line.name)
+        _leaf(row, "P_8A", line.unit)
+        _leaf(row, "P_8B", _number(line.quantity))
+        _leaf(row, "P_9A", _number(line.unit_net_price))
+        _leaf(row, "P_11", _number(line.net_value))
+        _leaf(row, "P_12", line.vat_rate.value)
 
 
 def _payment(fa: _Element, record: Invoice) -> None:
     payment = record.payment
-    block = _sub(fa, "Platnosc")
-    _sub(_sub(block, "TerminPlatnosci"), "Termin", _day(payment.due_date))
-    _sub(block, "FormaPlatnosci", payment.form.value)
+    block = _node(fa, "Platnosc")
+    _leaf(_node(block, "TerminPlatnosci"), "Termin", _day(payment.due_date))
+    _leaf(block, "FormaPlatnosci", payment.form.value)
     if payment.bank_account is not None:
-        _sub(_sub(block, "RachunekBankowy"), "NrRB", payment.bank_account)
+        _leaf(_node(block, "RachunekBankowy"), "NrRB", payment.bank_account)
 
 
 def _invoice_body(root: _Element, record: Invoice) -> None:
-    fa = _sub(root, "Fa")
-    _sub(fa, "KodWaluty", record.currency)
-    _sub(fa, "P_1", _day(record.issue_date))
-    _sub(fa, "P_1M", record.place_of_issue)
-    _sub(fa, "P_2", record.number)
+    fa = _node(root, "Fa")
+    _leaf(fa, "KodWaluty", record.currency)
+    _leaf(fa, "P_1", _day(record.issue_date))
+    _leaf(fa, "P_1M", record.place_of_issue)
+    _leaf(fa, "P_2", record.number)
     if record.sale_date != record.issue_date:
-        _sub(fa, "P_6", _day(record.sale_date))
+        _leaf(fa, "P_6", _day(record.sale_date))
     _rate_totals(fa, record.rate_totals)
-    _sub(fa, "P_15", _number(record.total_gross))
+    _leaf(fa, "P_15", _number(record.total_gross))
     _annotations(fa, record)
-    _sub(fa, "RodzajFaktury", _INVOICE_KIND)
+    _leaf(fa, "RodzajFaktury", _INVOICE_KIND)
     _lines(fa, record)
     _payment(fa, record)
 
@@ -173,11 +187,20 @@ def render_ksef_xml(record: Invoice) -> bytes:
     """The invoice as a UTF-8 FA(3) document (default namespace, XSD element order).
 
     Takes any `Invoice` (usually an `InvoiceRecord`); it prints the values as they are and
-    does not check that they add up.
+    does not check that they add up. Raises `ValueError` when FA(3) cannot express the
+    invoice (see the module docstring); the message names the problem.
     """
+    _check_rate_totals(record.rate_totals)
     root = etree.Element(f"{{{FA3_NAMESPACE}}}Faktura", nsmap={None: FA3_NAMESPACE})
     _header(root, record)
     _parties(root, record)
     _invoice_body(root, record)
     body: bytes = etree.tostring(root, encoding="UTF-8", xml_declaration=False, pretty_print=True)
-    return XML_DECLARATION + body
+    xml = XML_DECLARATION + body
+    problems = validate_fa3(xml)
+    if problems:
+        raise ValueError(
+            f"invoice {record.number!r} cannot be written as a valid FA(3) document: "
+            + "; ".join(problems)
+        )
+    return xml
