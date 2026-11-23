@@ -17,19 +17,20 @@ Add `--build` to `run` after changing the code (the `tools` image contains the s
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--seed N` | `20261115` (`DEFAULT_SEED`) | seed of the whole data set |
+| `--seed N` | `20261115` (`DEFAULT_SEED`; `20261101`, `EXAMPLES_SEED`, with `--examples`) | seed of the whole data set |
 | `--count N` | 30 (3 with `--examples`) | number of records; each gives one file per form |
 | `--out DIR` | `datasets/generated` (`datasets/examples` with `--examples`) | output directory, relative to `/app`, where `./datasets` of the repository is mounted |
 | `--forms LIST` | `ksef_xml,pdf,image` | comma-separated subset of the forms |
 | `--image-profiles LIST` | `scan,phone` | image profiles used in turn by record index, from `scan`, `phone`, `phone_hard` (e.g. `phone_hard` for the stage-7 set); a repeated name weights it; an unknown name is a usage error (exit 2) |
-| `--reference-date YYYY-MM-DD` | `2026-11-15` (`REFERENCE_DATE`) | issue dates fall within 60 days before it |
+| `--reference-date YYYY-MM-DD` | `2026-11-15` (`REFERENCE_DATE`) | issue dates fall within 60 days before it; with `ksef_xml` in `--forms` it must lie in 2025-10-31..2049-12-02 (FA(3) dates an invoice's creation, derived from the issue date, from 2025-09-01 and accepts no date after 2050-01-01), otherwise a usage error (exit 2) |
 | `--clean` | off | delete the output directory first; refused outside `datasets/` and for `datasets/` itself |
-| `--examples` | off | the small committed preset: 3 records into `datasets/examples/`, cleaned first |
+| `--examples` | off | the small committed preset: 3 records of their own seed (`EXAMPLES_SEED`) into `datasets/examples/`, cleaned first |
 
 Without `--clean`, files of an earlier, larger run stay next to the new ones (only the
 manifest lists what this run wrote). The run ends with exit code 1 and no manifest when a
-record cannot be rendered (for example a record FA(3) cannot express; the message names
-the record and the file) or the output is not writable. On Linux set `TOOLS_UID` and
+record cannot be rendered or numbered (for example a record FA(3) cannot express; the
+message names the record and the file) or the output is not usable (not writable, or a
+file where a directory should be). On Linux set `TOOLS_UID` and
 `TOOLS_GID` in `.env` (see `.env.example`) so the container user owns `./datasets`.
 
 ### Output
@@ -65,7 +66,11 @@ same `tools` image build**. The bytes of PDFs and JPEGs (and so their SHA-256) d
 the fonts and on the WeasyPrint, Pango, pypdfium2, Pillow and libjpeg versions in the
 image, so a rebuilt image may change them; the XML does not. Consumers that need to
 recognise a file, such as the stage-2 `fake` model provider, should key on the invoice
-number in the file's `expected` record (unique per file), not on the file hash.
+number in the file's `expected` record, not on the file hash. The seller NIP and number are
+unique per file within a data set, and also between the default data set and the committed
+examples: `--examples` has a seed of its own (`EXAMPLES_SEED`), because with the default
+seed the examples would be records 0-2 of every default set (record `i` does not depend on
+`--count`), byte-identical files that the pipeline would refuse as duplicates.
 
 Code, names and comments are English; the document content is Polish (it is data).
 
@@ -103,9 +108,14 @@ them as `Any` (`pyproject.toml`). Keep their calls behind small typed functions.
 `InvoiceRecord` is a frozen pydantic model and the only input of every renderer. It
 extends the domain model `Invoice` (`digital_mailroom/domain/types/invoice.py`), the target
 schema shared with the KSeF parser and the language-model extraction. `Invoice` checks
-types and formats only, so it can hold what a defective document says; `InvoiceRecord`
-adds `defects` and refuses every consistency problem it does not declare. Renderers take
-an `Invoice` and only read attributes. Field by field (FA(3) element in brackets):
+types and formats only, so it can hold what a defective document says, and leaves optional
+what a legally valid invoice may omit: `place_of_issue`, `Party.address_line2`, a line's
+`unit`, `quantity` and `unit_net_price`, and every payment detail (`Payment` itself is
+always there). `InvoiceRecord` makes those required again through its parts
+(`RecordParty`, `RecordLine`, `RecordPayment`, which also accept and re-validate the
+lenient parts), is never paid, adds `defects` and refuses every consistency problem it
+does not declare. Renderers take an `Invoice` and only read attributes; for generated
+records every field below is present. Field by field (FA(3) element in brackets):
 
 - `number` [`P_2`], `issue_date` [`P_1`], `sale_date` [`P_6`], `place_of_issue` [`P_1M`],
   `currency` = `"PLN"` [`KodWaluty`]
@@ -117,16 +127,18 @@ an `Invoice` and only read attributes. Field by field (FA(3) element in brackets
 - `lines: tuple[InvoiceLine, ...]` [`FaWiersz`], 1..6 lines: `position` [`NrWierszaFa`],
   `name` [`P_7`], `unit` [`P_8A`], `quantity` [`P_8B`], `unit_net_price` [`P_9A`],
   `net_value` [`P_11`], `vat_rate: VatRate` [`P_12`]
-- `rate_totals: tuple[RateTotal(rate, net, vat), ...]`, one per rate present, in `VatRate`
-  order (23, 8, 5, 0 KR, zw). `rate.net_field` / `rate.vat_field` give the FA(3) element
+- `rate_totals: tuple[RateTotal(rate, net, vat), ...]`, one per rate present; the generator
+  writes them in `VatRate` order (23, 8, 5, 0 KR, zw), the rules accept any order and ignore
+  a row of zeros for a rate without lines. `rate.net_field` / `rate.vat_field` give the FA(3) element
   names (`P_13_1`/`P_14_1`, `P_13_2`/`P_14_2`, `P_13_3`/`P_14_3`, `P_13_6_1`/None,
   `P_13_7`/None). For `0 KR` and `zw` the `vat` is `0.00` and there is no VAT element.
   The generator does not produce `0 KR` (a training company's suppliers do not use it);
   the model, the renderers and the rules support it.
 - `total_net`, `total_vat`, `total_gross` [`P_15` = `total_gross`]
-- `payment: Payment(due_date, form, bank_account)` [`Platnosc/TerminPlatnosci/Termin`,
-  `FormaPlatnosci` code `"6"` = transfer, `RachunekBankowy/NrRB` = 26 digits]. Stage 1
-  always generates transfers with an account.
+- `payment: Payment(due_date, form, bank_account, paid, payment_date)`
+  [`Platnosc/TerminPlatnosci/Termin`, `FormaPlatnosci` code `"6"` = transfer,
+  `RachunekBankowy/NrRB` = 26 digits, `Zaplacono`, `DataZaplaty`]. Stage 1 always
+  generates unpaid transfers with an account (`paid` is always false in a record).
 - `exemption_basis: str | None`: set exactly when a line is `zw`, e.g.
   `"art. 43 ust. 1 pkt 37 ustawy o VAT"` [`Adnotacje/Zwolnienie/P_19A`].
 - `defects: tuple[Defect, ...]`: empty in stage 1; stage 7 lists deliberate defects. Names
@@ -136,21 +148,60 @@ an `Invoice` and only read attributes. Field by field (FA(3) element in brackets
   organisation) and `future_issue_date` are defects no self-check can see.
 
 Canonical values, so `str(value)` is already the right text for XML:
-amounts are `Decimal` with exactly 2 places (`"1950.00"`), unit prices at least 2 places,
+amounts are `Decimal` with exactly 2 places (`"1950.00"`), unit prices at least 2 places
+and no other trailing zeros (`"12.50"`, `"0.125"`),
 quantities without trailing zeros (`"650"`, `"2.5"`), text fields whitespace-collapsed.
 Floats are refused; in JSON and in the JSON Schema amounts are strings with a pattern
-(FA(3) `TKwotowy` style), so a schema-constrained model emits `"1234.50"`. `nip` follows
-`etd:TNrNIP`, so a broken seller NIP can only break the checksum, never the XSD.
+(FA(3) `TKwotowy` style), so a schema-constrained model emits `"1234.50"`. The schema and
+the model accept the same values (at most 16 integer digits, a quantity above zero, a unit
+price of zero or more, non-blank text); the model also accepts other spellings of them (a
+JSON integer, `1e2`, `+1`, surrounding spaces) and normalises them. Values too large for
+FA(3) (`"1" * 30`, `"1e30"`) are a `ValidationError`. `nip` follows `etd:TNrNIP`, so a
+broken seller NIP can only break the checksum, never the XSD. The schema is written for
+constrained decoding: strings with patterns, enums as local `$ref`s (an optional enum
+inline), `anyOf` only of a primitive and `null`, and descriptions that map printed words
+to codes (`PaymentForm`: 1 gotówka ... 6 przelew, 7 mobilna; `VatRate`: a printed "0%" is
+`0 KR`, `zw` is exempt).
 
 Arithmetic (`domain/rules/amounts.py`): `net_value = round_half_up(quantity *
 unit_net_price, 2)`; per rate `vat = round_half_up(net * rate / 100, 2)` on the per-rate
-net sum; totals are sums. `consistency_problems(invoice, *, tolerance=Decimal("0.01"))`
+net sum; totals are sums, computed in a local decimal context wide enough for any value
+the model accepts. `consistency_problems(invoice, *, tolerance=Decimal("0.01"))`
 (`domain/rules/consistency.py`) reports what breaks this, a due date before the issue date,
-bad NIP/NRB checksums or a missing/extra exemption basis, as `Problem(code, message,
-params)` with the `ConsistencyCheck` codes. `InvoiceRecord` runs it with zero tolerance,
-the stage-2 rules with the default 1 grosz (per line for a rate's VAT). Renderers never
-re-check the arithmetic and never compute amounts themselves: they print the record's
-values.
+bad NIP/NRB checksums or a missing/extra exemption basis, as `Problem(code, kind, field,
+message, params)` (table below). `InvoiceRecord` runs it with zero tolerance, the stage-2
+rules with the default 1 grosz (per line for a rate's VAT). Renderers never re-check the
+arithmetic and never compute amounts themselves: they print the record's values.
+
+### Consistency problems
+
+`code` is the `ConsistencyCheck` value (also the defect name), `kind` the `ProblemKind`
+value: the panel picks its sentence by `(code, kind)`, fills it from `params` (all strings)
+and marks `field` as `rule_failed`. `field` is a path into the invoice with 0-based list
+indexes (`lines[0]` is the first line, whatever its `position`). `message` is English, for
+logs only. Problems come in the order of the table.
+
+| `code` | `kind` | `field` | `params` | When |
+|---|---|---|---|---|
+| `line_positions` | `not_sequential` | `lines` | `positions` (comma-separated) | positions are not 1, 2, ... |
+| `line_net_value` | `mismatch` | `lines[i].net_value` | `position`, `value`, `expected` | net value != quantity x unit price; lines without either are skipped |
+| `rate_totals` | `duplicate_rate` | `rate_totals[i]` | `rate` | a rate's row repeated (the first one is checked) |
+| `rate_totals` | `unexpected_rate` | `rate_totals[i]` | `rate`, `net`, `vat` | a non-zero row for a rate no line has (a row of zeros is ignored) |
+| `rate_totals` | `net_mismatch` | `rate_totals[i].net` | `rate`, `value`, `expected` | row net != sum of its lines |
+| `rate_totals` | `vat_mismatch` | `rate_totals[i].vat` | `rate`, `value`, `expected` | row VAT != net x rate (tolerance per line of the rate) |
+| `rate_totals` | `missing_rate` | `rate_totals` | `rate`, `expected` (its lines' net sum) | lines of a rate with a non-zero sum but no row |
+| `totals` | `net_mismatch` | `total_net` | `value`, `expected` | total net != sum of the rows' net |
+| `totals` | `vat_mismatch` | `total_vat` | `value`, `expected` | total VAT != sum of the rows' VAT |
+| `totals` | `gross_mismatch` | `total_gross` | `value`, `expected` | gross != total net + total VAT |
+| `due_date` | `before_issue_date` | `payment.due_date` | `due_date`, `issue_date` | unpaid, and due before the issue date |
+| `seller_nip` | `checksum` | `seller.nip` | `nip` | NIP checksum fails |
+| `buyer_nip` | `checksum` | `buyer.nip` | `nip` | NIP checksum fails |
+| `bank_account` | `missing` | `payment.bank_account` | (none) | an unpaid transfer without an account |
+| `bank_account` | `checksum` | `payment.bank_account` | `bank_account` | unpaid, and the account fails mod 97 |
+| `exemption_basis` | `missing` | `exemption_basis` | (none) | an exempt (`zw`) line, no basis |
+| `exemption_basis` | `unexpected` | `exemption_basis` | `exemption_basis` | a basis, but no exempt line |
+
+A paid invoice (`payment.paid`) is not checked for its due date or account.
 
 Invoices with annex-15 goods (laptops, `Item.annex_15` in `catalogue.py`) are kept at or
 below `MPP_THRESHOLD` (15 000 PLN gross), so no generated invoice requires split payment.
@@ -199,7 +250,8 @@ def render_ksef_xml(record: Invoice) -> bytes: ...
   for those it raises `ValueError` naming the problem: a rate listed twice in
   `rate_totals` (checked up front), and through the validator's messages an issue date
   before 2025-09-01 (`DataWytworzeniaFa` is derived from it), an amount with more than 16
-  integer digits or a country code outside the schema's list. The generator's records
+  integer digits (which the `Invoice` model itself already refuses) or a country code
+  outside the schema's list. The generator's records
   never hit these; the command line turns such an error into exit code 1.
 
 Validator and parser, part of the runtime package because the stage-2 pipeline parses
@@ -329,6 +381,9 @@ Manifests written before `degradation` existed fail validation on their image en
 regenerate them.
 
 The full set goes to `datasets/generated/` (gitignored, reproducible from the seed).
-`datasets/examples/` (3 records x 3 forms, about 1.6 MB, with its own manifest) is
-committed for the seed data and end-to-end tests, which use it as it is rather than
-regenerating it.
+`datasets/examples/` (3 records x 3 forms of `EXAMPLES_SEED`, about 1.6 MB, with its own
+manifest) is committed for the seed data and end-to-end tests, which use it as it is rather
+than regenerating it. `datasets/.gitattributes` (`-text` for its `*.xml` and `*.jsonl`;
+PDFs and JPEGs are binary anyway) and `datasets/.editorconfig` keep git and editors from
+touching its bytes, so the SHA-256 values in its manifest hold in every checkout; they sit
+in `datasets/` because `--examples` deletes and recreates `datasets/examples/`.
