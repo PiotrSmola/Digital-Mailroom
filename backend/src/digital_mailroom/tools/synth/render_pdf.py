@@ -4,9 +4,16 @@ HTML from a Jinja2 template (one template per layout in `templates/`, shared par
 CSS) is laid out by WeasyPrint. Every printed value comes from the record; the filters
 below only format it the Polish way (`1 234,50`, `15.11.2026`, `583-274-10-92`, `23%`).
 The only arithmetic is the per-rate gross (`net + vat`, exact `Decimal` addition), which
-the record does not carry as a field. Optional values that are None (bank account,
-exemption basis) leave their row out; a None that reaches the output prints as a dash, never
-as "None".
+the record does not carry as a field.
+
+Optional values that are None leave their row out: place of issue, second address line,
+payment form, due date, bank account, exemption basis, and the whole payment block when
+the invoice states no payment detail. A line without unit, quantity or unit price prints a
+dash in that cell. A paid invoice prints "Zapłacono: <payment date>" instead of the due
+date, and "Razem brutto" with "Do zapłaty: 0,00 PLN" instead of "Razem do zapłaty". Every
+filter takes None (the text filters print a dash, the formatting ones hand it on to
+`finalize`), so a None that reaches the output prints as a dash, never as "None" and
+never as an error.
 
 Text layer. pdfium (and other extractors) read a line that ends in "-" as a hyphenated
 word: it reports U+FFFE and joins the halves, and a line break after "/" becomes a space,
@@ -28,6 +35,7 @@ the fonts from apt and on the Python packages pinned in `uv.lock`.
 """
 
 import re
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 from functools import cache
@@ -112,6 +120,9 @@ def format_rate(rate: VatRate) -> str:
     return f"{format_quantity(percent)}%"
 
 
+# What a None prints as, in every filter and every `{{ ... }}` output (never "None").
+MISSING_VALUE: Final = "\u2014"  # em dash
+
 WORD_JOINER: Final = "\u2060"
 # "-", "/", and the hyphen and dash characters U+2010-U+2014 between two non-space
 # characters: Unicode line breaking (UAX #14) allows a break after (some: before) them.
@@ -122,25 +133,33 @@ def _join_words(value: str) -> str:
     return _IN_WORD_BREAK.sub(lambda match: f"{WORD_JOINER}{match[1]}{WORD_JOINER}", value)
 
 
-def keep_words(value: str) -> Markup:
+def keep_words(value: str | None) -> Markup:
     """Escaped text whose words never break at "-", "/" or a dash, only at spaces.
 
     `"Kowalska-Nowakowska"` stays whole on one line (or moves to the next one), so the
-    text layer gives it back unchanged. See the module docstring.
+    text layer gives it back unchanged. See the module docstring. None is a dash.
     """
+    if value is None:
+        return escape(MISSING_VALUE)
     return escape(_join_words(value))
 
 
-def keep_together(value: str) -> Markup:
+def keep_together(value: str | None) -> Markup:
     """Escaped text that does not break at all, spaces included (the invoice number).
 
     Only a value wider than its cell still breaks, as a last resort (`overflow-wrap`).
+    None is a dash.
     """
+    if value is None:
+        return escape(MISSING_VALUE)
     return escape(_join_words(value).replace(" ", " " + WORD_JOINER))
 
 
-def party_name(name: str) -> Markup:
-    """Escaped name (`keep_words`) whose trailing legal form never breaks ("sp. z o.o.")."""
+def party_name(name: str | None) -> Markup:
+    """Escaped name (`keep_words`) whose trailing legal form never breaks ("sp. z o.o.").
+    None is a dash."""
+    if name is None:
+        return escape(MISSING_VALUE)
     for form in _MULTI_WORD_LEGAL_FORMS:
         if name.endswith(" " + form):
             head = name[: -len(form)]
@@ -264,12 +283,19 @@ def amount_in_words(value: Decimal) -> str:
 # ------------------------------------------------------------------- rendering
 
 
-MISSING_VALUE: Final = "—"  # em dash
-
-
 def _finalize(value: object) -> object:
     """Every `{{ ... }}` output passes here: None prints as a dash, never as "None"."""
     return MISSING_VALUE if value is None else value
+
+
+def _none_passes[T, R](function: Callable[[T], R]) -> Callable[[T | None], R | None]:
+    """A formatting filter that hands a None on unchanged (`finalize` or `text` then
+    prints the dash) instead of failing on it."""
+
+    def wrapper(value: T | None) -> R | None:
+        return None if value is None else function(value)
+
+    return wrapper
 
 
 @cache
@@ -300,16 +326,16 @@ def _environment() -> Environment:
     env.filters.update(
         text=keep_words,
         nobreak=keep_together,
-        amount=format_amount,
-        quantity=format_quantity,
-        date_pl=format_date,
-        nip=format_nip,
-        nrb=format_nrb,
-        rate=format_rate,
         party_name=party_name,
-        rate_gross=rate_gross,
-        payment_form=PAYMENT_FORM_NAMES.__getitem__,
-        amount_words=amount_in_words,
+        amount=_none_passes(format_amount),
+        quantity=_none_passes(format_quantity),
+        date_pl=_none_passes(format_date),
+        nip=_none_passes(format_nip),
+        nrb=_none_passes(format_nrb),
+        rate=_none_passes(format_rate),
+        rate_gross=_none_passes(rate_gross),
+        payment_form=_none_passes(PAYMENT_FORM_NAMES.__getitem__),
+        amount_words=_none_passes(amount_in_words),
     )
     return env
 

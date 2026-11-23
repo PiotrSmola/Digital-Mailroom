@@ -221,20 +221,143 @@ def test_a_none_country_code_prints_a_dash_not_none(base: InvoiceRecord) -> None
     assert "None" not in text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "BUG: render_pdf.py keep_words/keep_together/party_name run before the `finalize` "
-        "hook, so a None in a text field raises TypeError from re.sub instead of printing "
-        "a dash (module docstring: 'a None that reaches the output prints as a dash')"
-    ),
-)
-@pytest.mark.parametrize("field", ["place_of_issue", "number"])
-def test_a_none_in_a_text_field_prints_a_dash(base: InvoiceRecord, field: str) -> None:
-    broken = base.model_copy(update={field: None})
+def _with_none(record: InvoiceRecord, path: str) -> InvoiceRecord:
+    """`record` with the value at `path` ("number", "seller.name", "lines.0.name") set to
+    None, bypassing validation (`model_copy`) as a broken input would."""
+    head, _, rest = path.partition(".")
+    if not rest:
+        return record.model_copy(update={head: None})
+    part = getattr(record, head)
+    if isinstance(part, tuple):
+        index, _, field = rest.partition(".")
+        items = list(part)
+        items[int(index)] = items[int(index)].model_copy(update={field: None})
+        return record.model_copy(update={head: tuple(items)})
+    return record.model_copy(update={head: part.model_copy(update={rest: None})})
+
+
+# One field per text filter: `nobreak`, `party_name`, `text` (party and line).
+@pytest.mark.parametrize("path", ["number", "seller.name", "buyer.address_line1", "lines.0.name"])
+def test_a_none_in_a_text_field_prints_a_dash(base: InvoiceRecord, path: str) -> None:
+    broken = _with_none(base, path)
+    html = render_invoice_html(broken)
+    assert "None" not in html
     text = _flat(render_invoice_pdf(broken))
     assert MISSING_VALUE in text
     assert "None" not in text
+
+
+def test_every_filter_takes_none() -> None:
+    env = render_pdf._environment()
+    names = ["text", "nobreak", "party_name", "amount", "quantity", "date_pl", "nip", "nrb"]
+    names += ["rate", "rate_gross", "payment_form", "amount_words"]
+    for name in names:
+        output = env.from_string("{{ value | " + name + " }}").render(value=None)
+        assert output == MISSING_VALUE, name
+    assert render_pdf.keep_words(None) == MISSING_VALUE
+    assert render_pdf.keep_together(None) == MISSING_VALUE
+    assert render_pdf.party_name(None) == MISSING_VALUE
+
+
+# ------------------------------------------------- optional fields, paid invoices
+
+
+def _rendered(invoice: Invoice) -> tuple[str, str]:
+    html = render_invoice_html(invoice)
+    text = _flat(render_invoice_pdf(invoice))
+    assert "None" not in html
+    assert "None" not in text
+    return html, text
+
+
+NO_PAYMENT = {"due_date": None, "form": None, "bank_account": None}
+
+
+def test_no_place_of_issue_leaves_its_row_out(base: InvoiceRecord) -> None:
+    html, text = _rendered(_invoice(base, place_of_issue=None))
+    for output in (html, text):
+        assert "Miejsce wystawienia" not in output
+        assert MISSING_VALUE not in output
+        assert "Data wystawienia" in output
+
+
+def test_lines_without_unit_quantity_and_price_print_dashes(base: InvoiceRecord) -> None:
+    lines = [
+        {**line, "unit": None, "quantity": None, "unit_net_price": None}
+        for line in record_to_json(base)["lines"]
+    ]
+    html, text = _rendered(_invoice(base, lines=lines))
+    count = len(lines)
+    assert html.count(f'<td class="col-unit text">{MISSING_VALUE}</td>') == count
+    assert html.count(f'<td class="col-qty num">{MISSING_VALUE}</td>') == count
+    assert html.count(f'<td class="col-price num">{MISSING_VALUE}</td>') == count
+    assert text.count(MISSING_VALUE) == 3 * count
+    for line in base.lines:
+        assert render_pdf.format_amount(line.net_value) in text
+
+
+def test_paid_invoice_shows_the_payment_date_and_nothing_due(base: InvoiceRecord) -> None:
+    payment = {"paid": True, "payment_date": "2026-11-20"}
+    html, text = _rendered(_invoice(base, payment=payment))
+    gross = render_pdf.format_amount(base.total_gross)
+    for output in (html, text):
+        assert "Termin płatności" not in output
+        assert "Razem do zapłaty" not in output
+        assert MISSING_VALUE not in output
+        assert "Forma płatności" in output
+    assert "<th>Zapłacono:</th><td" in html
+    assert "Zapłacono: 20.11.2026" in text
+    assert f"Razem brutto: {gross} PLN" in text
+    assert "Do zapłaty: 0,00 PLN" in text
+    assert "Słownie:" in text
+
+
+def test_invoice_without_payment_details_has_no_payment_block(base: InvoiceRecord) -> None:
+    # Like official sample 26: no payment block and one-line addresses.
+    seller_address = "Akacjowa 1, 00-001 Warszawa"
+    buyer_address = "Hauptstraße 1, 10115 Berlin"
+    invoice = _invoice(
+        base,
+        payment=NO_PAYMENT,
+        seller={"address_line1": seller_address, "address_line2": None},
+        buyer={"address_line1": buyer_address, "address_line2": None, "country_code": "DE"},
+    )
+    html, text = _rendered(invoice)
+    assert 'class="payment"' not in html
+    for output in (html, text):
+        for label in ("Forma płatności", "Termin płatności", "Numer rachunku", "Zapłacono"):
+            assert label not in output
+        assert MISSING_VALUE not in output
+        assert "Razem do zapłaty" in output
+    assert seller_address in text
+    assert f"{buyer_address} DE" in text
+
+
+@pytest.mark.parametrize(
+    ("payment", "absent", "present"),
+    [
+        ({"form": None}, "Forma płatności", "Termin płatności"),
+        ({"due_date": None}, "Termin płatności", "Forma płatności"),
+    ],
+)
+def test_each_missing_payment_detail_leaves_only_its_row_out(
+    base: InvoiceRecord, payment: dict[str, Any], absent: str, present: str
+) -> None:
+    html, text = _rendered(_invoice(base, payment=payment))
+    for output in (html, text):
+        assert absent not in output
+        assert present in output
+        assert MISSING_VALUE not in output
+
+
+def test_amount_in_words_never_breaks_after_the_slash(base: InvoiceRecord) -> None:
+    html = render_invoice_html(base)
+    words = render_pdf.amount_in_words(base.total_gross)
+    zloty, _, grosze = words.rpartition(" ")
+    assert grosze.endswith("/100")
+    joined = grosze.replace("/", f"{WORD_JOINER}/{WORD_JOINER}")
+    assert f'Słownie: <span class="text">{zloty} {joined}</span>' in html
+    assert words in _flat(render_invoice_pdf(base))
 
 
 # ----------------------------------------------------------------- stylesheets
