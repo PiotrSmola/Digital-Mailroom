@@ -339,6 +339,16 @@ class Stack:
         async with self.factory() as session:
             return list(await session.scalars(statement))
 
+    async def wait_outbox_drained(self, seconds: float = 20) -> None:
+        """Wait until every outbox row is published (the last events commit with the status)."""
+        deadline = asyncio.get_running_loop().time() + seconds
+        while pending := await self.outbox(unpublished_only=True):
+            assert asyncio.get_running_loop().time() < deadline, (
+                f"the outbox was not drained in {seconds}s: "
+                f"{[(r.exchange, r.attempts) for r in pending]}"
+            )
+            await asyncio.sleep(0.1)
+
 
 @pytest.fixture
 async def stack(
@@ -936,10 +946,7 @@ async def test_relay_killed_between_publish_and_commit_redelivers_harmlessly(sta
     ]
     skipped = [s for s, o, _ in runs if o is StageOutcome.SKIPPED]
     assert skipped == [Stage.TEXT]  # the duplicate delivery
-    deadline = asyncio.get_running_loop().time() + 10
-    while await stack.outbox(unpublished_only=True):
-        assert asyncio.get_running_loop().time() < deadline, "the outbox was not drained"
-        await asyncio.sleep(0.1)
+    await stack.wait_outbox_drained(10)
 
 
 async def test_two_relays_and_the_pipeline_process_each_message_once(stack: Stack) -> None:
@@ -955,6 +962,7 @@ async def test_two_relays_and_the_pipeline_process_each_message_once(stack: Stac
         # A double publish would show up as a skipped (duplicate) run.
         assert [(s, o) for s, o, _ in runs] == [(s, StageOutcome.OK) for s in PIPELINE_STAGES]
         assert document.version == 5
+    await stack.wait_outbox_drained()  # the final events commit with the last status
     await stack.stop_relays()
     rows = await stack.outbox()
     assert all(r.published_at is not None and r.attempts == 0 for r in rows)
