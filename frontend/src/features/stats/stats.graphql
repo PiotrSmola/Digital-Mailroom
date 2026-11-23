@@ -1,0 +1,30 @@
+# The Statistics view: processing statistics over one range of days (contract: `stats`).
+query Stats($range: DateRange!) {
+  stats(range: $range) {
+    range {
+      from
+      to
+    }
+    received
+    throughput {
+      date
+      received
+      approved
+      rejected
+      failed
+    }
+    stageDurations {
+      stage
+      runs
+      meanMs
+    }
+    failureRate {
+      count
+      total
+    }
+    manualReviewRate {
+      count
+      total
+    }
+  }
+}
