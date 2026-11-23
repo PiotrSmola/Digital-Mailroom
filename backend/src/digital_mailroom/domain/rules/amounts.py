@@ -6,22 +6,38 @@
 - invoice: `total_net = sum of rate nets`, `total_vat = sum of rate VATs`,
   `total_gross = total_net + total_vat`
 
-Money is `Decimal` everywhere, never float.
+Money is `Decimal` everywhere, never float. The computations run in a local decimal
+context (`exact_context`) wide enough for every value the `Invoice` model accepts: the
+largest product, quantity x unit price at the schema maximum, has 46 significant digits,
+while the default context has 28 and would raise `InvalidOperation` when rounding it.
 """
 
 from collections.abc import Sequence
-from decimal import ROUND_HALF_UP, Decimal
+from contextlib import AbstractContextManager
+from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
+from typing import Final
 
 from digital_mailroom.domain.types.invoice import CENT, InvoiceLine, RateTotal, VatRate
+
+# 16 + 6 integer/fraction digits of a quantity times 16 + 8 of a unit price is 46 digits;
+# sums of many such values add a few more. 80 leaves ample room.
+PRECISION: Final = 80
+
+
+def exact_context() -> AbstractContextManager[Context]:
+    """A local decimal context in which invoice arithmetic neither rounds nor overflows."""
+    return localcontext(prec=PRECISION)
 
 
 def round_money(value: Decimal) -> Decimal:
     """Round half up to 0.01, the convention for every computed amount."""
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+    with exact_context():
+        return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 def line_net_value(quantity: Decimal, unit_net_price: Decimal) -> Decimal:
-    return round_money(quantity * unit_net_price)
+    with exact_context():
+        return round_money(quantity * unit_net_price)
 
 
 def vat_for(net: Decimal, rate: VatRate) -> Decimal:
@@ -29,7 +45,8 @@ def vat_for(net: Decimal, rate: VatRate) -> Decimal:
     percent = rate.percent
     if percent is None:
         return round_money(Decimal(0))
-    return round_money(net * percent / 100)
+    with exact_context():
+        return round_money(net * percent / 100)
 
 
 def compute_rate_totals(lines: Sequence[InvoiceLine]) -> tuple[RateTotal, ...]:

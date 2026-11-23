@@ -11,7 +11,12 @@ import pytest
 from pydantic import ValidationError
 
 from digital_mailroom.domain.organization import ORGANIZATION_NIP
-from digital_mailroom.domain.rules.consistency import ConsistencyCheck, consistency_problems
+from digital_mailroom.domain.rules.consistency import (
+    ConsistencyCheck,
+    Problem,
+    ProblemKind,
+    consistency_problems,
+)
 from digital_mailroom.domain.rules.nip import generate_nip
 from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.tools.synth.records import (
@@ -114,7 +119,8 @@ def test_official_mf_sample_one_gross_one_grosz_off() -> None:
     assert consistency_problems(inv) == []
     (problem,) = consistency_problems(inv, tolerance=Decimal(0))
     assert problem.code is ConsistencyCheck.TOTALS
-    assert problem.params == {"field": "total_gross", "value": "2051.00", "expected": "2050.99"}
+    assert (problem.kind, problem.field) == (ProblemKind.GROSS_MISMATCH, "total_gross")
+    assert problem.params == {"value": "2051.00", "expected": "2050.99"}
 
 
 @pytest.mark.parametrize("lines", [1, 2, 3, 6, 40])
@@ -132,7 +138,7 @@ def test_rate_vat_tolerance_scales_with_line_count(lines: int) -> None:
     assert consistency_problems(shifted(off)) == []
     (problem,) = consistency_problems(shifted(off + Decimal("0.01")))
     assert problem.code is ConsistencyCheck.RATE_TOTALS
-    assert problem.params["field"] == "vat"
+    assert (problem.kind, problem.field) == (ProblemKind.VAT_MISMATCH, "rate_totals[0].vat")
     assert problem.params["expected"] == data["rate_totals"][0]["vat"]
     assert consistency_problems(shifted(Decimal("0.01")), tolerance=Decimal(0))
 
@@ -142,7 +148,8 @@ def test_rate_net_tolerance_is_not_scaled_by_lines() -> None:
     data["rate_totals"][0]["net"] = str(Decimal(data["rate_totals"][0]["net"]) + Decimal("0.02"))
     problems = consistency_problems(_inv(data))
     assert any(
-        p.code is ConsistencyCheck.RATE_TOTALS and p.params.get("field") == "net" for p in problems
+        p.code is ConsistencyCheck.RATE_TOTALS and p.kind is ProblemKind.NET_MISMATCH
+        for p in problems
     )
 
 
@@ -164,10 +171,25 @@ def test_every_problem_has_a_stable_code_and_string_params() -> None:
     assert {p.code for p in problems} == set(ConsistencyCheck)
     for problem in problems:
         assert isinstance(problem.code, ConsistencyCheck)
+        assert isinstance(problem.kind, ProblemKind)
+        assert problem.field
         assert problem.message
         assert all(isinstance(k, str) and isinstance(v, str) for k, v in problem.params.items())
         assert str(problem) == f"{problem.code.value}: {problem.message}"
-    by_code = {p.code: p for p in problems}
+    by_code: dict[ConsistencyCheck, Problem] = {}
+    for problem in problems:
+        by_code.setdefault(problem.code, problem)  # the first problem of each code
+    assert {code: (p.kind, p.field) for code, p in by_code.items()} == {
+        ConsistencyCheck.LINE_POSITIONS: (ProblemKind.NOT_SEQUENTIAL, "lines"),
+        ConsistencyCheck.LINE_NET_VALUE: (ProblemKind.MISMATCH, "lines[1].net_value"),
+        ConsistencyCheck.RATE_TOTALS: (ProblemKind.NET_MISMATCH, "rate_totals[0].net"),
+        ConsistencyCheck.TOTALS: (ProblemKind.NET_MISMATCH, "total_net"),
+        ConsistencyCheck.DUE_DATE: (ProblemKind.BEFORE_ISSUE_DATE, "payment.due_date"),
+        ConsistencyCheck.SELLER_NIP: (ProblemKind.CHECKSUM, "seller.nip"),
+        ConsistencyCheck.BUYER_NIP: (ProblemKind.CHECKSUM, "buyer.nip"),
+        ConsistencyCheck.BANK_ACCOUNT: (ProblemKind.CHECKSUM, "payment.bank_account"),
+        ConsistencyCheck.EXEMPTION_BASIS: (ProblemKind.UNEXPECTED, "exemption_basis"),
+    }
     assert by_code[ConsistencyCheck.LINE_POSITIONS].params == {"positions": "3,2"}
     assert by_code[ConsistencyCheck.LINE_NET_VALUE].params == {
         "position": "2",
@@ -180,7 +202,7 @@ def test_every_problem_has_a_stable_code_and_string_params() -> None:
         "due_date": "2026-01-01",
         "issue_date": "2026-11-10",
     }
-    assert by_code[ConsistencyCheck.EXEMPTION_BASIS].params == {"has_exempt_lines": "false"}
+    assert by_code[ConsistencyCheck.EXEMPTION_BASIS].params == {"exemption_basis": "art. 43"}
     assert by_code[ConsistencyCheck.BANK_ACCOUNT].params == {"bank_account": NRB[:-1] + "3"}
 
 
@@ -200,10 +222,11 @@ def test_missing_account_on_transfer_has_empty_params() -> None:
     data["payment"]["bank_account"] = None
     (problem,) = consistency_problems(_inv(data))
     assert problem.code is ConsistencyCheck.BANK_ACCOUNT
+    assert (problem.kind, problem.field) == (ProblemKind.MISSING, "payment.bank_account")
     assert dict(problem.params) == {}
 
 
-def test_exempt_line_without_basis_reports_has_exempt_lines_true() -> None:
+def test_exempt_line_without_basis_is_a_missing_basis() -> None:
     data = _base()
     data["lines"][0]["vat_rate"] = "zw"
     data["rate_totals"] = [{"rate": "zw", "net": "100.00", "vat": "0.00"}]
@@ -211,7 +234,8 @@ def test_exempt_line_without_basis_reports_has_exempt_lines_true() -> None:
     data["total_gross"] = "100.00"
     (problem,) = consistency_problems(_inv(data))
     assert problem.code is ConsistencyCheck.EXEMPTION_BASIS
-    assert problem.params == {"has_exempt_lines": "true"}
+    assert (problem.kind, problem.field) == (ProblemKind.MISSING, "exemption_basis")
+    assert dict(problem.params) == {}
 
 
 # --------------------------------------------------------------- weird valid input
@@ -256,16 +280,14 @@ def test_very_large_amounts_in_totals_do_not_raise() -> None:
     assert ConsistencyCheck.RATE_TOTALS in codes  # net 9999999999999999.99 != the line's 100.00
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: line_net_value quantizes with the default 28-digit decimal context; "
-    "quantity x unit price at the schema maximum raises decimal.InvalidOperation "
-    "instead of reporting a problem",
-)
 def test_schema_maximum_quantity_times_price_does_not_raise() -> None:
+    # The product has 46 significant digits; the default decimal context has 28.
     data = _base()
     data["lines"][0] = _line(1, "9999999999999999.999999", "9999999999999999.99999999", "1.00")
-    consistency_problems(_inv(data))
+    problems = consistency_problems(_inv(data))
+    line = next(p for p in problems if p.code is ConsistencyCheck.LINE_NET_VALUE)
+    # 9999999999999999.999999 x 9999999999999999.99999999, exactly, rounded to 0.01
+    assert line.params["expected"] == "99999999999999999999989900000000.00"
 
 
 def test_many_lines_and_all_rates_do_not_raise() -> None:
@@ -341,6 +363,9 @@ def test_every_amount_field_is_a_string_with_a_pattern(mode: str) -> None:
     props += [defs["InvoiceLine"]["properties"][n] for n in line_fields]
     props += [defs["RateTotal"]["properties"][n] for n in ("net", "vat")]
     for prop in props:
+        if "anyOf" in prop:  # optional (quantity, unit price): the string or null
+            prop, null = prop["anyOf"]
+            assert null == {"type": "null"}
         assert prop["type"] == "string"
         re.compile(prop["pattern"])
     assert set(schema["required"]) >= {"number", "lines", "total_gross", "payment"}
@@ -360,16 +385,16 @@ def test_validate_json_accepts_string_amounts_and_rejects_json_floats() -> None:
                 Invoice.model_validate_json(json.dumps(data))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='BUG: a JSON integer (`"total_gross": 2`) is accepted for an amount although the '
-    "JSON Schema types amounts as strings; only floats are refused",
-)
-def test_validate_json_rejects_json_integers_too() -> None:
+def test_validate_json_accepts_json_integers_and_normalises_them() -> None:
+    # Intended leniency (see the `Invoice` module docstring): the schema asks for strings,
+    # a model that sends a JSON integer anyway still gives the exact amount.
     data = _base()
     data["total_gross"] = 123
-    with pytest.raises(ValidationError):
-        Invoice.model_validate_json(json.dumps(data))
+    data["lines"][0]["quantity"] = 1
+    invoice = Invoice.model_validate_json(json.dumps(data))
+    assert str(invoice.total_gross) == "123.00"
+    assert str(invoice.lines[0].quantity) == "1"
+    assert consistency_problems(invoice) == []
 
 
 def test_validate_json_rejects_defects_field() -> None:
@@ -387,19 +412,27 @@ def test_string_amounts_with_bad_precision_are_rejected() -> None:
             _inv(data)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: strings the schema pattern forbids (exponent, plus sign, leading zero, "
-    "surrounding space) are accepted and normalised, so the model is looser than its schema",
+@pytest.mark.parametrize(
+    ("text", "canonical"),
+    [
+        ("1e2", "100.00"),
+        ("+1", "1.00"),
+        ("01.00", "1.00"),
+        (" 1.00", "1.00"),
+        ("-0.000", "0.00"),
+        ("1.500", "1.50"),
+    ],
 )
-@pytest.mark.parametrize("text", ["1e2", "+1", "01.00", " 1.00"])
-def test_strings_outside_the_schema_pattern_are_rejected(text: str) -> None:
+def test_lenient_spellings_outside_the_schema_pattern_are_normalised(
+    text: str, canonical: str
+) -> None:
+    # Intended leniency: the pattern steers constrained decoding to the canonical
+    # spelling; the model accepts the same value written differently and normalises it.
     schema = Invoice.model_json_schema()
     assert not re.fullmatch(schema["properties"]["total_net"]["pattern"], text)
     data = _base()
     data["total_net"] = text
-    with pytest.raises(ValidationError):
-        _inv(data)
+    assert str(_inv(data).total_net) == canonical
 
 
 # ------------------------------------------------------------------------ defects

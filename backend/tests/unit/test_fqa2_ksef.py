@@ -2,11 +2,13 @@
 nested `.editorconfig` files of the bundled official KSeF material."""
 
 import socket
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, NoReturn
 
 import pytest
 from lxml import etree
+from pydantic import ValidationError
 
 from digital_mailroom.extraction.ksef import FA3_NAMESPACE, parse_fa3, validate_fa3
 from digital_mailroom.extraction.ksef.schema import XSD_DIR
@@ -214,7 +216,6 @@ def test_none_optionals_never_leave_empty_or_literal_none(
     ("changes", "element"),
     [
         ({"issue_date": "2025-08-31", "sale_date": "2025-08-31"}, "DataWytworzeniaFa"),
-        ({"total_gross": "12345678901234567.00"}, "P_15"),
         ({"seller": {"country_code": "ZZ"}}, "KodKraju"),
         ({"buyer": {"country_code": "XX"}}, "KodKraju"),
     ],
@@ -232,6 +233,19 @@ def test_out_of_schema_input_names_the_number_and_quotes_the_validator(
     assert all(part.startswith("line ") for part in detail.split("; "))
     assert element in message
     assert "{" + FA3_NAMESPACE not in message  # names are printed bare, as validate_fa3 does
+
+
+def test_an_amount_the_model_refuses_is_still_refused_by_the_renderer(
+    records: list[InvoiceRecord],
+) -> None:
+    # The model refuses more than 16 integer digits, like FA(3); bypass validation
+    # (`model_copy`) to reach the renderer's own schema check.
+    record = records[1]
+    with pytest.raises(ValidationError, match="16 digits before the decimal point"):
+        _lenient(record, total_gross="12345678901234567.00")
+    broken = record.model_copy(update={"total_gross": Decimal("12345678901234567.00")})
+    with pytest.raises(ValueError, match=r"valid FA\(3\) document: line \d+: .*P_15"):
+        render_ksef_xml(broken)
 
 
 def test_schema_limits_are_exact_at_the_boundaries(records: list[InvoiceRecord]) -> None:

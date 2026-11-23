@@ -6,7 +6,10 @@ and the manifest stores it as the expected extraction result, so every generated
 a known correct answer.
 
 `InvoiceRecord` extends the lenient domain `Invoice` (`domain/types/invoice.py`) with
-`defects` and a strict self-check: it refuses any problem reported by
+`defects`, makes the fields `Invoice` leaves optional required again (place of issue,
+the second address line, a line's unit, quantity and unit price, the due date and the
+payment form; never paid), so the renderers always get a complete invoice, and adds a
+strict self-check: it refuses any problem reported by
 `domain.rules.consistency.consistency_problems` (zero tolerance), so a renderer is never
 fed an inconsistent record. Arithmetic: `domain/rules/amounts.py` (FA(3) conventions,
 half-up rounding, VAT on the per-rate sum). Stage 7 (deliberate defects) allows a single
@@ -20,9 +23,9 @@ import string
 from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Final, Self
+from typing import TYPE_CHECKING, Any, Final, Literal, Self
 
-from pydantic import model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from digital_mailroom.domain.organization import (
     ORGANIZATION_ADDRESS_LINE1,
@@ -48,7 +51,11 @@ from digital_mailroom.domain.types.invoice import (
     Party,
     Payment,
     PaymentForm,
+    Quantity,
     RateTotal,
+    Text256,
+    Text512,
+    UnitPrice,
     VatRate,
 )
 from digital_mailroom.tools.synth.catalogue import (
@@ -70,6 +77,8 @@ __all__ = [
     "CENT",
     "CURRENCY",
     "DEFAULT_SEED",
+    "ISSUE_WINDOW_DAYS",
+    "MAX_DUE_DAYS",
     "MPP_THRESHOLD",
     "REFERENCE_DATE",
     "ConsistencyCheck",
@@ -81,6 +90,9 @@ __all__ = [
     "Payment",
     "PaymentForm",
     "RateTotal",
+    "RecordLine",
+    "RecordParty",
+    "RecordPayment",
     "VatRate",
     "compute_rate_totals",
     "generate_invoice_records",
@@ -145,14 +157,56 @@ if _CHECK_CODES - {defect.value for defect in Defect}:
 # ------------------------------------------------------------------------ the record
 
 
+# The record parts make required what the lenient `Invoice` parts leave optional. They
+# also accept an instance of the lenient part (`from_attributes`) and re-validate it, so
+# `InvoiceRecord(lines=(InvoiceLine(...),))` keeps working.
+_RECORD_PART: Final = ConfigDict(frozen=True, extra="forbid", from_attributes=True)
+
+
+class RecordParty(Party):
+    """A `Party` with both address lines."""
+
+    model_config = _RECORD_PART
+
+    address_line2: Text512
+
+
+class RecordLine(InvoiceLine):
+    """An `InvoiceLine` with unit, quantity and unit net price."""
+
+    model_config = _RECORD_PART
+
+    unit: Text256
+    quantity: Quantity
+    unit_net_price: UnitPrice
+
+
+class RecordPayment(Payment):
+    """An unpaid `Payment` with a due date and a form; the account stays optional (a
+    record may declare the `bank_account` defect: a transfer without an account)."""
+
+    model_config = _RECORD_PART
+
+    due_date: date
+    form: PaymentForm
+    paid: Literal[False] = False
+    payment_date: None = None
+
+
 class InvoiceRecord(Invoice):
     """A generated invoice: the ground truth every renderer consumes.
 
-    On top of the `Invoice` format checks it runs `consistency_problems` with zero
-    tolerance and refuses any problem that `defects` does not declare; every declared
-    consistency defect must really fail, so `defects` always describes the record.
+    Every field a renderer prints is present (the `Record*` parts). On top of the
+    `Invoice` format checks it runs `consistency_problems` with zero tolerance and refuses
+    any problem that `defects` does not declare; every declared consistency defect must
+    really fail, so `defects` always describes the record.
     """
 
+    place_of_issue: Text256
+    seller: RecordParty
+    buyer: RecordParty
+    lines: tuple[RecordLine, ...] = Field(min_length=1)
+    payment: RecordPayment
     # Deliberate defects (stage 7). Empty for the clean records of stage 1.
     defects: tuple[Defect, ...] = ()
 
@@ -177,9 +231,9 @@ class InvoiceRecord(Invoice):
 # -------------------------------------------------------------- record helpers
 
 
-def organization_party() -> Party:
+def organization_party() -> RecordParty:
     """The organisation as the buyer of every generated cost invoice."""
-    return Party(
+    return RecordParty(
         name=ORGANIZATION_NAME,
         nip=ORGANIZATION_NIP,
         address_line1=ORGANIZATION_ADDRESS_LINE1,
@@ -257,6 +311,7 @@ def record_from_json(data: dict[str, Any]) -> InvoiceRecord:
 
 _LINE_COUNT_WEIGHTS: Final = (30, 25, 18, 12, 9, 6)  # 1..MAX_LINES lines
 _DUE_DAYS: Final = (7, 7, 10, 14, 14, 14, 21, 30, 30)
+MAX_DUE_DAYS: Final = max(_DUE_DAYS)
 _SALE_OFFSET_WEIGHTS: Final = (60, 12, 10, 8, 6, 4)  # sale date 0..5 days before issue
 
 
@@ -301,9 +356,9 @@ def _quantity_for(rng: random.Random, item: Item) -> Decimal:
     return Decimal(rng.randint(item.quantity_min, item.quantity_max))
 
 
-def _make_lines(specs: list[tuple[Item, Decimal, Decimal]]) -> list[InvoiceLine]:
+def _make_lines(specs: list[tuple[Item, Decimal, Decimal]]) -> list[RecordLine]:
     return [
-        InvoiceLine(
+        RecordLine(
             position=position,
             name=item.name,
             unit=item.unit,
@@ -316,7 +371,7 @@ def _make_lines(specs: list[tuple[Item, Decimal, Decimal]]) -> list[InvoiceLine]
     ]
 
 
-def _gross(lines: list[InvoiceLine]) -> Decimal:
+def _gross(lines: list[RecordLine]) -> Decimal:
     return sum((total.net + total.vat for total in compute_rate_totals(lines)), Decimal("0.00"))
 
 
@@ -344,7 +399,7 @@ def _quantity_step(item: Item) -> Decimal:
 
 
 def _generate_one(
-    fake: "Faker", seed: int, index: int, reference_date: date, buyer: Party
+    fake: "Faker", seed: int, index: int, reference_date: date, buyer: RecordParty
 ) -> InvoiceRecord:
     rng = _record_rng(seed, index)
     # Re-seeding the shared instance makes this record independent of the ones before it.
@@ -355,7 +410,7 @@ def _generate_one(
     seller_nip = generate_nip(rng)
     while seller_nip == buyer.nip:
         seller_nip = generate_nip(rng)
-    seller = Party(
+    seller = RecordParty(
         name=_seller_name(rng, fake, kind),
         nip=seller_nip,
         address_line1=fake.street_address(),
@@ -395,7 +450,7 @@ def _generate_one(
         total_net=total_net,
         total_vat=total_vat,
         total_gross=total_net + total_vat,
-        payment=Payment(
+        payment=RecordPayment(
             due_date=due_date,
             form=PaymentForm.TRANSFER,
             bank_account=generate_nrb(rng),

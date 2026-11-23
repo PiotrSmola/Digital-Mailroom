@@ -153,8 +153,13 @@ def _m_rate_totals_missing(d: Data) -> None:
     sync_totals(d)
 
 
-def _m_rate_totals_order(d: Data) -> None:
-    d["rate_totals"].reverse()
+def _m_rate_totals_duplicate(d: Data) -> None:
+    d["rate_totals"].append(d["rate_totals"][-1])
+    sync_totals(d)
+
+
+def _m_rate_totals_extra(d: Data) -> None:
+    d["rate_totals"].append({"rate": "8", "net": "1.00", "vat": "0.08"})
     sync_totals(d)
 
 
@@ -206,7 +211,8 @@ _CASES: list[tuple[ConsistencyCheck, Callable[[Data], None], bool]] = [
     (ConsistencyCheck.LINE_NET_VALUE, _m_line_net_banker, False),
     (ConsistencyCheck.RATE_TOTALS, _m_rate_totals, False),
     (ConsistencyCheck.RATE_TOTALS, _m_rate_totals_missing, False),
-    (ConsistencyCheck.RATE_TOTALS, _m_rate_totals_order, False),
+    (ConsistencyCheck.RATE_TOTALS, _m_rate_totals_duplicate, False),
+    (ConsistencyCheck.RATE_TOTALS, _m_rate_totals_extra, False),
     (ConsistencyCheck.TOTALS, _m_totals_gross, False),
     (ConsistencyCheck.TOTALS, _m_totals_net, False),
     (ConsistencyCheck.TOTALS, _m_totals_vat, False),
@@ -371,9 +377,12 @@ def test_ints_and_decimals_are_accepted_as_amounts() -> None:
 
 def test_amounts_have_at_most_two_places_and_are_canonicalised() -> None:
     data = base_data()
-    data["total_net"] = "35.150"
+    data["total_net"] = "35.151"
     with pytest.raises(ValidationError, match="decimal places"):
         build(data)
+    data = base_data()
+    data["total_net"] = "35.150"  # trailing zeros are not decimal places
+    assert str(build(data).total_net) == "35.15"
     data = base_data()
     data["lines"][0]["net_value"] = "20"
     assert str(build(data).lines[0].net_value) == "20.00"
@@ -417,7 +426,8 @@ def test_bad_quantities_are_rejected(bad: str) -> None:
         ("150", "150.00"),
         ("0.1", "0.10"),
         ("0.125", "0.125"),
-        ("10.5000", "10.5000"),
+        ("10.5000", "10.50"),  # superfluous trailing zeros are dropped
+        ("0.12500", "0.125"),
         ("1.12345678", "1.12345678"),
     ],
 )
