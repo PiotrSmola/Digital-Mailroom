@@ -1,4 +1,4 @@
-import { ApiError, errorFromBody } from './errors';
+import { ApiError, errorFromBody, isAbortError } from './errors';
 import { notifySessionExpired } from './session';
 
 /**
@@ -50,7 +50,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, endsSession
       headers,
     });
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    if (isAbortError(error)) throw error;
     throw new ApiError({ status: 0, code: 'network_error', cause: error });
   }
   if (!response.ok) {
@@ -79,6 +79,7 @@ export async function restRequest<T>(
   );
   if (response.status === 204) return undefined as T;
   const data = await readJson(response);
-  if (data === undefined) throw new ApiError({ status: response.status, code: 'unexpected_response' });
+  // Every other success of the contract has a JSON body: empty or not JSON is malformed.
+  if (data === undefined || data === null) throw new ApiError({ status: response.status, code: 'unexpected_response' });
   return data as T;
 }

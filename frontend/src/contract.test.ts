@@ -33,8 +33,8 @@ describe('enums of schema.graphql', () => {
     expect([...values]).toEqual(type.getValues().map((value) => value.name));
   });
 
-  it('UNSUPPORTED_VARIANTS lists the 23 kinds of unsupported_variant', () => {
-    expect(UNSUPPORTED_VARIANTS).toHaveLength(23);
+  it('UNSUPPORTED_VARIANTS lists the 25 kinds of unsupported_variant (extraction/ksef/variants.py)', () => {
+    expect(UNSUPPORTED_VARIANTS).toHaveLength(25);
   });
 });
 
@@ -105,7 +105,7 @@ describe('finding sentences', () => {
   const rows = findingRows();
 
   it('the README table was read', () => {
-    // 27 rows; unsupported_variant expands to its 23 kinds, invalid_extraction to 2.
+    // 28 rows; unsupported_variant expands to its 25 kinds, invalid_extraction to 2.
     expect(rows.length).toBeGreaterThan(40);
     expect(new Set(rows.map((row) => row.code))).toEqual(new Set(SCHEMA_ENUMS.FindingCode));
   });

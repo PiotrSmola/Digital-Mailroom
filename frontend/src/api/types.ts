@@ -2,7 +2,7 @@
 // (components.schemas). GraphQL shapes are generated (src/api/generated); this file covers
 // what GraphQL does not: request and response bodies of /api, error bodies and the
 // WebSocket messages. contract.test.ts checks the code lists against openapi.yaml.
-import type { Department, DocumentStatus, KnownDocType, RejectionReason, Stage, UserRole } from './enums';
+import type { Department, DocumentStatus, FindingCode, FindingKind, KnownDocType, RejectionReason, Stage, UserRole } from './enums';
 
 // ------------------------------------------------------------------------------ errors
 
@@ -10,6 +10,7 @@ import type { Department, DocumentStatus, KnownDocType, RejectionReason, Stage, 
 export const ERROR_CODES = [
   'not_authenticated',
   'invalid_credentials',
+  'too_many_requests',
   'forbidden',
   'origin_not_allowed',
   'not_found',
@@ -28,6 +29,7 @@ export const ERROR_CODES = [
   'document_not_reviewable',
   'document_not_rejectable',
   'document_not_retryable',
+  'document_not_stuck',
   'document_not_reclassifiable',
   'document_type_required',
   'invalid_document_data',
@@ -60,6 +62,8 @@ export interface ErrorDetails {
   version?: number;
   /** Upload limit in bytes (413, optional). */
   maxBytes?: number;
+  /** Seconds until the next sign-in attempt is accepted (429 `too_many_requests`). */
+  retryAfter?: number;
   /** Field problems (422). */
   errors?: FieldError[];
 }
@@ -172,6 +176,37 @@ interface Versioned {
 export interface ApproveRequest extends Versioned {
   /** Absent: approve the extracted data as it is. Present: these data become `final`. */
   data?: InvoiceInput;
+}
+
+/** `POST /api/documents/{id}/validate`: the corrected invoice to check (nothing is saved). */
+export interface ValidateRequest {
+  data: InvoiceInput;
+}
+
+/** `RuleFinding`: a rule result, shaped like the GraphQL `Finding` (stage `validate`). */
+export interface RuleFinding {
+  code: FindingCode;
+  kind: FindingKind | null;
+  field: string | null;
+  passed: boolean;
+  params: Record<string, string>;
+  stage: 'validate';
+}
+
+/** `RuleFieldState`: one leaf of the corrected data, shaped like the GraphQL `FieldStateEntry`. */
+export interface RuleFieldState {
+  path: string;
+  state: 'confirmed' | 'rule_failed';
+  findings: RuleFinding[];
+}
+
+/**
+ * 200 of `POST /validate`: what the rules say about the given data. Approving the same data
+ * stores exactly this as `Document.finalFindings` / `finalFieldStates`.
+ */
+export interface ValidationResult {
+  findings: RuleFinding[];
+  fieldStates: RuleFieldState[];
 }
 
 export interface RejectRequest extends Versioned {

@@ -24,6 +24,16 @@ describe('errorMessage', () => {
     expect(errorMessage(new ApiError({ status: 409, code: 'document_version_conflict' }))).toMatch(/zmienił się/);
   });
 
+  it('says when the next sign-in attempt is accepted (429 retryAfter)', async () => {
+    const limited = (retryAfter?: number) =>
+      errorMessage(new ApiError({ status: 429, code: 'too_many_requests', details: retryAfter ? { retryAfter } : {} }));
+    expect(limited()).toBe('Za dużo nieudanych prób logowania. Odczekaj chwilę i spróbuj ponownie.');
+    expect(limited(45)).toMatch(/za 45 s.$/);
+    expect(limited(840)).toMatch(/za 14 min.$/);
+    await changeLanguage('en');
+    expect(limited(61)).toMatch(/in 2 min.$/);
+  });
+
   it('gives anything else the generic message', () => {
     expect(errorMessage(new Error('boom'))).toBe('Serwer zwrócił nieoczekiwaną odpowiedź. Spróbuj ponownie.');
   });

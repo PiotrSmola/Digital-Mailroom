@@ -51,7 +51,10 @@ export const DOCUMENT_STATUSES = [
   'FAILED',
 ] as const satisfies readonly DocumentStatus[];
 
-/** Statuses of a document still moving through the pipeline on its own. */
+/**
+ * Statuses of a document still moving through the pipeline on its own. An admin may
+ * `retry` one that has not changed for 15 minutes (stuck); `availableActions` says when.
+ */
 export const PROCESSING_STATUSES = [
   'RECEIVED',
   'TEXT_READY',
@@ -122,6 +125,7 @@ export const FINDING_CODES = [
   'no_extractor_for_type',
   'ksef_schema_invalid',
   'invalid_extraction',
+  'invalid_model_answer',
 ] as const satisfies readonly FindingCode[];
 
 /** The kinds of `unsupported_variant` (`extraction/ksef/variants.py` UnsupportedVariant). */
@@ -143,12 +147,14 @@ export const UNSUPPORTED_VARIANTS = [
   'special_procedure',
   'taxi_lump_sum',
   'buyer_without_nip',
+  'settlement_adjustment',
   'gross_pricing',
   'discount',
   'historical_vat_rate',
   'no_lines',
   'incomplete_line',
   'buyer_incomplete',
+  'partial_payment',
 ] as const satisfies readonly FindingKind[];
 
 export const FINDING_KINDS = [
@@ -183,6 +189,7 @@ export const STAGE_ERROR_CODES = [
   'corrupt_file',
   'llm_provider_not_configured',
   'llm_provider_unavailable',
+  'llm_request_rejected',
   'invalid_stage_input',
 ] as const satisfies readonly StageErrorCode[];
 

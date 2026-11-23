@@ -1,15 +1,27 @@
 import type { TypedDocumentNode } from '@graphql-typed-document-node/core';
 import { ClientError, GraphQLClient, type RequestOptions, type Variables } from 'graphql-request';
 
-import { ApiError, errorFromBody, isKnownErrorCode } from './errors';
+import { ApiError, errorFromBody, isAbortError, isKnownErrorCode } from './errors';
 import { apiUrl } from './http';
 import { notifySessionExpired } from './session';
 import type { ErrorDetails } from './types';
 
+/** A JSON body of a REST-style error (`{"code": ...}`), or null for anything else. */
+async function restErrorBody(response: Response): Promise<object | null> {
+  try {
+    const body = (await response.clone().json()) as unknown;
+    return body !== null && typeof body === 'object' && !Array.isArray(body) && 'code' in body ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * `fetch` for GraphQL: a request without a session is answered with HTTP 401
- * `{"code": "not_authenticated"}` before GraphQL runs, which is not a GraphQL response;
- * turn it (and network failures) into an ApiError here. Everything else goes to
+ * `fetch` for GraphQL. Answers produced before GraphQL runs are not GraphQL responses:
+ * HTTP 401 `{"code": "not_authenticated"}` without a session, and any other non-2xx with
+ * the contract's `{"code", "details"?}` body (403 `origin_not_allowed`, 500
+ * `internal_error`, a proxy's 413...). Those, and network failures, become ApiErrors
+ * here. A non-2xx GraphQL response (`{"errors": [...]}`) and every 200 go on to
  * graphql-request, which reports GraphQL errors as ClientError.
  */
 const graphqlFetch: typeof fetch = async (input, init) => {
@@ -17,11 +29,13 @@ const graphqlFetch: typeof fetch = async (input, init) => {
   try {
     response = await fetch(input, { ...init, credentials: 'same-origin' });
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    if (isAbortError(error)) throw error;
     throw new ApiError({ status: 0, code: 'network_error', cause: error });
   }
-  if (response.status === 401) {
-    const error = errorFromBody(401, await response.json().catch(() => null));
+  if (response.ok) return response;
+  const body = await restErrorBody(response);
+  if (body !== null || response.status === 401) {
+    const error = errorFromBody(response.status, body);
     if (error.code === 'not_authenticated') notifySessionExpired();
     throw error;
   }

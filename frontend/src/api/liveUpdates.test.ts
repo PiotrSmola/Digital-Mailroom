@@ -53,14 +53,16 @@ describe('live invalidation', () => {
     expect(stale(queryKeys.me)).toBe(false);
   });
 
-  it('ignores a status change the cache already has (stale or duplicate event)', () => {
+  it('a status change the detail already has skips the detail but still refreshes the lists', () => {
     const { invalidator, stale } = setup();
     invalidator.handleEvent(changed(5));
     invalidator.handleEvent(changed(4));
     vi.advanceTimersByTime(STATS_INTERVAL_MS);
 
     expect(stale(queryKeys.documents.detail(ID))).toBe(false);
-    expect(stale(queryKeys.documents.list({ page: 1 }))).toBe(false);
+    // The lists may be older than the detail (fetched before it).
+    expect(stale(queryKeys.documents.list({ page: 1 }))).toBe(true);
+    expect(stale(queryKeys.failed.list({}))).toBe(true);
   });
 
   it('refreshes the document and the lists on a newer version', () => {
@@ -111,13 +113,17 @@ describe('live invalidation', () => {
     expect(stale(queryKeys.documents.list({ page: 1 }))).toBe(true);
   });
 
-  it('hello after a reconnect refetches everything; the first hello nothing', () => {
+  it.each([false, true])('every hello refetches all document data at once, not the session (reconnect: %s)', (reconnect) => {
     const { invalidator, stale } = setup();
-    invalidator.handleHello({ reconnect: false });
-    expect(stale(queryKeys.documents.detail(ID))).toBe(false);
-
-    invalidator.handleHello({ reconnect: true });
+    invalidator.handleHello({ reconnect });
     expect(stale(queryKeys.documents.detail(ID))).toBe(true);
+    expect(stale(queryKeys.documents.list({ page: 1 }))).toBe(true);
+    expect(stale(queryKeys.me)).toBe(false);
+  });
+
+  it('a hello after the server closed for a user change refetches the session too', () => {
+    const { invalidator, stale } = setup();
+    invalidator.handleHello({ reconnect: true, userChanged: true });
     expect(stale(queryKeys.me)).toBe(true);
   });
 
