@@ -26,9 +26,11 @@ import time
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Final
+
+from pydantic import ValidationError
 
 from digital_mailroom.tools.synth.degrade import IMAGE_PROFILES, pdf_to_image_with_params
 from digital_mailroom.tools.synth.ksef_xml import render_ksef_xml
@@ -47,6 +49,8 @@ from digital_mailroom.tools.synth.manifest import (
 )
 from digital_mailroom.tools.synth.records import (
     DEFAULT_SEED,
+    ISSUE_WINDOW_DAYS,
+    MAX_DUE_DAYS,
     REFERENCE_DATE,
     InvoiceRecord,
     generate_invoice_records,
@@ -57,6 +61,10 @@ from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf
 
 DEFAULT_COUNT: Final = 30
 EXAMPLES_COUNT: Final = 3
+# The committed examples have a seed of their own: with the default seed they would be
+# records 0-2 of every default data set (record i does not depend on the count), so a demo
+# loading both would see byte-identical files and duplicate invoice numbers.
+EXAMPLES_SEED: Final = 20261101
 PDF_LAYOUT: Final = "basic"
 XML_LAYOUT: Final = "fa3"
 DEV_SHARE_PERCENT: Final = 70
@@ -89,6 +97,30 @@ def check_image_profiles(profiles: Sequence[str]) -> tuple[str, ...]:
 
 check_image_profiles(GENERATOR_PROFILES)
 
+# Dates FA(3) can express: `Naglowek/DataWytworzeniaFa` (derived from the issue date)
+# starts at 2025-09-01 and every FA(3) date ends at 2050-01-01. Issue dates go back
+# `ISSUE_WINDOW_DAYS` from the reference date and due dates up to `MAX_DUE_DAYS` after
+# the issue date, so the reference date must leave room on both sides.
+FA3_EARLIEST_CREATION: Final = date(2025, 9, 1)
+FA3_LATEST_DATE: Final = date(2050, 1, 1)
+EARLIEST_REFERENCE_DATE: Final = FA3_EARLIEST_CREATION + timedelta(days=ISSUE_WINDOW_DAYS)
+LATEST_REFERENCE_DATE: Final = FA3_LATEST_DATE - timedelta(days=MAX_DUE_DAYS)
+
+
+def check_reference_date(reference_date: date, forms: Sequence[DocForm]) -> date:
+    """`reference_date`; `ValueError` when the KSeF XML of its records cannot be valid."""
+    if DocForm.KSEF_XML in forms and not (
+        EARLIEST_REFERENCE_DATE <= reference_date <= LATEST_REFERENCE_DATE
+    ):
+        raise ValueError(
+            f"{reference_date} is outside {EARLIEST_REFERENCE_DATE}..{LATEST_REFERENCE_DATE}: "
+            f"FA(3) dates an invoice's creation from {FA3_EARLIEST_CREATION} (issue dates go "
+            f"back {ISSUE_WINDOW_DAYS} days) and accepts no date after {FA3_LATEST_DATE} "
+            f"(due dates up to {MAX_DUE_DAYS} days after issue); pick a date in the range "
+            "or leave ksef_xml out of --forms"
+        )
+    return reference_date
+
 
 class GenerationError(RuntimeError):
     """The run cannot produce a valid data set (unrenderable record, unwritable output)."""
@@ -107,6 +139,7 @@ class Options:
 
     def __post_init__(self) -> None:
         check_image_profiles(self.image_profiles)
+        check_reference_date(self.reference_date, self.forms)
 
 
 # ------------------------------------------------------------------ derivations
@@ -169,15 +202,25 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
     if options.clean:
         _clean(out)
     _prepare(out)
-    records = generate_invoice_records(options.seed, options.count, options.reference_date)
+    try:
+        records = generate_invoice_records(options.seed, options.count, options.reference_date)
+    except (ValueError, RuntimeError) as error:  # a ValidationError is a ValueError
+        raise GenerationError(f"cannot generate the records: {error}") from error
     entries: list[ManifestEntry] = []
     for index, record in enumerate(records):
         numbers = sibling_numbers(record, len(_NUMBER_SLOT))
         split = split_for(options.seed, index)
         for form in options.forms:
-            file_record = with_number(record, numbers[_NUMBER_SLOT[form]])
             profile = profile_for(index, options.image_profiles) if form is DocForm.IMAGE else None
             relative = file_path(form, index, profile)
+            number = numbers[_NUMBER_SLOT[form]]
+            try:
+                file_record = with_number(record, number)
+            except ValidationError as error:
+                raise GenerationError(
+                    f"record {index} ({record.number}): cannot give {relative} the number "
+                    f"{number!r}: {error}"
+                ) from error
             try:
                 data, degradation = _render(
                     file_record, form, seed=options.seed, index=index, profile=profile
@@ -216,13 +259,19 @@ def _clean(out: Path) -> None:
     if target == root or not target.is_relative_to(root):
         raise GenerationError(f"--clean only works inside {DATASETS_DIR}/, not on {out}")
     if target.exists():
+        if not target.is_dir():
+            raise GenerationError(f"--clean needs a directory, but {out} is a file")
         try:
             shutil.rmtree(target)
         except PermissionError as error:
             raise GenerationError(f"cannot delete {out}: {error}. {_WRITE_HINT}") from error
+        except OSError as error:
+            raise GenerationError(f"cannot delete {out}: {error}") from error
 
 
 def _prepare(out: Path) -> None:
+    if out.exists() and not out.is_dir():
+        raise GenerationError(f"the output {out} is a file, not a directory")
     try:
         out.mkdir(parents=True, exist_ok=True)
         (out / MANIFEST_NAME).unlink(missing_ok=True)
@@ -231,6 +280,8 @@ def _prepare(out: Path) -> None:
         probe.unlink()
     except PermissionError as error:
         raise GenerationError(f"cannot write to {out}: {error.strerror}. {_WRITE_HINT}") from error
+    except OSError as error:
+        raise GenerationError(f"cannot write to {out}: {error}") from error
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -239,6 +290,8 @@ def _write(path: Path, data: bytes) -> None:
         path.write_bytes(data)
     except PermissionError as error:
         raise GenerationError(f"cannot write {path}: {error.strerror}. {_WRITE_HINT}") from error
+    except OSError as error:
+        raise GenerationError(f"cannot write {path}: {error}") from error
 
 
 # ----------------------------------------------------------------- command line
@@ -275,7 +328,12 @@ def _parser() -> argparse.ArgumentParser:
         description="Generate synthetic cost invoices (KSeF XML, PDF, scan/photo JPEG) "
         "with a manifest of the expected extraction results.",
     )
-    parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="default: %(default)s")
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help=f"default: {DEFAULT_SEED}, with --examples {EXAMPLES_SEED}",
+    )
     parser.add_argument(
         "--count",
         type=_count,
@@ -308,7 +366,8 @@ def _parser() -> argparse.ArgumentParser:
         "--reference-date",
         type=date.fromisoformat,
         default=REFERENCE_DATE,
-        help="issue dates fall within 60 days before it (default: %(default)s)",
+        help=f"issue dates fall within {ISSUE_WINDOW_DAYS} days before it (default: "
+        f"%(default)s; with ksef_xml from {EARLIEST_REFERENCE_DATE} to {LATEST_REFERENCE_DATE})",
     )
     parser.add_argument(
         "--clean",
@@ -318,19 +377,26 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--examples",
         action="store_true",
-        help=f"small committed preset: {EXAMPLES_COUNT} records into {EXAMPLES_DIR}, cleaned first",
+        help=f"small committed preset: {EXAMPLES_COUNT} records of seed {EXAMPLES_SEED} into "
+        f"{EXAMPLES_DIR}, cleaned first",
     )
     return parser
 
 
 def options_from_args(argv: Sequence[str] | None = None) -> Options:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
     examples: bool = args.examples
+    default_seed = EXAMPLES_SEED if examples else DEFAULT_SEED
     default_count = EXAMPLES_COUNT if examples else DEFAULT_COUNT
     default_out = EXAMPLES_DIR if examples else GENERATED_DIR
+    try:
+        check_reference_date(args.reference_date, args.forms)
+    except ValueError as error:
+        parser.error(f"argument --reference-date: {error}")
     return Options(
         out=args.out if args.out is not None else default_out,
-        seed=args.seed,
+        seed=args.seed if args.seed is not None else default_seed,
         count=args.count if args.count is not None else default_count,
         forms=args.forms,
         reference_date=args.reference_date,
