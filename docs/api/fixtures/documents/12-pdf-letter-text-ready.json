@@ -1,0 +1,59 @@
+{
+  "id": "fdd4e14f-222d-5937-9dfd-1504eeafeb5f",
+  "version": 2,
+  "status": "TEXT_READY",
+  "docType": null,
+  "department": null,
+  "contentKind": "text",
+  "file": {
+    "filename": "pismo-kursant-K204518.pdf",
+    "contentType": "application/pdf",
+    "sizeBytes": 88214,
+    "sha256": "0e4c8a2f6d1b5e9a3c7f0b4d8e2a6c1f5b9d3e7a0c4f8b2d6e1a5c9f3b7d0e4a",
+    "url": "/api/documents/fdd4e14f-222d-5937-9dfd-1504eeafeb5f/file",
+    "downloadUrl": "/api/documents/fdd4e14f-222d-5937-9dfd-1504eeafeb5f/file?download=1"
+  },
+  "pages": [
+    {
+      "number": 1,
+      "url": "/api/documents/fdd4e14f-222d-5937-9dfd-1504eeafeb5f/pages/1.png"
+    },
+    {
+      "number": 2,
+      "url": "/api/documents/fdd4e14f-222d-5937-9dfd-1504eeafeb5f/pages/2.png"
+    }
+  ],
+  "receivedAt": "2026-11-23T10:57:03.000Z",
+  "updatedAt": "2026-11-23T10:57:03.248Z",
+  "referenceDate": "2026-11-23",
+  "uploadedBy": {
+    "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+    "email": "admin@wektra.example",
+    "displayName": "Tomasz Lewandowski",
+    "role": "admin",
+    "department": null
+  },
+  "summary": null,
+  "extracted": null,
+  "final": null,
+  "findings": [],
+  "fieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4141",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T10:57:03.015Z",
+      "finishedAt": "2026-11-23T10:57:03.248Z",
+      "durationMs": 233,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "586cdabd-2828-50b0-adbc-5a73b5c7d516"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": []
+}

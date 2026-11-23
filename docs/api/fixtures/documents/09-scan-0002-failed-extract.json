@@ -1,0 +1,122 @@
+{
+  "id": "7b929e10-06ee-5210-a735-6bea687998e3",
+  "version": 7,
+  "status": "FAILED",
+  "docType": "invoice",
+  "department": "accounting",
+  "contentKind": "image",
+  "file": {
+    "filename": "invoice-image-0002-scan.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 516797,
+    "sha256": "0c46ca3bc371818799d2c676f2e25fb463c8cc53ca34eef4dd009c061a7aac3c",
+    "url": "/api/documents/7b929e10-06ee-5210-a735-6bea687998e3/file",
+    "downloadUrl": "/api/documents/7b929e10-06ee-5210-a735-6bea687998e3/file?download=1"
+  },
+  "pages": [
+    {
+      "number": 1,
+      "url": "/api/documents/7b929e10-06ee-5210-a735-6bea687998e3/pages/1.png"
+    }
+  ],
+  "receivedAt": "2026-11-21T11:05:33.000Z",
+  "updatedAt": "2026-11-21T11:18:21.005Z",
+  "referenceDate": "2026-11-21",
+  "uploadedBy": null,
+  "summary": null,
+  "extracted": null,
+  "final": null,
+  "findings": [],
+  "fieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4132",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-21T11:05:33.015Z",
+      "finishedAt": "2026-11-21T11:05:34.559Z",
+      "durationMs": 1544,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "34f2a4d9-5186-5de2-8e5f-0839c6896e74"
+    },
+    {
+      "id": "4133",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-21T11:05:34.574Z",
+      "finishedAt": "2026-11-21T11:05:36.984Z",
+      "durationMs": 2410,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "34f2a4d9-5186-5de2-8e5f-0839c6896e74"
+    },
+    {
+      "id": "4134",
+      "stage": "extract",
+      "attempt": 1,
+      "outcome": "retry",
+      "startedAt": "2026-11-21T11:05:36.999Z",
+      "finishedAt": "2026-11-21T11:15:36.999Z",
+      "durationMs": 600000,
+      "errorCode": "stage_timeout",
+      "errorMessage": "extract: no result within 600 s",
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "34f2a4d9-5186-5de2-8e5f-0839c6896e74"
+    },
+    {
+      "id": "4135",
+      "stage": "extract",
+      "attempt": 2,
+      "outcome": "retry",
+      "startedAt": "2026-11-21T11:15:41.999Z",
+      "finishedAt": "2026-11-21T11:15:45.001Z",
+      "durationMs": 3002,
+      "errorCode": "llm_provider_unavailable",
+      "errorMessage": "extract: model server http://host.docker.internal:1234/v1 did not answer (ConnectError)",
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "34f2a4d9-5186-5de2-8e5f-0839c6896e74"
+    },
+    {
+      "id": "4136",
+      "stage": "extract",
+      "attempt": 3,
+      "outcome": "retry",
+      "startedAt": "2026-11-21T11:16:15.001Z",
+      "finishedAt": "2026-11-21T11:16:18.003Z",
+      "durationMs": 3002,
+      "errorCode": "llm_provider_unavailable",
+      "errorMessage": "extract: model server http://host.docker.internal:1234/v1 did not answer (ConnectError)",
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "34f2a4d9-5186-5de2-8e5f-0839c6896e74"
+    },
+    {
+      "id": "4137",
+      "stage": "extract",
+      "attempt": 4,
+      "outcome": "failed",
+      "startedAt": "2026-11-21T11:18:18.003Z",
+      "finishedAt": "2026-11-21T11:18:21.005Z",
+      "durationMs": 3002,
+      "errorCode": "llm_provider_unavailable",
+      "errorMessage": "extract: model server http://host.docker.internal:1234/v1 did not answer (ConnectError)",
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "34f2a4d9-5186-5de2-8e5f-0839c6896e74"
+    }
+  ],
+  "failure": {
+    "stage": "extract",
+    "errorCode": "llm_provider_unavailable",
+    "at": "2026-11-21T11:18:21.005Z",
+    "attempts": 4
+  },
+  "review": null,
+  "availableActions": [
+    "retry",
+    "reject"
+  ]
+}

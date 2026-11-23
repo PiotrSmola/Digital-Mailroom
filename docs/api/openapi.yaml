@@ -1,0 +1,1259 @@
+openapi: 3.1.0
+info:
+  title: Digital Mailroom API
+  version: 1.0.0
+  license:
+    name: MIT
+    identifier: MIT
+  summary: REST contract v1 between the Digital Mailroom backend and the panel.
+  description: |
+    Actions and integrations. The panel reads documents through GraphQL
+    (`docs/api/schema.graphql`) and gets live updates over the WebSocket
+    (`docs/api/events.md`); everything that changes state is here.
+
+    **Conventions** (details in `docs/api/README.md`)
+
+    - Same origin: the `web` service (nginx) forwards `/api`, `/graphql`, `/ws` and
+      `/health` to the API, so the panel uses relative URLs and needs no CORS.
+    - JSON field names are camelCase; field paths into document data too
+      (`lines[0].netValue`). Exception: the OAuth2 token response (`access_token`, ...).
+    - Codes, never text: enum values are the backend codes (statuses upper case, all
+      other codes lower snake_case). Every error body is `{"code": ..., "details"?: {...}}`
+      with `code` from `ErrorCode`; the only extra top-level member is `id` on
+      `duplicate_document` (as implemented in stage 2).
+    - Authentication: the panel uses the `dm_session` cookie set by `POST /api/auth/login`;
+      integrations send `Authorization: Bearer <token>` from `POST /api/auth/token`.
+      Both carry the same JWT. The user is loaded on every request, so a role or
+      department change applies at once.
+    - Cross-site protection for cookie sessions: a state-changing request (POST) that
+      carries an `Origin` header not in `ALLOWED_ORIGINS` is refused with
+      `403 origin_not_allowed`; a cookie-authenticated POST without `Origin` is refused
+      the same way (browsers always send it). Bearer requests need no `Origin`.
+    - Scope: an `admin` sees and acts on every document; a `reviewer` on the documents of
+      their department plus those they uploaded that have no department yet. A document
+      outside the caller's scope answers `404 document_not_found`, exactly like a missing
+      one. `x-roles` on each operation lists who may call it.
+    - `x-implementation` on each operation: `stage-2` (exists now, auth added in stage 4),
+      `stage-4` or `stage-6` (planned).
+
+    Requests whose `Host` is not allowed are refused by the infrastructure with a plain
+    `400 Invalid host header` before reaching any endpoint; that is outside this contract.
+servers:
+  - url: /
+    description: Same origin as the panel.
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+tags:
+  - name: auth
+    description: Sessions for the panel (cookie) and tokens for integrations (bearer).
+  - name: documents
+    description: Upload, files and previews, and the review actions.
+  - name: exports
+    description: Approved invoices for the accounting system.
+  - name: health
+    description: Readiness for container healthchecks.
+
+paths:
+  /api/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Sign in (panel)
+      description: |
+        Checks the credentials and sets the session cookie:
+        `Set-Cookie: dm_session=<JWT>; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`
+        (plus `Secure` when `COOKIE_SECURE=true`, i.e. behind HTTPS). Returns the user.
+        Unknown e-mail and wrong password give the same `invalid_credentials`. An
+        existing session cookie is replaced.
+      security: []
+      x-roles: [anonymous]
+      x-implementation: stage-4
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: The session cookie (see above).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: '`invalid_credentials`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/OriginNotAllowed'
+        '422':
+          $ref: '#/components/responses/InvalidRequest'
+
+  /api/auth/token:
+    post:
+      tags: [auth]
+      operationId: issueToken
+      summary: Get a bearer token (integrations, /docs "Authorize")
+      description: |
+        OAuth2 password grant (RFC 6749 section 4.3) for integration clients and the
+        interactive documentation. Returns the same JWT the cookie carries; no cookie is
+        set. Send it as `Authorization: Bearer <access_token>`.
+      security: []
+      x-roles: [anonymous]
+      x-implementation: stage-4
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                grant_type:
+                  type: string
+                  const: password
+                username:
+                  type: string
+                  description: The user's e-mail.
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: '`invalid_credentials`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/InvalidRequest'
+
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Sign out (panel)
+      description: |
+        Clears the session cookie (`Set-Cookie: dm_session=; Max-Age=0; ...`). Always
+        `204`, with or without a valid session. Tokens are stateless: an issued JWT stays
+        valid until it expires (8 hours); open WebSockets of this browser are closed by the
+        panel itself.
+      security: []
+      x-roles: [anonymous, admin, reviewer]
+      x-implementation: stage-4
+      responses:
+        '204':
+          description: Signed out.
+        '403':
+          $ref: '#/components/responses/OriginNotAllowed'
+
+  /api/auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: The signed-in user
+      description: The panel calls it on start to decide between the login screen and the app.
+      x-roles: [admin, reviewer]
+      x-implementation: stage-4
+      responses:
+        '200':
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+
+  /api/documents:
+    post:
+      tags: [documents]
+      operationId: uploadDocument
+      summary: Upload a document
+      description: |
+        One file per request (`multipart/form-data`, field `file`). The type is decided
+        from the content (magic bytes); the file name is kept for display only. Answers
+        `202` once the file is stored and the first stage is queued; the document then
+        moves through the pipeline in the background (watch the WebSocket). The same
+        bytes again answer `409` with the existing document's id.
+
+        The size limit is `MAX_UPLOAD_BYTES` (default 10 MiB) and applies while the body
+        streams in; a declared `Content-Length` above it is refused at once.
+
+        Implemented in stage 2 without authentication; stage 4 adds the session/bearer
+        check (`401`, `403`) and records the uploader (`Document.uploadedBy`).
+      x-roles: [admin, reviewer]
+      x-implementation: stage-2
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: PDF, JPEG, PNG, XML (KSeF) or e-mail (.eml).
+      responses:
+        '202':
+          description: Accepted; processing continues in the background.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentAccepted'
+        '400':
+          description: '`missing_file` (no `file` part, or no file chosen), `empty_file`, or `invalid_upload` (not multipart, malformed or truncated body, more than one `file` part).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '403':
+          $ref: '#/components/responses/OriginNotAllowed'
+        '409':
+          description: '`duplicate_document`: the same bytes were uploaded before; `id` is that document (it may be outside the caller''s scope).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateDocumentError'
+        '413':
+          description: '`file_too_large`: over `MAX_UPLOAD_BYTES`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: '`unsupported_file_type`: not a PDF, JPEG, PNG, XML or .eml.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/documents/{id}/file:
+    get:
+      tags: [documents]
+      operationId: getDocumentFile
+      summary: The original file
+      description: |
+        The stored bytes with the canonical content type (`application/pdf`,
+        `image/jpeg`, `image/png`, `application/xml`, `message/rfc822`). Cookie
+        authentication makes it usable directly in `<iframe>`, `<img>` and `fetch`.
+
+        Headers: `Content-Disposition: inline; filename*=UTF-8''<name>` (`attachment` with
+        `download=1`, and always for `message/rfc822`); `ETag: "<sha256>"`;
+        `Cache-Control: private, max-age=31536000, immutable` (the bytes never change);
+        `X-Content-Type-Options: nosniff`; for XML additionally
+        `Content-Security-Policy: sandbox; default-src 'none'` so an XML file can never run
+        script in the panel's origin. `If-None-Match` with the ETag answers `304`.
+      x-roles: [admin, reviewer]
+      x-implementation: stage-4
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+        - name: download
+          in: query
+          required: false
+          description: '`1` for `Content-Disposition: attachment`.'
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: The file.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            application/xml:
+              schema:
+                type: string
+            message/rfc822:
+              schema:
+                type: string
+        '304':
+          description: Not modified (`If-None-Match`).
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '404':
+          $ref: '#/components/responses/DocumentNotFound'
+
+  /api/documents/{id}/pages/{n}.png:
+    get:
+      tags: [documents]
+      operationId: getDocumentPage
+      summary: Page preview as PNG
+      description: |
+        Page `n` (1-based) rendered as PNG, at most 1600 px wide (PDF pages at 150 dpi,
+        photos and scans scaled down and turned upright by their EXIF orientation). The
+        valid pages are listed in GraphQL `Document.pages`; KSeF XML and e-mails have none.
+        Same caching headers as the file (`ETag` = `"<sha256>-<n>"`).
+      x-roles: [admin, reviewer]
+      x-implementation: stage-4
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+        - name: n
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: The page.
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: Not modified (`If-None-Match`).
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '404':
+          description: '`document_not_found`, or `page_not_found` (no such page, or a type without previews).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/documents/{id}/approve:
+    post:
+      tags: [documents]
+      operationId: approveDocument
+      summary: Approve a document in NEEDS_REVIEW
+      description: |
+        `NEEDS_REVIEW -> APPROVED` by a person. Without `data` the extracted data is
+        approved as it is (`final` = `extracted`); with `data` the given invoice becomes
+        `final` (corrections, or data typed in when extraction produced none, e.g. an
+        unsupported KSeF variant). The server checks `data` against the invoice model
+        (types and formats, `422 invalid_document_data`) but does not re-run the rules: a
+        person may approve what a rule flagged. The findings stay as the pipeline wrote
+        them; `Review.correctedFields` lists what changed. Approved invoices continue to
+        the export stage (stage 6).
+
+        Which variant is allowed right now is in GraphQL `availableActions`
+        (`approve`, `approve_with_corrections`).
+      x-roles: [admin, reviewer]
+      x-implementation: stage-4
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveRequest'
+      responses:
+        '200':
+          description: Approved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionResult'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '403':
+          $ref: '#/components/responses/OriginNotAllowed'
+        '404':
+          $ref: '#/components/responses/DocumentNotFound'
+        '409':
+          description: |
+            `document_not_reviewable` (not NEEDS_REVIEW; `details.status`),
+            `document_type_required` (type `unknown`: reclassify first), or
+            `document_version_conflict` (`details.status`, `details.version`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: |
+            `invalid_request` (malformed body), `invalid_document_data` (the invoice model
+            refused `data`; `details.errors[]` with `path` and `type`),
+            `document_data_required` (no `data` and nothing extracted) or
+            `document_data_not_supported` (`data` for a type without a data schema in v1:
+            only invoices have one).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/documents/{id}/reject:
+    post:
+      tags: [documents]
+      operationId: rejectDocument
+      summary: Reject a document
+      description: |
+        `NEEDS_REVIEW -> REJECTED`, or `FAILED -> REJECTED` (e.g. a corrupt file), with a
+        reason code and an optional note (required for `other`). Final: nothing leaves
+        REJECTED. A rejected invoice no longer counts as a duplicate of a new one.
+
+        Stage 4 adds `FAILED -> REJECTED` to `TRANSITIONS` in `domain/status.py`.
+      x-roles: [admin, reviewer]
+      x-implementation: stage-4
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectRequest'
+      responses:
+        '200':
+          description: Rejected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionResult'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '403':
+          $ref: '#/components/responses/OriginNotAllowed'
+        '404':
+          $ref: '#/components/responses/DocumentNotFound'
+        '409':
+          description: '`document_not_rejectable` (not NEEDS_REVIEW or FAILED; `details.status`) or `document_version_conflict`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: '`invalid_request` or `note_required` (reason `other` without a note).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/documents/{id}/retry:
+    post:
+      tags: [documents]
+      operationId: retryDocument
+      summary: Retry a FAILED document
+      description: |
+        Resumes a FAILED document from its failed stage (`pipeline/actions.retry_document`):
+        the status goes back to that stage's input status, the stage is queued with
+        attempt 1 and a new correlation id. `202`: the work happens in the background.
+      x-roles: [admin, reviewer]
+      x-implementation: stage-4
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetryRequest'
+      responses:
+        '202':
+          description: Processing resumed; `resumedStage` is the queued stage.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionResult'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '403':
+          $ref: '#/components/responses/OriginNotAllowed'
+        '404':
+          $ref: '#/components/responses/DocumentNotFound'
+        '409':
+          description: '`document_not_retryable` (not FAILED; `details.status`) or `document_version_conflict`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/InvalidRequest'
+
+  /api/documents/{id}/reclassify:
+    post:
+      tags: [documents]
+      operationId: reclassifyDocument
+      summary: Pick the type of a document in NEEDS_REVIEW
+      description: |
+        Sets the type a person chose (`pipeline/actions.reclassify_document`); the
+        department follows from the type (invoice -> accounting, trainee_request ->
+        trainee_office, customer_email -> customer_service). The extracted and approved
+        data and every finding from classification on are cleared, the status becomes
+        CLASSIFIED and extraction is queued (`202`). The same type again is allowed
+        (extraction runs again). If the new department is outside a reviewer's scope, the
+        document leaves their view (`document.removed` on the WebSocket).
+      x-roles: [admin, reviewer]
+      x-implementation: stage-4
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReclassifyRequest'
+      responses:
+        '202':
+          description: Processing resumed at `extract`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionResult'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '403':
+          $ref: '#/components/responses/OriginNotAllowed'
+        '404':
+          $ref: '#/components/responses/DocumentNotFound'
+        '409':
+          description: '`document_not_reclassifiable` (not NEEDS_REVIEW; `details.status`) or `document_version_conflict`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/InvalidRequest'
+
+  /api/exports/invoices.csv:
+    get:
+      tags: [exports]
+      operationId: exportInvoicesCsv
+      summary: Approved invoices as CSV
+      description: |
+        Invoices in APPROVED or EXPORTED received between `from` and `to` (inclusive,
+        Europe/Warsaw received day, i.e. `referenceDate`: the day that matters for the
+        VAT deduction), from `final`, ordered by received time.
+
+        RFC 4180: UTF-8 without BOM, comma separator, CRLF, a header row, dot decimals,
+        ISO dates, empty cell for null. One row per invoice. Columns:
+        `document_id, received_date, number, issue_date, sale_date, seller_name,
+        seller_nip, buyer_nip, net_23, vat_23, net_8, vat_8, net_5, vat_5, net_0, net_zw,
+        total_net, total_vat, total_gross, currency, due_date, payment_form, bank_account,
+        paid, approved_at, approved_by` (`approved_by` = reviewer e-mail, empty when
+        approved automatically). A text cell starting with `=`, `+`, `-`, `@`, tab or CR
+        is prefixed with `'` (spreadsheet formula injection).
+        `Content-Disposition: attachment; filename="invoices-<from>-<to>.csv"`.
+      x-roles: [admin, 'reviewer(accounting)']
+      x-implementation: stage-6
+      parameters:
+        - $ref: '#/components/parameters/ExportFrom'
+        - $ref: '#/components/parameters/ExportTo'
+      responses:
+        '200':
+          description: The CSV file (possibly only the header row).
+          content:
+            text/csv:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidDateRange'
+
+  /api/exports/invoices.xml:
+    get:
+      tags: [exports]
+      operationId: exportInvoicesXml
+      summary: Approved invoices as XML
+      description: |
+        The same selection as the CSV, as
+        `<invoices xmlns="urn:digital-mailroom:export:invoices:1" from="..." to="...">`
+        with one `<invoice document-id="..." received-date="..." approved-at="..."
+        approved-by="...">` per invoice whose children mirror the invoice model in
+        snake_case (`<number>`, `<issue_date>`, `<seller>`, `<lines><line>`,
+        `<rate_totals><rate_total>`, `<payment>`, ...); absent optional values are
+        omitted. UTF-8. The XSD is published with the exporter (stage 6).
+        `Content-Disposition: attachment; filename="invoices-<from>-<to>.xml"`.
+      x-roles: [admin, 'reviewer(accounting)']
+      x-implementation: stage-6
+      parameters:
+        - $ref: '#/components/parameters/ExportFrom'
+        - $ref: '#/components/parameters/ExportTo'
+      responses:
+        '200':
+          description: The XML file.
+          content:
+            application/xml:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidDateRange'
+
+  /health:
+    get:
+      tags: [health]
+      operationId: health
+      summary: Service health
+      description: |
+        `200` when PostgreSQL and RabbitMQ answer, `503` otherwise (same body). Public, for
+        container healthchecks. As implemented in stage 0.
+      security: []
+      x-roles: [anonymous]
+      x-implementation: stage-2
+      responses:
+        '200':
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthReport'
+        '503':
+          description: A dependency does not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthReport'
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: dm_session
+      description: JWT session cookie set by `POST /api/auth/login` (HttpOnly, SameSite=Strict).
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: The JWT from `POST /api/auth/token`.
+
+  parameters:
+    DocumentId:
+      name: id
+      in: path
+      required: true
+      description: Document id (UUID). A malformed id answers `404 document_not_found`.
+      schema:
+        type: string
+        format: uuid
+    ExportFrom:
+      name: from
+      in: query
+      required: true
+      description: First received day (inclusive), Europe/Warsaw.
+      schema:
+        type: string
+        format: date
+    ExportTo:
+      name: to
+      in: query
+      required: true
+      description: Last received day (inclusive); at most 366 days after `from`.
+      schema:
+        type: string
+        format: date
+
+  responses:
+    NotAuthenticated:
+      description: '`not_authenticated`: no session cookie or bearer token, or it is invalid or expired, or the user no longer exists.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: '`forbidden` (the role may not call this) or `origin_not_allowed`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    OriginNotAllowed:
+      description: '`origin_not_allowed`: cross-site request, or a cookie-authenticated POST without `Origin`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    DocumentNotFound:
+      description: '`document_not_found`: no such document, or outside the caller''s scope.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidRequest:
+      description: '`invalid_request`: the body or a parameter does not match the schema; `details.errors[]` with `path` and `type`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidDateRange:
+      description: '`invalid_request` (missing or malformed date) or `invalid_date_range` (`from` after `to`, or more than 366 days).'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    # ------------------------------------------------------------------- errors
+    ErrorCode:
+      description: |
+        Every error code of the REST API, GraphQL (`extensions.code`) and WebSocket
+        (close reasons). The panel has a translation for each.
+      type: string
+      enum:
+        # any endpoint
+        - not_authenticated
+        - invalid_credentials
+        - forbidden
+        - origin_not_allowed
+        - not_found
+        - method_not_allowed
+        - invalid_request
+        - internal_error
+        # upload
+        - missing_file
+        - empty_file
+        - invalid_upload
+        - file_too_large
+        - unsupported_file_type
+        - duplicate_document
+        # documents
+        - document_not_found
+        - page_not_found
+        - document_version_conflict
+        - document_not_reviewable
+        - document_not_rejectable
+        - document_not_retryable
+        - document_not_reclassifiable
+        - document_type_required
+        - invalid_document_data
+        - document_data_required
+        - document_data_not_supported
+        - note_required
+        # lists, stats and exports
+        - invalid_cursor
+        - invalid_date_range
+    Error:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        details:
+          $ref: '#/components/schemas/ErrorDetails'
+    ErrorDetails:
+      description: |
+        Machine-readable context, camelCase keys. Used keys: `status` and `version` (the
+        document's current ones, on 409), `errors` (on 422), `maxBytes` (on 413, optional).
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/DocumentStatus'
+        version:
+          type: integer
+          minimum: 1
+        maxBytes:
+          type: integer
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+    FieldError:
+      type: object
+      required: [path, type]
+      additionalProperties: false
+      properties:
+        path:
+          description: Path into the request body, camelCase with 0-based indexes (`data.lines[1].quantity` is reported as `lines[1].quantity` for `invalid_document_data`, which is relative to `data`).
+          type: string
+        type:
+          description: Pydantic error type (`missing`, `string_pattern_mismatch`, `greater_than`, `extra_forbidden`, `date_from_datetime_parsing`, ...); the panel translates the common ones and falls back to a generic sentence.
+          type: string
+    DuplicateDocumentError:
+      type: object
+      required: [code, id]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          const: duplicate_document
+        id:
+          type: string
+          format: uuid
+
+    # ---------------------------------------------------------------- backend codes
+    DocumentStatus:
+      type: string
+      enum: [RECEIVED, TEXT_READY, CLASSIFIED, EXTRACTED, NEEDS_REVIEW, APPROVED, REJECTED, EXPORTED, FAILED]
+    Stage:
+      type: string
+      enum: [text, classify, extract, validate, export]
+    DocType:
+      type: string
+      enum: [invoice, trainee_request, customer_email, unknown]
+    KnownDocType:
+      description: A type a person can choose (`unknown` cannot be chosen).
+      type: string
+      enum: [invoice, trainee_request, customer_email]
+    Department:
+      type: string
+      enum: [accounting, trainee_office, customer_service]
+    UserRole:
+      type: string
+      enum: [admin, reviewer]
+    RejectionReason:
+      type: string
+      enum: [duplicate, not_for_organization, illegible, incorrect_content, unsupported_document, other]
+
+    # ------------------------------------------------------------------------ auth
+    User:
+      type: object
+      required: [id, email, displayName, role, department]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+        department:
+          description: Set for reviewers, null for admins.
+          oneOf:
+            - $ref: '#/components/schemas/Department'
+            - type: 'null'
+    LoginRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          maxLength: 320
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      additionalProperties: false
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          const: bearer
+        expires_in:
+          description: Seconds until the token expires (28800 = 8 hours).
+          type: integer
+
+    # ------------------------------------------------------------------- documents
+    DocumentAccepted:
+      type: object
+      required: [id, status]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/DocumentStatus'
+    ExpectedVersion:
+      description: |
+        The `Document.version` the user acted on. When given and the document's version
+        differs, the action is refused with `409 document_version_conflict` (the document
+        changed since it was shown). The panel always sends it; integrations may omit it.
+      type: integer
+      minimum: 1
+    ApproveRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        version:
+          $ref: '#/components/schemas/ExpectedVersion'
+        data:
+          $ref: '#/components/schemas/InvoiceInput'
+    RejectRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        version:
+          $ref: '#/components/schemas/ExpectedVersion'
+        reason:
+          $ref: '#/components/schemas/RejectionReason'
+        note:
+          description: Free text kept with the decision; required for `other`. Whitespace is collapsed; blank means none.
+          type: string
+          maxLength: 2000
+    RetryRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        version:
+          $ref: '#/components/schemas/ExpectedVersion'
+    ReclassifyRequest:
+      type: object
+      required: [docType]
+      additionalProperties: false
+      properties:
+        version:
+          $ref: '#/components/schemas/ExpectedVersion'
+        docType:
+          $ref: '#/components/schemas/KnownDocType'
+    ActionResult:
+      description: The document right after the action (the GraphQL data catches up through the WebSocket event).
+      type: object
+      required: [id, status, version, department, resumedStage]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/DocumentStatus'
+        version:
+          type: integer
+          minimum: 1
+        department:
+          oneOf:
+            - $ref: '#/components/schemas/Department'
+            - type: 'null'
+        resumedStage:
+          description: The stage queued by retry or reclassify; null for approve and reject.
+          oneOf:
+            - $ref: '#/components/schemas/Stage'
+            - type: 'null'
+
+    # ------------------------------------------------------- invoice (request body)
+    # Mirrors `domain/types/invoice.py` `Invoice` with camelCase keys. Patterns are the
+    # backend's canonical spellings; the server also normalises (e.g. "2" -> "2.00").
+    InvoiceInput:
+      type: object
+      required: [number, issueDate, saleDate, seller, buyer, lines, rateTotals, totalNet, totalVat, totalGross, payment]
+      additionalProperties: false
+      properties:
+        number:
+          $ref: '#/components/schemas/Text256'
+        issueDate:
+          type: string
+          format: date
+        saleDate:
+          type: string
+          format: date
+        placeOfIssue:
+          oneOf:
+            - $ref: '#/components/schemas/Text256'
+            - type: 'null'
+        currency:
+          type: string
+          const: PLN
+          default: PLN
+        seller:
+          $ref: '#/components/schemas/PartyInput'
+        buyer:
+          $ref: '#/components/schemas/PartyInput'
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/InvoiceLineInput'
+        rateTotals:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/RateTotalInput'
+        totalNet:
+          $ref: '#/components/schemas/Money'
+        totalVat:
+          $ref: '#/components/schemas/Money'
+        totalGross:
+          $ref: '#/components/schemas/Money'
+        payment:
+          $ref: '#/components/schemas/PaymentInput'
+        exemptionBasis:
+          oneOf:
+            - $ref: '#/components/schemas/Text256'
+            - type: 'null'
+    PartyInput:
+      type: object
+      required: [name, nip, addressLine1]
+      additionalProperties: false
+      properties:
+        name:
+          $ref: '#/components/schemas/Text512'
+        nip:
+          type: string
+          pattern: '^[1-9]((\d[1-9])|([1-9]\d))\d{7}$'
+        addressLine1:
+          $ref: '#/components/schemas/Text512'
+        addressLine2:
+          oneOf:
+            - $ref: '#/components/schemas/Text512'
+            - type: 'null'
+        countryCode:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          default: PL
+    InvoiceLineInput:
+      type: object
+      required: [position, name, netValue, vatRate]
+      additionalProperties: false
+      properties:
+        position:
+          type: integer
+          minimum: 1
+        name:
+          $ref: '#/components/schemas/Text512'
+        unit:
+          oneOf:
+            - $ref: '#/components/schemas/Text256'
+            - type: 'null'
+        quantity:
+          oneOf:
+            - $ref: '#/components/schemas/Quantity'
+            - type: 'null'
+        unitNetPrice:
+          oneOf:
+            - $ref: '#/components/schemas/UnitPrice'
+            - type: 'null'
+        netValue:
+          $ref: '#/components/schemas/Money'
+        vatRate:
+          $ref: '#/components/schemas/VatRate'
+    RateTotalInput:
+      type: object
+      required: [rate, net, vat]
+      additionalProperties: false
+      properties:
+        rate:
+          $ref: '#/components/schemas/VatRate'
+        net:
+          $ref: '#/components/schemas/Money'
+        vat:
+          $ref: '#/components/schemas/Money'
+    PaymentInput:
+      type: object
+      additionalProperties: false
+      properties:
+        dueDate:
+          oneOf:
+            - type: string
+              format: date
+            - type: 'null'
+        form:
+          oneOf:
+            - $ref: '#/components/schemas/PaymentForm'
+            - type: 'null'
+        bankAccount:
+          oneOf:
+            - type: string
+              pattern: '^[0-9]{26}$'
+            - type: 'null'
+        paid:
+          type: boolean
+          default: false
+        paymentDate:
+          oneOf:
+            - type: string
+              format: date
+            - type: 'null'
+    VatRate:
+      description: FA(3) `P_12` code.
+      type: string
+      enum: ['23', '8', '5', '0 KR', zw]
+    PaymentForm:
+      description: FA(3) `FormaPlatnosci` code.
+      type: string
+      enum: ['1', '2', '3', '4', '5', '6', '7']
+    Money:
+      type: string
+      pattern: '^-?(0|[1-9][0-9]{0,15})(\.[0-9]{1,2})?$'
+      examples: ['1234.50']
+    UnitPrice:
+      type: string
+      pattern: '^(0|[1-9][0-9]{0,15})(\.[0-9]{1,8})?$'
+      examples: ['12.50', '0.125']
+    Quantity:
+      type: string
+      pattern: '^([1-9][0-9]{0,15}(\.[0-9]{1,6})?|0\.([1-9][0-9]{0,5}|0[1-9][0-9]{0,4}|00[1-9][0-9]{0,3}|000[1-9][0-9]{0,2}|0000[1-9][0-9]?|00000[1-9]))$'
+      examples: ['2.5']
+    Text256:
+      type: string
+      minLength: 1
+      maxLength: 256
+      pattern: '^\S(.*\S)?$'
+    Text512:
+      type: string
+      minLength: 1
+      maxLength: 512
+      pattern: '^\S(.*\S)?$'
+
+    # ---------------------------------------------------------------------- health
+    HealthReport:
+      type: object
+      required: [status, version, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, error]
+        version:
+          type: string
+        checks:
+          type: object
+          additionalProperties:
+            type: object
+            required: [status]
+            properties:
+              status:
+                type: string
+                enum: [ok, error]
+              error:
+                description: Short reason code (`timeout`, `disconnected`, an exception class name).
+                type: ['string', 'null']
+
+    # ------------------------------------------------- WebSocket messages (events.md)
+    WsServerMessage:
+      description: Every message the server sends on `/ws` (JSON text frames).
+      oneOf:
+        - $ref: '#/components/schemas/WsHello'
+        - $ref: '#/components/schemas/WsPing'
+        - $ref: '#/components/schemas/DocumentCreatedEvent'
+        - $ref: '#/components/schemas/DocumentStatusChangedEvent'
+        - $ref: '#/components/schemas/DocumentRemovedEvent'
+      discriminator:
+        propertyName: type
+        mapping:
+          hello: '#/components/schemas/WsHello'
+          ping: '#/components/schemas/WsPing'
+          document.created: '#/components/schemas/DocumentCreatedEvent'
+          document.status_changed: '#/components/schemas/DocumentStatusChangedEvent'
+          document.removed: '#/components/schemas/DocumentRemovedEvent'
+    WsClientMessage:
+      description: Every message the client sends on `/ws`.
+      oneOf:
+        - $ref: '#/components/schemas/WsPong'
+    WsHello:
+      type: object
+      required: [type, protocol, heartbeatSeconds, at]
+      additionalProperties: false
+      properties:
+        type:
+          const: hello
+        protocol:
+          description: Protocol version; 1 for this contract.
+          const: 1
+        heartbeatSeconds:
+          description: Seconds between server pings.
+          type: integer
+          minimum: 1
+        at:
+          type: string
+          format: date-time
+    WsPing:
+      type: object
+      required: [type, at]
+      additionalProperties: false
+      properties:
+        type:
+          const: ping
+        at:
+          type: string
+          format: date-time
+    WsPong:
+      type: object
+      required: [type]
+      additionalProperties: false
+      properties:
+        type:
+          const: pong
+    DocumentCreatedEvent:
+      type: object
+      required: [type, id, status, department, at, version]
+      additionalProperties: false
+      properties:
+        type:
+          const: document.created
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/DocumentStatus'
+        department:
+          oneOf:
+            - $ref: '#/components/schemas/Department'
+            - type: 'null'
+        at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+    DocumentStatusChangedEvent:
+      type: object
+      required: [type, id, status, department, at, version]
+      additionalProperties: false
+      properties:
+        type:
+          const: document.status_changed
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/DocumentStatus'
+        department:
+          oneOf:
+            - $ref: '#/components/schemas/Department'
+            - type: 'null'
+        at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+    DocumentRemovedEvent:
+      description: The document left the user's scope (e.g. reclassified into another department). Drop it from caches.
+      type: object
+      required: [type, id, at, version]
+      additionalProperties: false
+      properties:
+        type:
+          const: document.removed
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
