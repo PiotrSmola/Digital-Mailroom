@@ -2,7 +2,17 @@
 // simulated pipeline after upload/retry/reclassify, and the WebSocket events.
 import { describe, expect, it } from 'vitest';
 
-import { approveDocument, reclassifyDocument, rejectDocument, retryDocument, uploadDocument } from '../api/documents';
+import {
+  approveDocument,
+  fetchDocumentText,
+  reclassifyDocument,
+  rejectDocument,
+  retryDocument,
+  uploadDocument,
+  validateDocumentData,
+} from '../api/documents';
+import { apiFetch } from '../api/http';
+import { login } from '../api/auth';
 import { ApiError } from '../api/errors';
 import { gqlRequest } from '../api/graphql';
 import type { DocumentEvent, InvoiceInput } from '../api/types';
@@ -13,10 +23,21 @@ import * as disabled from './start.disabled';
 import { parse } from 'graphql';
 import type { TypedDocumentNode } from '@graphql-typed-document-node/core';
 import approveWithCorrections from '@contract/fixtures/rest/approve-with-corrections.request.json';
+import validateRequest from '@contract/fixtures/rest/validate.request.json';
+import validateResponse from '@contract/fixtures/rest/validate.response.json';
+import { validateInvoice } from './rules';
 
 const INVOICE_NEEDS_REVIEW = '0b8c4aff-1755-571b-afbf-a413d22621a7'; // 06, v5, accounting
 const FAILED_EXTRACT = '7b929e10-06ee-5210-a735-6bea687998e3'; // 09, v7, accounting
 const FAILED_CLASSIFY = '30e469a0-20ac-5406-acc9-4c693b3e490b'; // 08, v6, no department
+/** The moment the fixtures show (events/hello.json). */
+const FIXTURE_NOW = new Date('2026-11-23T11:00:00.000Z');
+
+function byStatus(status: string) {
+  const document = mockDb.all().find((candidate) => candidate.status === status);
+  if (!document) throw new Error(`no fixture in ${status}`);
+  return document;
+}
 
 function query<T>(source: string): TypedDocumentNode<T, Record<string, unknown>> {
   return parse(source);
@@ -292,11 +313,154 @@ describe('WebSocket', () => {
   });
 });
 
+describe('contract 1.1: validate, final findings, stuck retry, duplicates, files, sign-in limit', () => {
+  const ACTIONS = query<{ document: { availableActions: string[] } | null }>(
+    'query A($id: ID!) { document(id: $id) { availableActions } }',
+  );
+
+  it('POST /validate answers what the backend answers for the fixture request, and changes nothing', async () => {
+    mockDb.signInAs(ACCOUNTING_REVIEWER);
+    const result = await validateDocumentData(INVOICE_NEEDS_REVIEW, validateRequest as { data: InvoiceInput });
+
+    expect(result).toEqual(validateResponse);
+    expect(mockDb.find(INVOICE_NEEDS_REVIEW)?.version).toBe(5);
+  });
+
+  it('the mock rules give the backend findings of every fixture', () => {
+    for (const document of mockDb.all()) {
+      const rules = document.findings.filter((finding) => finding.stage === 'validate');
+      if (document.extracted && rules.length) {
+        const { findings } = validateInvoice(document.extracted, { referenceDate: document.referenceDate });
+        expect(findings, document.file.filename).toEqual(rules.map((finding) => Object.fromEntries(Object.entries(finding).filter(([key]) => key !== '__typename'))));
+      }
+      if (document.finalFindings.length && document.final) {
+        expect(validateInvoice(document.final, { referenceDate: document.referenceDate }), document.file.filename).toEqual({
+          findings: document.finalFindings,
+          fieldStates: document.finalFieldStates,
+        });
+      }
+    }
+  });
+
+  it('validate refuses what approve refuses', async () => {
+    mockDb.signInAs(ADMIN);
+    const data = structuredClone(validateRequest.data) as InvoiceInput;
+    data.payment.bankAccount = 'PL12';
+    expect((await failure(validateDocumentData(INVOICE_NEEDS_REVIEW, { data }))).code).toBe('invalid_document_data');
+    expect((await failure(validateDocumentData(FAILED_EXTRACT, { data }))).code).toBe('document_not_reviewable');
+    expect((await failure(validateDocumentData(unknownNeedingReview().id, { data }))).code).toBe('document_type_required');
+    const missing = await failure(apiFetch(`/api/documents/${INVOICE_NEEDS_REVIEW}/validate`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }));
+    expect(missing).toMatchObject({ code: 'invalid_request', details: { errors: [{ path: 'data', type: 'missing' }] } });
+  });
+
+  it('approve with data stores the rule results of final, also when rules still fail', async () => {
+    mockDb.signInAs(ADMIN);
+    await approveDocument(INVOICE_NEEDS_REVIEW, { version: 5, data: validateRequest.data as InvoiceInput });
+
+    const document = mockDb.find(INVOICE_NEEDS_REVIEW);
+    expect(document?.status).toBe('APPROVED');
+    expect(document?.finalFindings).toEqual(validateResponse.findings);
+    expect(document?.finalFieldStates).toEqual(validateResponse.fieldStates);
+    // The pipeline's findings about `extracted` stay as they were.
+    expect(document?.findings.some((finding) => finding.code === 'totals' && !finding.passed)).toBe(true);
+  });
+
+  it('approve without data keeps the final findings empty', async () => {
+    mockDb.signInAs(ADMIN);
+    await approveDocument(INVOICE_NEEDS_REVIEW, { version: 5 });
+    expect(mockDb.find(INVOICE_NEEDS_REVIEW)?.finalFindings).toEqual([]);
+  });
+
+  it('a known type without a data schema is approved without data, final stays null', async () => {
+    mockDb.signInAs(ADMIN);
+    const unknown = unknownNeedingReview();
+    await reclassifyDocument(unknown.id, { version: unknown.version, docType: 'trainee_request' });
+    mockDb.settle();
+    const document = mockDb.find(unknown.id);
+    expect(document?.availableActions).toEqual(['approve', 'reject', 'reclassify']);
+    const result = await approveDocument(unknown.id, { version: document?.version ?? 0 });
+
+    expect(result.status).toBe('APPROVED');
+    expect(mockDb.find(unknown.id)).toMatchObject({ final: null, summary: null, finalFindings: [], review: { correctedFields: [] } });
+  });
+
+  it('stuck documents: retry for admins only, the status kept, the stage queued again', async () => {
+    const stuck = byStatus('CLASSIFIED'); // 07, unchanged since 23 Nov
+    const version = stuck.version;
+    mockDb.signInAs(ACCOUNTING_REVIEWER);
+    expect((await gqlRequest(ACTIONS, { id: stuck.id })).document?.availableActions).toEqual([]);
+    expect(await failure(retryDocument(stuck.id, { version }))).toMatchObject({
+      status: 409,
+      code: 'document_not_stuck',
+      details: { status: 'CLASSIFIED' },
+    });
+
+    mockDb.signInAs(ADMIN);
+    expect((await gqlRequest(ACTIONS, { id: stuck.id })).document?.availableActions).toEqual(['retry']);
+    const result = await retryDocument(stuck.id, { version });
+    expect(result).toMatchObject({ status: 'CLASSIFIED', version: version + 1, resumedStage: 'extract' });
+    // Just touched: not stuck any more.
+    expect((await gqlRequest(ACTIONS, { id: stuck.id })).document?.availableActions).toEqual([]);
+    expect((await failure(retryDocument(stuck.id, { version: version + 1 }))).code).toBe('document_not_stuck');
+    mockDb.settle();
+    expect(mockDb.find(stuck.id)?.status).toBe('NEEDS_REVIEW');
+  });
+
+  it('a fresh upload is not stuck, and approved documents are not retryable', async () => {
+    mockDb.signInAs(ADMIN);
+    const accepted = await uploadDocument(new File(['fresh'], 'fresh.pdf'));
+    expect((await failure(retryDocument(accepted.id, { version: 1 }))).code).toBe('document_not_stuck');
+    const approved = byStatus('APPROVED');
+    expect((await failure(retryDocument(approved.id, { version: approved.version }))).code).toBe('document_not_retryable');
+  });
+
+  it('the same bytes stay a duplicate after the first upload was rejected', async () => {
+    mockDb.signInAs(ADMIN);
+    const first = await uploadDocument(new File(['twice'], 'a.pdf'));
+    mockDb.settle();
+    await rejectDocument(first.id, { version: mockDb.find(first.id)?.version ?? 0, reason: 'illegible' });
+    const error = await failure(uploadDocument(new File(['twice'], 'b.pdf')));
+
+    expect(error).toMatchObject({ status: 409, code: 'duplicate_document', documentId: first.id });
+  });
+
+  it('files: XML is an attachment fetched as text; files and pages revalidate their cache', async () => {
+    mockDb.signInAs(ADMIN);
+    const xml = mockDb.all().find((document) => document.file.contentType === 'application/xml');
+    const pdf = mockDb.all().find((document) => document.file.contentType === 'application/pdf' && document.pages.length);
+    if (!xml || !pdf) throw new Error('fixtures missing');
+
+    const xmlResponse = await apiFetch(xml.file.url);
+    expect(xmlResponse.headers.get('Content-Disposition')).toMatch(/^attachment;/);
+    expect(xmlResponse.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(xmlResponse.headers.get('Cache-Control')).toBe('private, no-cache');
+    expect(xmlResponse.headers.get('ETag')).toBe(`"${xml.file.sha256}"`);
+    expect(await fetchDocumentText(xml.file.url)).toContain('<Faktura');
+
+    const page = await apiFetch(pdf.pages[0]?.url ?? '');
+    expect(page.headers.get('Content-Disposition')).toBe('inline');
+    expect(page.headers.get('Cache-Control')).toBe('private, no-cache');
+    expect((await apiFetch(pdf.file.url)).headers.get('Content-Disposition')).toMatch(/^inline;/);
+  });
+
+  it('sign-in: after 5 failures for one e-mail, 429 with retryAfter until the window passes', async () => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect((await failure(login({ email: ADMIN.email, password: 'wrong' }))).code).toBe('invalid_credentials');
+    }
+    const limited = await failure(login({ email: ADMIN.email, password: 'demo' }));
+    expect(limited).toMatchObject({ status: 429, code: 'too_many_requests' });
+    expect(limited.details.retryAfter).toBeGreaterThan(0);
+    expect(limited.details.retryAfter).toBeLessThanOrEqual(15 * 60);
+    // Another e-mail is not affected.
+    expect((await login({ email: ACCOUNTING_REVIEWER.email, password: 'demo' })).id).toBe(ACCOUNTING_REVIEWER.id);
+  });
+});
+
 describe('helpers', () => {
   it('computes availableActions by the contract table', () => {
     const fixtures = mockDb.all();
     for (const document of fixtures) {
-      expect(computeActions(document), document.file.filename).toEqual(document.availableActions);
+      expect(computeActions(document, 'admin', FIXTURE_NOW), document.file.filename).toEqual(document.availableActions);
     }
   });
 

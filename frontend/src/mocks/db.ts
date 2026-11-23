@@ -3,7 +3,7 @@
 // "Roles and department scope" and openapi.yaml) and a tiny simulated pipeline that moves
 // uploaded, retried and reclassified documents on with timed status changes. Every change
 // is announced to subscribers, which is what the mocked WebSocket sends on.
-import { DEPARTMENT_OF_TYPE, type DocumentAction, type Stage } from '../api/enums';
+import { DEPARTMENT_OF_TYPE, type Stage } from '../api/enums';
 import type { Finding, Invoice, StageRun } from '../api/generated/schema';
 import type {
   ActionResult,
@@ -11,24 +11,39 @@ import type {
   ErrorBody,
   ErrorCode,
   ErrorDetails,
+  InvoiceInput,
   ReclassifyRequest,
   RejectRequest,
   RetryRequest,
   User,
+  ValidateRequest,
+  ValidationResult,
 } from '../api/types';
+import { computeActions, isProcessing, isStuck, STAGE_OF_PROCESSING_STATUS } from './actions';
 import { fixtureDocuments, MOCK_PASSWORD, MOCK_USERS, type DocumentRecord } from './fixtures';
+import { validateInvoice } from './rules';
 import { canSee } from './scope';
 import { validateInvoiceInput } from './validate';
+
+export { computeActions } from './actions';
 
 /** An error answer of the mock "server": HTTP status plus the contract's error body. */
 export class MockApiError extends Error {
   readonly status: number;
   readonly body: ErrorBody;
+  /** Extra response headers (`Retry-After` on 429). */
+  readonly headers: Record<string, string>;
 
-  constructor(status: number, code: ErrorCode, details?: ErrorDetails, extra?: { id?: string }) {
+  constructor(
+    status: number,
+    code: ErrorCode,
+    details?: ErrorDetails,
+    extra?: { id?: string; headers?: Record<string, string> },
+  ) {
     super(code);
     this.status = status;
     this.body = { code, ...(details ? { details } : {}), ...(extra?.id ? { id: extra.id } : {}) };
+    this.headers = extra?.headers ?? {};
   }
 }
 
@@ -51,9 +66,14 @@ export interface MockDbOptions {
   latency?: number;
   /** Keeps the signed-in user across page reloads (the cookie's job on a real server). */
   persistSession?: boolean;
+  /** The clock (stuck documents, timestamps); tests may pin it. */
+  now?: () => Date;
 }
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+/** Sign-in rate limit (openapi.yaml, login): failed attempts per e-mail in the window. */
+export const LOGIN_ATTEMPTS = 5;
+export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const SESSION_STORAGE_KEY = 'dm.mock.session';
 
 /** The status a stage takes as input (where retry puts a document back). */
@@ -86,21 +106,6 @@ export function warsawDate(date: Date): string {
     month: '2-digit',
     day: '2-digit',
   }).format(date);
-}
-
-/** `availableActions` exactly as the contract's table defines them. */
-export function computeActions(document: DocumentRecord): DocumentAction[] {
-  if (document.status === 'FAILED') return ['retry', 'reject'];
-  if (document.status !== 'NEEDS_REVIEW') return [];
-  if (document.docType === 'unknown' || document.docType === null || document.docType === undefined) {
-    return ['reject', 'reclassify'];
-  }
-  if (document.docType === 'invoice') {
-    return document.extracted
-      ? ['approve', 'approve_with_corrections', 'reject', 'reclassify']
-      : ['approve_with_corrections', 'reject', 'reclassify'];
-  }
-  return ['approve', 'reject', 'reclassify'];
 }
 
 function summaryOf(data: Invoice | null | undefined): DocumentRecord['summary'] {
@@ -138,8 +143,44 @@ export function correctedFields(extracted: unknown, final: unknown): string[] {
   return [...paths].filter((path) => (before.get(path) ?? null) !== (after.get(path) ?? null)).sort();
 }
 
-/** The request invoice as the GraphQL `Invoice` (defaults applied, absent optionals null). */
-function toInvoice(input: NonNullable<ApproveRequest['data']>): Invoice {
+/** A decimal string's sign, integer digits and fraction digits without trailing zeros. */
+function decimalParts(value: string): { negative: boolean; whole: string; fraction: string } {
+  const negative = value.startsWith('-');
+  const [whole = '0', fraction = ''] = value.replace('-', '').split('.');
+  return { negative, whole, fraction: fraction.replace(/0+$/, '') };
+}
+
+function signed(negative: boolean, whole: string, fraction: string): string {
+  const zero = /^0*$/.test(whole) && /^0*$/.test(fraction);
+  return `${negative && !zero ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
+/** The backend's canonical Decimal spellings (`domain/types/invoice.py`): amounts with exactly 2 places. */
+export function canonicalMoney(value: string): string {
+  const { negative, whole, fraction } = decimalParts(value);
+  return signed(negative, whole, fraction.padEnd(2, '0'));
+}
+
+/** Unit prices with at least 2 places (`150` -> `150.00`, `0.125` stays). */
+export function canonicalUnitPrice(value: string): string {
+  const { negative, whole, fraction } = decimalParts(value);
+  return signed(negative, whole, fraction.padEnd(2, '0'));
+}
+
+/** Quantities without trailing zeros (`3.00` -> `3`, `1.50` -> `1.5`). */
+export function canonicalQuantity(value: string): string {
+  const { negative, whole, fraction } = decimalParts(value);
+  return signed(negative, whole, fraction);
+}
+
+const orNull = <T, R>(value: T | null | undefined, convert: (value: T) => R): R | null =>
+  value === null || value === undefined ? null : convert(value);
+
+/**
+ * The request invoice as the GraphQL `Invoice`, as the backend stores it: defaults applied,
+ * absent optionals null, decimals in their canonical spelling.
+ */
+function toInvoice(input: InvoiceInput): Invoice {
   const party = (p: typeof input.seller) => ({
     name: p.name,
     nip: p.nip,
@@ -160,15 +201,19 @@ function toInvoice(input: NonNullable<ApproveRequest['data']>): Invoice {
       position: line.position,
       name: line.name,
       unit: line.unit ?? null,
-      quantity: line.quantity ?? null,
-      unitNetPrice: line.unitNetPrice ?? null,
-      netValue: line.netValue,
+      quantity: orNull(line.quantity, canonicalQuantity),
+      unitNetPrice: orNull(line.unitNetPrice, canonicalUnitPrice),
+      netValue: canonicalMoney(line.netValue),
       vatRate: line.vatRate,
     })),
-    rateTotals: input.rateTotals.map((total) => ({ ...total })),
-    totalNet: input.totalNet,
-    totalVat: input.totalVat,
-    totalGross: input.totalGross,
+    rateTotals: input.rateTotals.map((total) => ({
+      rate: total.rate,
+      net: canonicalMoney(total.net),
+      vat: canonicalMoney(total.vat),
+    })),
+    totalNet: canonicalMoney(input.totalNet),
+    totalVat: canonicalMoney(input.totalVat),
+    totalGross: canonicalMoney(input.totalGross),
     payment: {
       dueDate: input.payment.dueDate ?? null,
       form: input.payment.form ?? null,
@@ -207,14 +252,22 @@ export class MockDb {
   private readonly pendingSteps = new Map<string, Step>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private nextStageRunId = 9000;
+  /** Failed sign-in attempts per e-mail (times in ms), for the rate limit. */
+  private readonly failedLogins = new Map<string, number[]>();
 
   constructor(options: MockDbOptions = {}) {
     this.options = {
       stepDelay: options.stepDelay ?? 1500,
       latency: options.latency ?? 0,
       persistSession: options.persistSession ?? false,
+      now: options.now ?? (() => new Date()),
     };
     this.reset();
+  }
+
+  /** The mock's current time. */
+  now(): Date {
+    return this.options.now();
   }
 
   /** Back to the fixtures, signed out (or the persisted session), nothing pending. */
@@ -222,6 +275,7 @@ export class MockDb {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.pendingSteps.clear();
+    this.failedLogins.clear();
     this.documents = fixtureDocuments();
     this.sessionUserId = this.options.persistSession ? readStoredSession() : null;
     if (!this.currentUser()) this.sessionUserId = null;
@@ -240,9 +294,24 @@ export class MockDb {
     return user;
   }
 
+  /**
+   * After `LOGIN_ATTEMPTS` failures for one e-mail within `LOGIN_WINDOW_MS`, every
+   * attempt is `429 too_many_requests` until the oldest of them leaves the window.
+   */
   login(email: string, password: string): User {
-    const user = MOCK_USERS.find((candidate) => candidate.email === email.trim().toLowerCase());
-    if (!user || password !== MOCK_PASSWORD) throw new MockApiError(401, 'invalid_credentials');
+    const key = email.trim().toLowerCase();
+    const now = this.now().getTime();
+    const recent = (this.failedLogins.get(key) ?? []).filter((at) => now - at < LOGIN_WINDOW_MS);
+    if (recent.length >= LOGIN_ATTEMPTS) {
+      const retryAfter = Math.max(1, Math.ceil(((recent[0] ?? now) + LOGIN_WINDOW_MS - now) / 1000));
+      throw new MockApiError(429, 'too_many_requests', { retryAfter }, { headers: { 'Retry-After': String(retryAfter) } });
+    }
+    const user = MOCK_USERS.find((candidate) => candidate.email === key);
+    if (!user || password !== MOCK_PASSWORD) {
+      this.failedLogins.set(key, [...recent, now]);
+      throw new MockApiError(401, 'invalid_credentials');
+    }
+    this.failedLogins.delete(key);
     this.signInAs(user);
     return user;
   }
@@ -287,10 +356,11 @@ export class MockDb {
   private update(document: DocumentRecord, mutate: (document: DocumentRecord) => void): DocumentRecord {
     const before = { department: document.department, uploadedBy: document.uploadedBy };
     mutate(document);
-    const now = new Date();
+    const now = this.now();
     document.version += 1;
     document.updatedAt = iso(now);
-    document.availableActions = computeActions(document);
+    // The admin's view, as in the fixtures; GraphQL computes them per user (scope.ts).
+    document.availableActions = computeActions(document, 'admin', now);
     document.summary = summaryOf(document.final ?? document.extracted);
     this.emit({ kind: 'changed', before, after: document, at: document.updatedAt });
     return document;
@@ -349,12 +419,11 @@ export class MockDb {
     const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
     const contentType = CONTENT_TYPES[extension];
     if (!contentType) throw new MockApiError(415, 'unsupported_file_type');
-    const existing = this.documents.find(
-      (document) => document.file.sha256 === file.sha256 && document.status !== 'REJECTED',
-    );
+    // The same bytes are a duplicate for good, whatever the status (REJECTED too).
+    const existing = this.documents.find((document) => document.file.sha256 === file.sha256);
     if (existing) throw new MockApiError(409, 'duplicate_document', undefined, { id: existing.id });
 
-    const now = new Date();
+    const now = this.now();
     const id = crypto.randomUUID();
     const document: DocumentRecord = {
       id,
@@ -381,6 +450,8 @@ export class MockDb {
       final: null,
       findings: [],
       fieldStates: [],
+      finalFindings: [],
+      finalFieldStates: [],
       stageRuns: [],
       failure: null,
       review: null,
@@ -394,35 +465,74 @@ export class MockDb {
 
   // ----------------------------------------------------------------- actions
 
-  approve(user: User, id: string, request: ApproveRequest): ActionResult {
-    const document = this.findVisible(user, id);
-    this.checkVersion(document, request.version);
+  /** NEEDS_REVIEW and a known type, or the 409 the contract gives (approve, validate). */
+  private requireReviewable(document: DocumentRecord): void {
     if (document.status !== 'NEEDS_REVIEW') {
       throw new MockApiError(409, 'document_not_reviewable', { status: document.status });
     }
     if (document.docType === 'unknown' || !document.docType) {
       throw new MockApiError(409, 'document_type_required');
     }
-    let final: Invoice;
+  }
+
+  /** Corrected invoice data: only invoices have a schema (422 otherwise), checked by the model. */
+  private correctedInvoice(document: DocumentRecord, data: unknown): Invoice {
+    if (document.docType !== 'invoice') throw new MockApiError(422, 'document_data_not_supported');
+    const errors = validateInvoiceInput(data);
+    if (errors.length) throw new MockApiError(422, 'invalid_document_data', { errors });
+    return toInvoice(data as InvoiceInput);
+  }
+
+  /** The rules on `invoice` as the validate stage runs them for `document`. */
+  private rulesFor(document: DocumentRecord, invoice: Invoice): ValidationResult {
+    const duplicates = this.documents
+      .filter((other) => other.id !== document.id && other.status !== 'REJECTED' && other.docType === 'invoice')
+      .filter((other) => {
+        const data = other.final ?? other.extracted;
+        return data?.seller.nip === invoice.seller.nip && data.number === invoice.number;
+      })
+      .map((other) => other.id);
+    return validateInvoice(invoice, { referenceDate: document.referenceDate, duplicates });
+  }
+
+  /** `POST /validate`: the rule results for corrected data; nothing changes. */
+  validate(user: User, id: string, request: ValidateRequest): ValidationResult {
+    const document = this.findVisible(user, id);
+    this.requireReviewable(document);
+    return this.rulesFor(document, this.correctedInvoice(document, request.data));
+  }
+
+  approve(user: User, id: string, request: ApproveRequest): ActionResult {
+    const document = this.findVisible(user, id);
+    this.checkVersion(document, request.version);
+    this.requireReviewable(document);
+    let final: Invoice | null;
+    let rules: ValidationResult = { findings: [], fieldStates: [] };
     if (request.data === undefined) {
-      if (!document.extracted) throw new MockApiError(422, 'document_data_required');
-      final = structuredClone(document.extracted);
+      if (document.docType === 'invoice') {
+        if (!document.extracted) throw new MockApiError(422, 'document_data_required');
+        final = structuredClone(document.extracted);
+      } else {
+        // No data schema for the other types until stage 6: approved without data.
+        final = null;
+      }
     } else {
-      if (document.docType !== 'invoice') throw new MockApiError(422, 'document_data_not_supported');
-      const errors = validateInvoiceInput(request.data);
-      if (errors.length) throw new MockApiError(422, 'invalid_document_data', { errors });
-      final = toInvoice(request.data);
+      final = this.correctedInvoice(document, request.data);
+      // The rules run again on what the person approved; failures do not block.
+      rules = this.rulesFor(document, final);
     }
     this.update(document, (doc) => {
       doc.status = 'APPROVED';
       doc.final = final;
+      doc.finalFindings = rules.findings;
+      doc.finalFieldStates = rules.fieldStates;
       doc.review = {
         decision: 'approved',
         reviewer: user,
-        reviewedAt: iso(new Date()),
+        reviewedAt: iso(this.now()),
         rejectionReason: null,
         note: null,
-        correctedFields: doc.extracted ? correctedFields(doc.extracted, final) : [],
+        correctedFields: doc.extracted && final ? correctedFields(doc.extracted, final) : [],
       };
     });
     return this.result(document, null);
@@ -442,7 +552,7 @@ export class MockDb {
       doc.review = {
         decision: 'rejected',
         reviewer: user,
-        reviewedAt: iso(new Date()),
+        reviewedAt: iso(this.now()),
         rejectionReason: request.reason,
         note: note || null,
         correctedFields: [],
@@ -451,9 +561,25 @@ export class MockDb {
     return this.result(document, null);
   }
 
+  /**
+   * FAILED: resume at the failed stage. A processing status: only an admin, only when
+   * stuck (unchanged for 15 minutes), and the status's stage is queued again with the
+   * status unchanged (`document_not_stuck` otherwise).
+   */
   retry(user: User, id: string, request: RetryRequest): ActionResult {
     const document = this.findVisible(user, id);
     this.checkVersion(document, request.version);
+    if (isProcessing(document.status)) {
+      if (user.role !== 'admin' || !isStuck(document, this.now())) {
+        throw new MockApiError(409, 'document_not_stuck', { status: document.status });
+      }
+      const queued = STAGE_OF_PROCESSING_STATUS[document.status];
+      this.update(document, () => {
+        // Same status; the version and updatedAt move on, which announces the retry.
+      });
+      this.schedule(document.id);
+      return this.result(document, queued);
+    }
     if (document.status !== 'FAILED' || !document.failure) {
       throw new MockApiError(409, 'document_not_retryable', { status: document.status });
     }
@@ -479,6 +605,8 @@ export class MockDb {
       doc.extracted = null;
       doc.final = null;
       doc.fieldStates = [];
+      doc.finalFindings = [];
+      doc.finalFieldStates = [];
       doc.findings = doc.findings.filter((finding) => finding.stage === 'text');
     });
     this.schedule(document.id);
@@ -489,7 +617,7 @@ export class MockDb {
 
   /** The next simulated stage for a document still in processing, or null when it rests. */
   private nextStep(document: DocumentRecord): Step | null {
-    const startedAt = new Date();
+    const startedAt = this.now();
     switch (document.status) {
       case 'RECEIVED':
         return () =>

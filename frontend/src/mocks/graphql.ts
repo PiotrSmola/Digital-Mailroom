@@ -128,8 +128,13 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
 
-/** Statistics for `range`: the fixture's days where they overlap, zeros elsewhere. */
-export function statsFor(from: string, to: string): Stats {
+/**
+ * Statistics for `range`: the fixture's days where they overlap, zeros elsewhere. `share`
+ * (0..1) scales every count down for a reviewer: the fixture is the organisation's, and the
+ * mock has no history per department, so a reviewer gets the share of the fixture
+ * documents they may see (an approximation; the contract limits `stats` to the scope).
+ */
+export function statsFor(from: string, to: string, share = 1): Stats {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
     throw requestError('invalid_request', 'dates must be YYYY-MM-DD');
   }
@@ -137,15 +142,19 @@ export function statsFor(from: string, to: string): Stats {
     throw requestError('invalid_date_range', 'from is after to, or the range exceeds 366 days');
   }
   const fixture = fixtureStats();
-  if (fixture.range.from === from && fixture.range.to === to) return fixture;
+  if (share === 1 && fixture.range.from === from && fixture.range.to === to) return fixture;
   const byDay = new Map(fixture.throughput.map((day) => [day.date, day]));
+  const part = (value: number) => Math.round(value * share);
   const throughput = Array.from({ length: daysBetween(from, to) + 1 }, (_, index) => {
     const date = new Date(Date.parse(`${from}T00:00:00Z`) + index * DAY_MS).toISOString().slice(0, 10);
-    return byDay.get(date) ?? { date, received: 0, approved: 0, rejected: 0, failed: 0 };
+    const day = byDay.get(date);
+    return day
+      ? { date, received: part(day.received), approved: part(day.approved), rejected: part(day.rejected), failed: part(day.failed) }
+      : { date, received: 0, approved: 0, rejected: 0, failed: 0 };
   });
   const received = throughput.reduce((sum, day) => sum + day.received, 0);
-  const share = fixture.received ? received / fixture.received : 0;
-  const scale = (value: number) => Math.round(value * share);
+  const ratio = fixture.received ? received / fixture.received : 0;
+  const scale = (value: number) => Math.round(value * ratio);
   return {
     range: { from, to },
     received,
@@ -159,6 +168,8 @@ export function statsFor(from: string, to: string): Stats {
       count: Math.min(scale(fixture.manualReviewRate.count), received),
       total: Math.min(scale(fixture.manualReviewRate.total), received),
     },
+    // A mean does not scale: the fixture's, or null when nothing in the range was decided.
+    meanTimeToDecisionMs: throughput.some((day) => day.approved + day.rejected > 0) ? (fixture.meanTimeToDecisionMs ?? null) : null,
   };
 }
 
@@ -171,7 +182,7 @@ function rootValue(db: MockDb) {
     db
       .all()
       .filter((document) => canSee(user, document))
-      .map((document) => projectFor(user, document));
+      .map((document) => projectFor(user, document, db.now()));
 
   return {
     me: (_args: unknown, { user }: Context) => user,
@@ -188,7 +199,7 @@ function rootValue(db: MockDb) {
     },
     document: ({ id }: { id: string }, { user }: Context) => {
       const document = db.find(id);
-      return document && canSee(user, document) ? projectFor(user, document) : null;
+      return document && canSee(user, document) ? projectFor(user, document, db.now()) : null;
     },
     failedDocuments: ({ page }: { page?: PageInput | null }, { user }: Context) => {
       const failed = visible(user)
@@ -200,7 +211,11 @@ function rootValue(db: MockDb) {
         });
       return connection(failed, failed, page, 'failedDocuments');
     },
-    stats: ({ range }: { range: { from: string; to: string } }) => statsFor(range.from, range.to),
+    stats: ({ range }: { range: { from: string; to: string } }, { user }: Context) => {
+      const all = db.all();
+      const share = user.role === 'admin' || all.length === 0 ? 1 : all.filter((document) => canSee(user, document)).length / all.length;
+      return statsFor(range.from, range.to, share);
+    },
   };
 }
 
