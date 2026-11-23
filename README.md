@@ -52,12 +52,35 @@ in `.env` (the API rejects unknown `Host` headers).
 | Command | What it does |
 |---|---|
 | `scripts/dev` | Starts the stack with live reload: backend (uvicorn `--reload`) and panel (Vite HMR). Extra arguments go to `docker compose up`, e.g. `-d`. |
-| `scripts/check` | Runs the quality gate in throwaway containers: ruff, mypy, migrations, pytest, ESLint, `tsc`, Vitest. Removes the test stack afterwards. |
+| `scripts/check` | Runs the quality gate in throwaway containers: ruff, mypy, migrations, pytest; for the panel the API contract fixtures, generated GraphQL types up to date, ESLint, `tsc`, Vitest and a production build without mocks. Removes the test stack afterwards. |
+| `scripts/dev-panel` | Runs the panel alone on a mock API, without the backend, at <http://127.0.0.1:8090/> (see below). |
+| `scripts/e2e` | Runs the end-to-end tests (Playwright, axe) against the panel on the mock API; `--screenshots` (`-Screenshots` in PowerShell) also saves review screenshots to `frontend/test-results/screenshots/`. |
 | `scripts/doctor` | Diagnoses the setup: Docker versions, port conflicts, whether LM Studio/Ollama are reachable from a container, GPU memory. |
 | `scripts/reset` | Stops the stack and deletes its volumes (database, broker, documents) after a confirmation (`-y` / `-Force` skips it). |
 | `docker compose down` | Stops the stack and keeps the data. |
 
 Run them as `bash scripts/<name>.sh` or `powershell -ExecutionPolicy Bypass -File scripts\<name>.ps1`.
+
+### Panel preview without the backend
+
+```bash
+bash scripts/dev-panel.sh          # -d runs it in the background
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\dev-panel.ps1
+```
+
+This starts only the panel (Vite with hot reload) on <http://127.0.0.1:8090/> (`PANEL_MOCK_PORT`
+in `.env` changes the port) with `VITE_API_MOCKS=1`: Mock Service Worker answers `/api`, `/graphql`
+and `/ws` in the browser from the API contract's fixtures (`docs/api/`), including sign-in, the
+reviewer's department scope, review actions with version checks, uploads that move through the
+pipeline with live status changes, and statistics. Sign in as `admin@wektra.example` (administrator)
+or `accounting@wektra.example` (accounting reviewer), password `demo`. The data resets on every page
+reload. It uses its own Compose project (`<project>-mock`), so it runs next to the full stack on port
+8080 without touching it; stop a background run with
+`docker compose -p digital-mailroom-mock -f compose.mock.yaml down`. Production builds never contain
+the mocks.
 
 ### Using a local model (optional)
 
