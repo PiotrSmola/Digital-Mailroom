@@ -31,6 +31,55 @@ services:
     volumes:
       - ./backend:/app
       - data:/data
+      - ./datasets:/datasets:ro
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+
+  # Workers and relay restart when a Python file under src/ changes: watchfiles sends
+  # SIGINT (a graceful stop: the message in progress finishes) and starts them again.
+  worker-io:
+    <<: *backend-dev
+    command:
+      - watchfiles
+      - --filter
+      - python
+      - --sigint-timeout
+      - "30"
+      - python -m digital_mailroom.pipeline.worker --pool io
+      - /app/src
+    volumes:
+      - ./backend:/app
+      - data:/data
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+
+  worker-llm:
+    <<: *backend-dev
+    command:
+      - watchfiles
+      - --filter
+      - python
+      - --sigint-timeout
+      - "90"
+      - python -m digital_mailroom.pipeline.worker --pool llm
+      - /app/src
+    volumes:
+      - ./backend:/app
+      - data:/data
+      - ./datasets:/datasets:ro
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+
+  relay:
+    <<: *backend-dev
+    command:
+      - watchfiles
+      - --filter
+      - python
+      - --sigint-timeout
+      - "15"
+      - python -m digital_mailroom.messaging.relay
+      - /app/src
     environment:
       WATCHFILES_FORCE_POLLING: "true"
 
