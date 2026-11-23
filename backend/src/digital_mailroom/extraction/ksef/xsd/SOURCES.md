@@ -6,6 +6,10 @@ three shared type schemas it imports and includes. Downloaded on 2026-11-22 from
 Ministry of Finance's Central Repository of Electronic Document Templates (CRD).
 MF also distributes `schemat.xsd` as `Schemat_FA(3)_v1-0E.xsd`.
 
+Licence: these are official materials of the Ministry of Finance, published publicly.
+They are not covered by the repository's MIT licence; as official documents they are
+excluded from copyright (art. 4 of the Polish Act on Copyright and Related Rights).
+
 Entry point: `schemat.xsd`. Layout is flat. The files are byte-identical to the
 originals, except that each remote `schemaLocation="http://crd.gov.pl/..."` was rewritten
 to the bare local file name. No other `xsd:import`, `xsd:include` or `xsd:redefine`
@@ -20,8 +24,8 @@ left are namespace URIs, which are never dereferenced.
 | `KodyKrajow_v10-0E.xsd` | http://crd.gov.pl/xml/schematy/dziedzinowe/mf/2022/01/05/eD/DefinicjeTypy/KodyKrajow_v10-0E.xsd | `xsd:include` in ElementarneTypyDanych | none |
 
 The files keep their original line endings (`schemat.xsd` LF, `KodyKrajow` CRLF, the other
-two CR only). `.gitattributes` here turns off end-of-line conversion so the hashes below
-stay valid in every checkout.
+two CR only). `.gitattributes` here turns off end-of-line conversion and `.editorconfig`
+turns off the editor whitespace rules, so the hashes below stay valid in every checkout.
 
 ## SHA-256
 
