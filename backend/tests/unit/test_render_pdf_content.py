@@ -498,6 +498,7 @@ def test_sample_covers_every_rate_and_line_count(sample_records: list[InvoiceRec
     assert len({len(r.lines) for r in sample_records}) >= 4
 
 
+@pytest.mark.slow
 def test_text_layer_of_generated_records(sample_records: list[InvoiceRecord]) -> None:
     for record in sample_records:
         assert_text_layer(record, render_invoice_pdf(record))
@@ -784,6 +785,7 @@ def _hashes_in_subprocess(hash_seed: str) -> list[str]:
     return result.stdout.split()
 
 
+@pytest.mark.slow
 def test_pdf_bytes_do_not_depend_on_the_process_or_hash_seed() -> None:
     local = [
         hashlib.sha256(render_invoice_pdf(r)).hexdigest() for r in generate_invoice_records(count=4)

@@ -4,7 +4,12 @@
 # The throwaway test stack is always removed afterwards (down -v), pass or fail.
 # Exit code: 0 when everything passed, 1 otherwise.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\check.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\check.ps1         fast: skips backend tests marked slow
+#   powershell -ExecutionPolicy Bypass -File scripts\check.ps1 -All    everything; required before merging a stage
+
+param(
+    [switch]$All
+)
 
 . (Join-Path $PSScriptRoot 'lib\common.ps1')
 
@@ -13,6 +18,8 @@ Assert-Docker
 $TestProject = (Get-ProjectName) + '-test'
 $ComposeTest = @('compose', '-p', $TestProject, '-f', 'compose.test.yaml')
 $script:ExitCode = 0
+$BackendCheck = @('sh', 'docker/check.sh')
+if ($All) { $BackendCheck += '--all' }
 
 function Invoke-QualityGate {
     Write-Info 'Building test images'
@@ -26,7 +33,7 @@ function Invoke-QualityGate {
     $failures = @()
     Write-Info ''
     Write-Info 'Backend checks'
-    & docker @ComposeTest run --rm tests
+    & docker @ComposeTest run --rm tests @BackendCheck
     if ($LASTEXITCODE -ne 0) { $failures += 'backend' }
 
     Write-Info ''

@@ -126,6 +126,7 @@ def test_same_arguments_give_the_same_bytes(invoice_pdf: bytes, profile: str) ->
     assert pdf_to_image(invoice_pdf, seed=43, profile=profile) != first
 
 
+@pytest.mark.slow
 def test_output_is_identical_in_a_fresh_process(invoice_pdf: bytes, tmp_path: Path) -> None:
     source = tmp_path / "invoice.pdf"
     source.write_bytes(invoice_pdf)
@@ -199,6 +200,7 @@ def test_with_params_gives_the_same_bytes_as_pdf_to_image(invoice_pdf: bytes, pr
 
 
 @pytest.mark.parametrize("profile", IMAGE_PROFILES)
+@pytest.mark.slow
 def test_params_are_flat_json_with_a_fixed_key_set(invoice_pdf: bytes, profile: str) -> None:
     key_sets = set()
     for seed in range(6):
@@ -209,6 +211,7 @@ def test_params_are_flat_json_with_a_fixed_key_set(invoice_pdf: bytes, profile: 
     assert len(key_sets) == 1  # an effect that was skipped still has its key
 
 
+@pytest.mark.slow
 def test_scan_params_are_the_drawn_values_within_the_profile(invoice_pdf: bytes) -> None:
     config = PROFILES["scan"]
     assert isinstance(config, ScanProfile)
@@ -229,6 +232,7 @@ def test_scan_params_are_the_drawn_values_within_the_profile(invoice_pdf: bytes)
 
 
 @pytest.mark.parametrize("profile", ["phone", "phone_hard"])
+@pytest.mark.slow
 def test_phone_params_are_the_drawn_values_within_the_profile(
     invoice_pdf: bytes, profile: str
 ) -> None:
@@ -251,6 +255,7 @@ def test_phone_params_are_the_drawn_values_within_the_profile(
             assert 0 < float(params[f"corner_{corner}_y"]) < float(params["height"])
 
 
+@pytest.mark.slow
 def test_phone_rotation_is_counter_clockwise_like_scan(invoice_pdf: bytes) -> None:
     checked = 0
     for seed in range(16):
