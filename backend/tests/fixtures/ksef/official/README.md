@@ -7,8 +7,14 @@ linked from https://www.gov.pl/web/kas/krajowy-system-e-faktur and downloaded on
 (`Przykladowe_pliki_FA3.zip`, SHA-256
 `41ebd3c57144951c65d68a36fbe433285b5791a86a8bd46cb059503e3f8b1e10`).
 
+Licence: these are official materials of the Ministry of Finance, published publicly.
+They are not covered by the repository's MIT licence; as official documents they are
+excluded from copyright (art. 4 of the Polish Act on Copyright and Related Rights).
+
 The files are byte-identical to the archive members. Only the names were changed to ASCII:
-`FA_3_Przykład_N.xml` / `Fa_3_Przykład_N.xml` → `FA_3_Przyklad_N.xml`. All 26 are valid
+`FA_3_Przykład_N.xml` / `Fa_3_Przykład_N.xml` → `FA_3_Przyklad_N.xml`. `.gitattributes`
+and `.editorconfig` here keep git and editors from changing their line endings and
+whitespace. All 26 are valid
 against the bundled schema (`digital_mailroom/extraction/ksef/xsd/`); the unit tests check
 this. They also serve as parser fixtures. The MF description of each sample
 ("Opisy przykładów dla struktury logicznej FA(3)", in the same archive) summarised:
