@@ -11,6 +11,14 @@
     "noEmit": true,
     "skipLibCheck": true,
 
+    // `@contract/*`: the API contract (docs/api), read by the mocks and tests only.
+    // `@mocks/start`: the mock bootstrap; vite.config.ts swaps in a no-op module unless
+    // VITE_API_MOCKS=1, so type-checking always sees the real one.
+    "paths": {
+      "@contract/*": ["../docs/api/*"],
+      "@mocks/start": ["./src/mocks/start.ts"]
+    },
+
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
