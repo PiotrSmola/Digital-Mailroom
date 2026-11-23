@@ -1,13 +1,36 @@
 """Turn a one-page PDF into a JPEG that looks like a flatbed scan or a phone photo.
 
-Only runtime dependencies (`pypdfium2`, `pillow`), so the pipeline can reuse it. The output
-depends only on the arguments: every random choice comes from `random.Random(seed)`, noise
-is built from that generator's bytes (never `Image.effect_noise`, whose C RNG is unseeded)
-and the JPEG is saved with fixed parameters and no metadata besides the JFIF header.
+Only runtime dependencies (`pypdfium2`, `pillow`), so the pipeline can reuse it. Every
+random choice comes from `random.Random(seed)`, noise is built from that generator's bytes
+(never `Image.effect_noise`, whose C RNG is unseeded) and the JPEG is saved with fixed
+parameters and no metadata besides the JFIF header.
+
+Determinism: the same `(pdf, seed, profile)` gives the same bytes for one build, i.e. the
+same `uv.lock`, base image and CPU architecture. Across builds the bytes may differ: the
+PDFium rasteriser, Pillow's resampling, the libjpeg-turbo bundled with Pillow and the C
+math library all take part. The random draws are consumed in a fixed order, so adding,
+removing or reordering a draw changes every image drawn after it (and usually all of
+them); treat such a change like a change of the profile itself.
 
 The look of each profile is a small frozen config (`ScanProfile`, `PhoneProfile`); ranges
-are `(low, high)` pairs sampled uniformly per image. Stage 7 adds stronger profiles by
-adding entries to `PROFILES`.
+are `(low, high)` pairs sampled uniformly per image. `pdf_to_image_with_params` also
+returns the values that were drawn, so a manifest can record them.
+
+Profiles and how many of 29 key tokens (NIP, account number, amounts, dates, Polish words)
+Tesseract 5 (`-l pol`, default `--psm 3`) reads exactly from the A4 invoice page of the
+unit tests (the clean 200 dpi render: 29/29). Mean and worst seed, seeds 1-12 / 1-72:
+
+- `scan`: flatbed scan at 200 dpi, rotation up to 1.5 deg. 28.3 (28) / 28.4 (27).
+- `phone`: everyday phone photo of a page on a desk: rotation up to 2 deg, keystone up to
+  2 %, warm uneven light, phone sharpening. 26.8 (25) / 26.3 (21).
+- `phone_hard`: a careless photo for the stage-7 evaluation: rotation up to 4 deg,
+  keystone up to 5 %, more blur and noise. 21.3 (13) / 18.8 (0).
+
+What Tesseract misses is mostly whole cells of the ruled item table (its layout analysis
+drops them); the text stays legible to a person. Fields lost that way are expected to
+come out `uncertain` and go to a human, which is the point of `phone_hard`.
+`phone` and `phone_hard` consume the same draws in the same order, so one seed gives the
+same scene (desk, light direction, ...) in both, with stronger values in `phone_hard`.
 """
 
 from __future__ import annotations
@@ -24,8 +47,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 
 type Range = tuple[float, float]
 type RGB = tuple[int, int, int]
+type Params = dict[str, str | float | bool]
 
 _POINTS_PER_INCH: Final = 72.0
+# Largest page bitmap rendered (pixels); A4 at 200 dpi is 3.9 MP, A0 at 200 dpi is 46 MP.
+MAX_RENDER_PIXELS: Final = 40_000_000
+# Smallest rendered page side (pixels); below that the degradations have nothing to work on.
+MIN_RENDER_SIDE: Final = 16
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +70,7 @@ class ScanProfile:
     """Flatbed scan: the page fills the image, slightly rotated, tinted and noisy."""
 
     dpi: int
-    rotation_deg: Range  # rotation, paper-coloured fill in the corners
+    rotation_deg: Range  # rotation, counter-clockwise; paper-coloured fill in the corners
     paper_level: Range  # brightness of the paper (white maps to it)
     paper_warmth: Range  # how much blue (and a little green) the paper loses
     ink_level: Range  # brightness of the darkest ink (black maps to it)
@@ -63,7 +91,7 @@ class PhoneProfile:
 
     canvas: tuple[int, int]  # output size for a portrait page (swapped for landscape)
     page_fill: Range  # the page's longer side as a fraction of the canvas's longer side
-    rotation_deg: Range
+    rotation_deg: Range  # rotation of the page in the frame, counter-clockwise
     keystone: Range  # shrink of one edge against the opposite one (camera tilt)
     corner_jitter: float  # extra random shift per corner, fraction of the page height
     offset: Range  # shift of the page centre, fraction of the canvas size
@@ -71,7 +99,7 @@ class PhoneProfile:
     paper_warmth: Range
     ink_level: Range
     gamma: Range
-    desks: Sequence[tuple[RGB, float]]  # desk colour and wood-grain strength
+    desks: Sequence[tuple[str, RGB, float]]  # name, desk colour, wood-grain strength
     page_shadow: Range  # darkening of the desk under the page edge
     vignette: Range  # light falloff towards the corners
     light_gradient: Range  # brighter on one side than the other
@@ -86,8 +114,27 @@ class PhoneProfile:
     grain_radius: float
     jpeg: JpegSettings
 
+    def __post_init__(self) -> None:
+        # Cheap limits that keep the page geometry sane for stronger (stage-7) settings.
+        if not all(abs(k) < 0.5 for k in self.keystone):
+            raise ValueError("keystone must stay within (-0.5, 0.5)")
+        if not all(abs(o) < 0.45 for o in self.offset):
+            raise ValueError("offset must stay within (-0.45, 0.45)")
+        if not 0 <= self.corner_jitter < 0.1:
+            raise ValueError("corner_jitter must be in [0, 0.1)")
+        if not all(0 < f <= 1 for f in self.page_fill):
+            raise ValueError("page_fill must be in (0, 1]")
+
 
 type Profile = ScanProfile | PhoneProfile
+
+_DESKS: Final[tuple[tuple[str, RGB, float], ...]] = (
+    ("light oak", (168, 128, 88), 1.0),
+    ("walnut", (112, 76, 52), 1.0),
+    ("grey laminate", (138, 138, 134), 0.15),
+    ("dark desk", (72, 74, 78), 0.1),
+    ("beige laminate", (196, 186, 168), 0.35),
+)
 
 PROFILES: Final[Mapping[str, Profile]] = {
     "scan": ScanProfile(
@@ -106,7 +153,37 @@ PROFILES: Final[Mapping[str, Profile]] = {
         grain_radius=0.6,
         jpeg=JpegSettings(quality=85, dpi=200),
     ),
+    # Everyday phone photo: held roughly square to the page, decent light, the phone's own
+    # sharpening. Calibrated against Tesseract (see the module docstring); a stronger
+    # rotation or keystone mostly breaks Tesseract's layout analysis of ruled tables.
     "phone": PhoneProfile(
+        canvas=(1500, 2000),
+        page_fill=(0.82, 0.9),
+        rotation_deg=(-2.0, 2.0),
+        keystone=(-0.02, 0.02),
+        corner_jitter=0.006,
+        offset=(-0.025, 0.025),
+        paper_level=(238.0, 252.0),
+        paper_warmth=(0.0, 6.0),
+        ink_level=(26.0, 50.0),
+        gamma=(0.9, 1.1),
+        desks=_DESKS,
+        page_shadow=(0.25, 0.45),
+        vignette=(0.1, 0.25),
+        light_gradient=(0.04, 0.12),
+        hand_shadow_probability=0.35,
+        hand_shadow_strength=(0.06, 0.15),
+        warm_cast=((0.99, 1.0), (0.96, 0.99), (0.86, 0.95)),
+        exposure=(0.93, 1.0),
+        blur_radius=(0.5, 0.75),
+        sharpen_percent=70,
+        noise_sigma=(2.5, 4.0),
+        chroma_sigma=(0.6, 1.4),
+        grain_radius=0.7,
+        jpeg=JpegSettings(quality=80, dpi=72),
+    ),
+    # Careless photo (the first `phone` calibration), kept for the stage-7 evaluation.
+    "phone_hard": PhoneProfile(
         canvas=(1500, 2000),
         page_fill=(0.82, 0.9),
         rotation_deg=(-4.0, 4.0),
@@ -117,13 +194,7 @@ PROFILES: Final[Mapping[str, Profile]] = {
         paper_warmth=(0.0, 6.0),
         ink_level=(30.0, 58.0),
         gamma=(0.9, 1.1),
-        desks=(
-            ((168, 128, 88), 1.0),  # light oak
-            ((112, 76, 52), 1.0),  # walnut
-            ((138, 138, 134), 0.15),  # grey laminate
-            ((72, 74, 78), 0.1),  # dark desk
-            ((196, 186, 168), 0.35),  # beige laminate
-        ),
+        desks=_DESKS,
         page_shadow=(0.25, 0.45),
         vignette=(0.12, 0.3),
         light_gradient=(0.04, 0.16),
@@ -143,29 +214,70 @@ PROFILES: Final[Mapping[str, Profile]] = {
 IMAGE_PROFILES: Final[tuple[str, ...]] = tuple(PROFILES)
 
 
-def pdf_to_image(pdf: bytes, *, seed: int, profile: str = "scan") -> bytes:
+def pdf_to_image(pdf: bytes | bytearray | memoryview, *, seed: int, profile: str = "scan") -> bytes:
     """Rasterise page 1 of a one-page PDF and degrade it as `profile`; returns JPEG bytes.
 
-    Raises `ValueError` for an unknown profile, data that is not a PDF, or a page count
-    other than one.
+    Same as `pdf_to_image_with_params(...)[0]`; see there for the errors raised.
+    """
+    jpeg, _params = pdf_to_image_with_params(pdf, seed=seed, profile=profile)
+    return jpeg
+
+
+def pdf_to_image_with_params(
+    pdf: bytes | bytearray | memoryview, *, seed: int, profile: str = "scan"
+) -> tuple[bytes, Params]:
+    """Like `pdf_to_image`, plus the values drawn for this image (JSON-safe, flat).
+
+    The keys are fixed per profile kind; an effect that was not applied keeps its key with
+    a neutral value (`False`, `0.0`, `"none"`). Angles are in degrees, counter-clockwise.
+
+    Raises `TypeError` when `pdf` is not bytes-like (a `str` or `Path` is never read from
+    disk) or `seed` is not an int, and `ValueError` for an unknown profile, a negative
+    seed, data that is not a readable PDF, a page count other than one, a page too large
+    or too small to render, or a profile whose geometry does not fit the frame.
     """
     config = PROFILES.get(profile)
     if config is None:
         raise ValueError(f"unknown image profile {profile!r}; valid: {', '.join(IMAGE_PROFILES)}")
+    if not isinstance(pdf, bytes | bytearray | memoryview):
+        raise TypeError(f"pdf must be bytes-like, got {type(pdf).__name__}")
+    if not isinstance(seed, int) or isinstance(seed, bool):
+        raise TypeError(f"seed must be an int, got {type(seed).__name__}")
+    if seed < 0:
+        # random.Random(-n) is random.Random(n): two seeds would give one image.
+        raise ValueError(f"seed must be >= 0, got {seed}")
+    data = bytes(pdf)  # a private copy: PDFium reads it, nothing can change the caller's
     rng = random.Random(seed)
-    image = _scan(pdf, config, rng) if isinstance(config, ScanProfile) else _phone(pdf, config, rng)
-    return _encode_jpeg(image, config.jpeg)
+    params: Params = {"profile": profile}
+    if isinstance(config, ScanProfile):
+        image = _scan(data, config, rng, params)
+    else:
+        image = _phone(data, config, rng, params)
+    params["jpeg_quality"] = config.jpeg.quality
+    params["width"], params["height"] = image.size
+    return _encode_jpeg(image, config.jpeg), params
 
 
 # ------------------------------------------------------------------------- profiles
 
 
-def _scan(pdf: bytes, config: ScanProfile, rng: random.Random) -> Image.Image:
+def _scan(pdf: bytes, config: ScanProfile, rng: random.Random, params: Params) -> Image.Image:
     angle = _uniform(rng, config.rotation_deg)
     paper, ink = _paper_and_ink(rng, config.paper_level, config.paper_warmth, config.ink_level)
     gamma = _uniform(rng, config.gamma)
     blur = _uniform(rng, config.blur_radius)
     sigma = _uniform(rng, config.noise_sigma)
+    params.update(
+        rotation_deg=angle,
+        paper_r=paper[0],
+        paper_g=paper[1],
+        paper_b=paper[2],
+        ink_level=ink,
+        gamma=gamma,
+        blur_radius=blur,
+        noise_sigma=sigma,
+        dpi=config.dpi,
+    )
 
     image = _render_page(pdf, lambda _w, _h: config.dpi / _POINTS_PER_INCH)
     # Rotate on white, so the uncovered corners take the paper colour in the next step.
@@ -174,20 +286,33 @@ def _scan(pdf: bytes, config: ScanProfile, rng: random.Random) -> Image.Image:
     )
     image = image.point(_levels_lut(paper, ink, gamma))
 
+    params.update(edge_shadow=False, edge_shadow_edge="none")
+    params.update(edge_shadow_width_px=0.0, edge_shadow_strength=0.0)
     if rng.random() < config.edge_shadow_probability:
-        image = _edge_shadow(image, rng, config)
-    image = _dust(image, rng, config.specks)
+        image = _edge_shadow(image, rng, config, params)
+    image = _dust(image, rng, config.specks, params)
     image = image.filter(ImageFilter.GaussianBlur(blur))
     return _add_noise(image, rng, sigma, config.grain_radius, chroma_sigma=0.0)
 
 
-def _phone(pdf: bytes, config: PhoneProfile, rng: random.Random) -> Image.Image:
+def _phone(pdf: bytes, config: PhoneProfile, rng: random.Random, params: Params) -> Image.Image:
     fill = _uniform(rng, config.page_fill)
     paper, ink = _paper_and_ink(rng, config.paper_level, config.paper_warmth, config.ink_level)
     gamma = _uniform(rng, config.gamma)
     blur = _uniform(rng, config.blur_radius)
     sigma = _uniform(rng, config.noise_sigma)
     chroma = _uniform(rng, config.chroma_sigma)
+    params.update(
+        page_fill=fill,
+        paper_r=paper[0],
+        paper_g=paper[1],
+        paper_b=paper[2],
+        ink_level=ink,
+        gamma=gamma,
+        blur_radius=blur,
+        noise_sigma=sigma,
+        chroma_sigma=chroma,
+    )
 
     canvas_size = config.canvas
 
@@ -201,7 +326,7 @@ def _phone(pdf: bytes, config: PhoneProfile, rng: random.Random) -> Image.Image:
     page = _render_page(pdf, scale_for)
     page = page.point(_levels_lut(paper, ink, gamma))
 
-    quad = _page_quad(rng, config, page.size, canvas_size)
+    quad = _page_quad(rng, config, page.size, canvas_size, params)
     coefficients = _perspective_coefficients(quad, page.size)
     warped = page.transform(
         canvas_size,
@@ -223,11 +348,11 @@ def _phone(pdf: bytes, config: PhoneProfile, rng: random.Random) -> Image.Image:
         .filter(ImageFilter.GaussianBlur(0.7))
     )
 
-    scene = _desk(rng, config, canvas_size)
-    scene = _drop_shadow(scene, mask, rng, config)
+    scene = _desk(rng, config, canvas_size, params)
+    scene = _drop_shadow(scene, mask, rng, config, params)
     scene.paste(warped, (0, 0), mask)
 
-    scene = _apply_lighting(scene, rng, config)
+    scene = _apply_lighting(scene, rng, config, params)
     scene = scene.filter(ImageFilter.GaussianBlur(blur))
     if config.sharpen_percent:
         scene = scene.filter(
@@ -249,10 +374,28 @@ def _render_page(pdf: bytes, scale_for: Callable[[float, float], float]) -> Imag
         page_count = len(document)
         if page_count != 1:
             raise ValueError(f"expected a one-page PDF, got {page_count} pages")
-        page = document[0]
         try:
-            width_pt, height_pt = page.get_size()
-            bitmap = page.render(scale=scale_for(float(width_pt), float(height_pt)))
+            page = document[0]
+        except pypdfium2.PdfiumError as error:
+            raise ValueError(f"not a readable PDF page: {error}") from error
+        try:
+            # `get_size` already accounts for the page's /Rotate, like the bitmap does.
+            width_pt, height_pt = (float(v) for v in page.get_size())
+            if not (width_pt > 0 and height_pt > 0):
+                raise ValueError(f"page has no area: {width_pt} x {height_pt} pt")
+            scale = scale_for(width_pt, height_pt)
+            width_px, height_px = math.ceil(width_pt * scale), math.ceil(height_pt * scale)
+            if width_px * height_px > MAX_RENDER_PIXELS:
+                raise ValueError(
+                    f"page too large to render: {width_px} x {height_px} px "
+                    f"(limit {MAX_RENDER_PIXELS} px)"
+                )
+            if min(width_px, height_px) < MIN_RENDER_SIDE:
+                raise ValueError(f"page too small to render: {width_px} x {height_px} px")
+            try:
+                bitmap = page.render(scale=scale)
+            except pypdfium2.PdfiumError as error:
+                raise ValueError(f"cannot render the PDF page: {error}") from error
             try:
                 image: Image.Image = bitmap.to_pil().convert("RGB")
             finally:
@@ -302,12 +445,21 @@ def _levels_lut(paper: RGB, ink: int, gamma: float) -> list[int]:
     return lut
 
 
-def _edge_shadow(image: Image.Image, rng: random.Random, config: ScanProfile) -> Image.Image:
+def _edge_shadow(
+    image: Image.Image, rng: random.Random, config: ScanProfile, params: Params
+) -> Image.Image:
     """Darker band along one edge, where the paper lifts off the glass."""
     width, height = image.size
     band = max(2, round(_uniform(rng, config.edge_shadow_width) * min(width, height)))
+    band = min(band, width, height)
     strength = _uniform(rng, config.edge_shadow_strength)
     edge = rng.choice(("left", "right", "top", "bottom"))
+    params.update(
+        edge_shadow=True,
+        edge_shadow_edge=edge,
+        edge_shadow_width_px=float(band),
+        edge_shadow_strength=strength,
+    )
     # 1-D falloff: darkest at the edge, smooth (quadratic) towards the inside.
     ramp = bytes(_clamp(255 * (1 - strength * (1 - i / band) ** 2)) for i in range(band))
     field = Image.new("L", image.size, 255)
@@ -324,8 +476,11 @@ def _edge_shadow(image: Image.Image, rng: random.Random, config: ScanProfile) ->
     return ImageChops.multiply(image, Image.merge("RGB", (field, field, field)))
 
 
-def _dust(image: Image.Image, rng: random.Random, specks: tuple[int, int]) -> Image.Image:
+def _dust(
+    image: Image.Image, rng: random.Random, specks: tuple[int, int], params: Params
+) -> Image.Image:
     count = rng.randint(specks[0], specks[1])
+    params["dust_specks"] = count
     if count == 0:
         return image
     draw = ImageDraw.Draw(image)
@@ -347,12 +502,15 @@ def _page_quad(
     config: PhoneProfile,
     page_size: tuple[int, int],
     canvas_size: tuple[int, int],
+    params: Params,
 ) -> list[tuple[float, float]]:
     """Where the page corners land on the canvas: TL, TR, BR, BL."""
     width, height = page_size
     half_w, half_h = width / 2, height / 2
-    vertical = _uniform(rng, config.keystone)  # > 0: top edge shorter (camera tilted down)
-    horizontal = _uniform(rng, config.keystone)  # > 0: right edge shorter
+    # > 0: top edge shorter than the bottom one (top of the page further from the camera).
+    vertical = _uniform(rng, config.keystone)
+    # > 0: left edge shorter than the right one (left side further from the camera).
+    horizontal = _uniform(rng, config.keystone)
     corners = [
         (-half_w * (1 - vertical), -half_h * (1 - horizontal)),
         (half_w * (1 - vertical), -half_h * (1 + horizontal)),
@@ -363,13 +521,16 @@ def _page_quad(
     corners = [
         (x + rng.uniform(-jitter, jitter), y + rng.uniform(-jitter, jitter)) for x, y in corners
     ]
-    angle = math.radians(_uniform(rng, config.rotation_deg))
+    angle_deg = _uniform(rng, config.rotation_deg)
+    # Counter-clockwise on screen: the image y axis points down, hence the minus sign.
+    angle = -math.radians(angle_deg)
     cos_a, sin_a = math.cos(angle), math.sin(angle)
     corners = [(x * cos_a - y * sin_a, x * sin_a + y * cos_a) for x, y in corners]
 
     canvas_w, canvas_h = canvas_size
-    centre_x = canvas_w / 2 + _uniform(rng, config.offset) * canvas_w
-    centre_y = canvas_h / 2 + _uniform(rng, config.offset) * canvas_h
+    offset_x, offset_y = _uniform(rng, config.offset), _uniform(rng, config.offset)
+    centre_x = canvas_w / 2 + offset_x * canvas_w
+    centre_y = canvas_h / 2 + offset_y * canvas_h
     # Keep the whole page in the frame with a small margin: shrink around the centre.
     margin = 0.015 * min(canvas_w, canvas_h)
     limit = 1.0
@@ -379,9 +540,33 @@ def _page_quad(
             (y, centre_y - margin, canvas_h - margin - centre_y),
         ):
             room = room_high if offset > 0 else room_low
+            if room <= 0:
+                raise ValueError("phone profile offset leaves no room for the page in the frame")
             if offset != 0 and abs(offset) * limit > room:
                 limit = room / abs(offset)
-    return [(centre_x + x * limit, centre_y + y * limit) for x, y in corners]
+    quad = [(centre_x + x * limit, centre_y + y * limit) for x, y in corners]
+    if not _is_convex(quad):
+        raise ValueError("degenerate page geometry: keystone or corner jitter too strong")
+    params.update(
+        keystone_vertical=vertical,
+        keystone_horizontal=horizontal,
+        rotation_deg=angle_deg,
+        offset_x=offset_x,
+        offset_y=offset_y,
+        page_scale=limit,
+    )
+    for name, (x, y) in zip(("tl", "tr", "br", "bl"), quad, strict=True):
+        params[f"corner_{name}_x"], params[f"corner_{name}_y"] = x, y
+    return quad
+
+
+def _is_convex(quad: Sequence[tuple[float, float]]) -> bool:
+    """True when the corners turn the same way at every vertex (no fold, no collapse)."""
+    turns = []
+    for i in range(len(quad)):
+        (ax, ay), (bx, by), (cx, cy) = quad[i], quad[(i + 1) % 4], quad[(i + 2) % 4]
+        turns.append((bx - ax) * (cy - by) - (by - ay) * (cx - bx))
+    return all(t > 0 for t in turns) or all(t < 0 for t in turns)
 
 
 def _perspective_coefficients(
@@ -413,18 +598,23 @@ def _solve(rows: list[list[float]]) -> list[float]:
     return [rows[i][size] / rows[i][i] for i in range(size)]
 
 
-def _desk(rng: random.Random, config: PhoneProfile, size: tuple[int, int]) -> Image.Image:
+def _desk(
+    rng: random.Random, config: PhoneProfile, size: tuple[int, int], params: Params
+) -> Image.Image:
     """A desk-like background: base colour, soft blotches and optional wood grain."""
-    colour, grain = rng.choice(list(config.desks))
+    name, colour, grain = rng.choice(list(config.desks))
     base = tuple(_clamp(c + rng.uniform(-8, 8)) for c in colour)
+    params["desk"] = name
     desk = Image.new("RGB", size, base)
     width, height = size
     blotches = _upscaled_noise(rng, (6, 8), size, amplitude=10.0)
     desk = ImageChops.add(desk, Image.merge("RGB", (blotches, blotches, blotches)), offset=-128)
+    params["desk_grain_axis"] = "none"
     if grain > 0:
         # Grain along a random axis: random values on long thin grids, stretched. Two
         # scales (broad bands, fine lines) that also vary along the grain look less regular.
         along_x = rng.random() < 0.5
+        params["desk_grain_axis"] = "x" if along_x else "y"
         for cells_along, cells_across, amplitude in ((5, 90, 9.0), (14, 520, 6.0)):
             grid = (cells_along, cells_across) if along_x else (cells_across, cells_along)
             streaks = _upscaled_noise(rng, grid, (width, height), amplitude=amplitude * grain)
@@ -435,18 +625,28 @@ def _desk(rng: random.Random, config: PhoneProfile, size: tuple[int, int]) -> Im
 
 
 def _drop_shadow(
-    scene: Image.Image, page_mask: Image.Image, rng: random.Random, config: PhoneProfile
+    scene: Image.Image,
+    page_mask: Image.Image,
+    rng: random.Random,
+    config: PhoneProfile,
+    params: Params,
 ) -> Image.Image:
     """Soft shadow of the page on the desk, slightly offset from the page."""
     strength = _uniform(rng, config.page_shadow)
-    shift = (round(rng.uniform(-6, 6)), round(rng.uniform(2, 10)))
-    shadow = ImageChops.offset(page_mask, *shift).filter(ImageFilter.GaussianBlur(10))
+    shift_x, shift_y = round(rng.uniform(-6, 6)), round(rng.uniform(2, 10))
+    params.update(page_shadow=strength, page_shadow_dx=shift_x, page_shadow_dy=shift_y)
+    # Translate without wrapping (ImageChops.offset would wrap the mask around the frame).
+    moved = Image.new("L", page_mask.size, 0)
+    moved.paste(page_mask, (shift_x, shift_y))
+    shadow = moved.filter(ImageFilter.GaussianBlur(10))
     shadow = shadow.point([round(v * strength) for v in range(256)])
     dark = Image.new("RGB", scene.size, (0, 0, 0))
     return Image.composite(dark, scene, shadow)
 
 
-def _apply_lighting(scene: Image.Image, rng: random.Random, config: PhoneProfile) -> Image.Image:
+def _apply_lighting(
+    scene: Image.Image, rng: random.Random, config: PhoneProfile, params: Params
+) -> Image.Image:
     """Uneven, warm room light: vignette, a gradient and maybe a soft shadow blob."""
     width, height = scene.size
     vignette = _uniform(rng, config.vignette)
@@ -464,6 +664,17 @@ def _apply_lighting(scene: Image.Image, rng: random.Random, config: PhoneProfile
         )
     gains = [_uniform(rng, channel) for channel in config.warm_cast]
     exposure = _uniform(rng, config.exposure)
+    params.update(
+        vignette=vignette,
+        light_gradient=gradient,
+        light_direction_deg=math.degrees(direction),
+        hand_shadow=blob is not None,
+        hand_shadow_strength=blob[3] if blob is not None else 0.0,
+        light_gain_r=gains[0],
+        light_gain_g=gains[1],
+        light_gain_b=gains[2],
+        exposure=exposure,
+    )
 
     grid_w, grid_h = 48, round(48 * height / width)
     values: list[float] = []

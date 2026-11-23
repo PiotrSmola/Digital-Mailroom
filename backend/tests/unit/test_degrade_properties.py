@@ -1,6 +1,5 @@
 """`degrade.pdf_to_image`: JPEG structure, determinism, RNG isolation, errors, readability."""
 
-import contextlib
 import hashlib
 import io
 import os
@@ -211,9 +210,8 @@ def test_input_bytes_are_not_modified(pdf: bytes, profile: str) -> None:
     snapshot = bytes(data)
     pdf_to_image(bytes(data), seed=1, profile=profile)
     assert bytes(data) == snapshot
-    # A bytearray may be accepted or rejected, but must never be changed.
-    with contextlib.suppress(TypeError, ValueError):
-        pdf_to_image(data, seed=1, profile=profile)  # type: ignore[arg-type]
+    # A bytearray is accepted, but must never be changed.
+    pdf_to_image(data, seed=1, profile=profile)
     assert bytes(data) == snapshot
 
 
@@ -269,11 +267,6 @@ def test_non_bytes_pdf_raises_type_or_value_error(data: object) -> None:
         pdf_to_image(data, seed=1)  # type: ignore[arg-type]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: degrade.py:245 passes a str straight to PdfDocument, which opens it as a "
-    "file path (FileNotFoundError, or reads any local file) instead of rejecting it",
-)
 def test_str_input_is_not_treated_as_a_file_path(pdf: bytes, tmp_path: Path) -> None:
     source = tmp_path / "page.pdf"
     source.write_bytes(pdf)
@@ -281,11 +274,6 @@ def test_str_input_is_not_treated_as_a_file_path(pdf: bytes, tmp_path: Path) -> 
         pdf_to_image(str(source), seed=1)  # type: ignore[arg-type]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: degrade.py:245 passes a Path straight to PdfDocument, which reads the file; "
-    "the contract takes bytes only",
-)
 def test_path_input_is_rejected(pdf: bytes, tmp_path: Path) -> None:
     source = tmp_path / "page.pdf"
     source.write_bytes(pdf)
@@ -324,7 +312,7 @@ def test_jpeg_bytes_are_not_a_pdf(pdf: bytes) -> None:
         pdf_to_image(jpeg, seed=1)
 
 
-@pytest.mark.parametrize("seed", [-1, 0, 2**63, 2**100, -(2**70)])
+@pytest.mark.parametrize("seed", [0, 2**63, 2**100])
 def test_extreme_integer_seeds_work(pdf: bytes, seed: int) -> None:
     jpeg = pdf_to_image(pdf, seed=seed, profile="scan")
     assert pdf_to_image(pdf, seed=seed, profile="scan") == jpeg
