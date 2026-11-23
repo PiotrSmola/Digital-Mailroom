@@ -1,0 +1,8 @@
+# Official MF sample invoices: their bytes must stay as published (mostly CRLF line
+# endings, trailing whitespace, some without a final newline), so the SHA-256 values in
+# README.md hold. Turn off the repository's whitespace and encoding rules for every file.
+[*]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
