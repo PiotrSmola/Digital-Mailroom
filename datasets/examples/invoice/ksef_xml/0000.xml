@@ -3,18 +3,18 @@
   <Naglowek>
     <KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
     <WariantFormularza>3</WariantFormularza>
-    <DataWytworzeniaFa>2026-10-21T09:00:00Z</DataWytworzeniaFa>
+    <DataWytworzeniaFa>2026-09-27T09:00:00Z</DataWytworzeniaFa>
     <SystemInfo>Digital-Mailroom synth</SystemInfo>
   </Naglowek>
   <Podmiot1>
     <DaneIdentyfikacyjne>
-      <NIP>5619766199</NIP>
-      <Nazwa>Dom Konferencyjny Lazarek sp.j.</Nazwa>
+      <NIP>3779358054</NIP>
+      <Nazwa>Ubezpieczenia Budzyń S.A.</Nazwa>
     </DaneIdentyfikacyjne>
     <Adres>
       <KodKraju>PL</KodKraju>
-      <AdresL1>al. Urocza 88</AdresL1>
-      <AdresL2>44-362 Piotrków Trybunalski</AdresL2>
+      <AdresL1>plac Niepodległości 21</AdresL1>
+      <AdresL2>17-340 Żywiec</AdresL2>
     </Adres>
   </Podmiot1>
   <Podmiot2>
@@ -32,21 +32,19 @@
   </Podmiot2>
   <Fa>
     <KodWaluty>PLN</KodWaluty>
-    <P_1>2026-10-21</P_1>
-    <P_1M>Piotrków Trybunalski</P_1M>
-    <P_2>2026/10/0063</P_2>
-    <P_13_1>8790.00</P_13_1>
-    <P_14_1>2021.70</P_14_1>
-    <P_13_2>1464.00</P_13_2>
-    <P_14_2>117.12</P_14_2>
-    <P_15>12392.82</P_15>
+    <P_1>2026-09-27</P_1>
+    <P_1M>Żywiec</P_1M>
+    <P_2>013/09/26</P_2>
+    <P_13_7>4010.00</P_13_7>
+    <P_15>4010.00</P_15>
     <Adnotacje>
       <P_16>2</P_16>
       <P_17>2</P_17>
       <P_18>2</P_18>
       <P_18A>2</P_18A>
       <Zwolnienie>
-        <P_19N>1</P_19N>
+        <P_19>1</P_19>
+        <P_19A>art. 43 ust. 1 pkt 37 ustawy o VAT</P_19A>
       </Zwolnienie>
       <NoweSrodkiTransportu>
         <P_22N>1</P_22N>
@@ -59,56 +57,38 @@
     <RodzajFaktury>VAT</RodzajFaktury>
     <FaWiersz>
       <NrWierszaFa>1</NrWierszaFa>
-      <P_7>Wynajem rzutnika multimedialnego z ekranem</P_7>
-      <P_8A>dzień</P_8A>
-      <P_8B>3</P_8B>
-      <P_9A>120.00</P_9A>
-      <P_11>360.00</P_11>
-      <P_12>23</P_12>
+      <P_7>Ubezpieczenie sprzętu elektronicznego – polisa roczna</P_7>
+      <P_8A>usł.</P_8A>
+      <P_8B>1</P_8B>
+      <P_9A>2060.00</P_9A>
+      <P_11>2060.00</P_11>
+      <P_12>zw</P_12>
     </FaWiersz>
     <FaWiersz>
       <NrWierszaFa>2</NrWierszaFa>
-      <P_7>Przerwa kawowa dla uczestników szkolenia</P_7>
+      <P_7>Ubezpieczenie NNW uczestników kursu</P_7>
       <P_8A>os.</P_8A>
-      <P_8B>16</P_8B>
-      <P_9A>36.50</P_9A>
-      <P_11>584.00</P_11>
-      <P_12>8</P_12>
+      <P_8B>50</P_8B>
+      <P_9A>19.00</P_9A>
+      <P_11>950.00</P_11>
+      <P_12>zw</P_12>
     </FaWiersz>
     <FaWiersz>
       <NrWierszaFa>3</NrWierszaFa>
-      <P_7>Wynajem sali konferencyjnej – pełny dzień</P_7>
-      <P_8A>dzień</P_8A>
-      <P_8B>3</P_8B>
-      <P_9A>2050.00</P_9A>
-      <P_11>6150.00</P_11>
-      <P_12>23</P_12>
-    </FaWiersz>
-    <FaWiersz>
-      <NrWierszaFa>4</NrWierszaFa>
-      <P_7>Wynajem sali szkoleniowej</P_7>
-      <P_8A>godz.</P_8A>
-      <P_8B>19</P_8B>
-      <P_9A>120.00</P_9A>
-      <P_11>2280.00</P_11>
-      <P_12>23</P_12>
-    </FaWiersz>
-    <FaWiersz>
-      <NrWierszaFa>5</NrWierszaFa>
-      <P_7>Obiad dwudaniowy dla uczestników</P_7>
-      <P_8A>os.</P_8A>
-      <P_8B>20</P_8B>
-      <P_9A>44.00</P_9A>
-      <P_11>880.00</P_11>
-      <P_12>8</P_12>
+      <P_7>Ubezpieczenie OC działalności – rata kwartalna</P_7>
+      <P_8A>usł.</P_8A>
+      <P_8B>1</P_8B>
+      <P_9A>1000.00</P_9A>
+      <P_11>1000.00</P_11>
+      <P_12>zw</P_12>
     </FaWiersz>
     <Platnosc>
       <TerminPlatnosci>
-        <Termin>2026-11-11</Termin>
+        <Termin>2026-10-07</Termin>
       </TerminPlatnosci>
       <FormaPlatnosci>6</FormaPlatnosci>
       <RachunekBankowy>
-        <NrRB>94318472490401553227224263</NrRB>
+        <NrRB>65098128657135216173113632</NrRB>
       </RachunekBankowy>
     </Platnosc>
   </Fa>

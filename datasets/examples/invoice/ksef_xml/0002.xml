@@ -3,18 +3,18 @@
   <Naglowek>
     <KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
     <WariantFormularza>3</WariantFormularza>
-    <DataWytworzeniaFa>2026-10-02T09:00:00Z</DataWytworzeniaFa>
+    <DataWytworzeniaFa>2026-09-22T09:00:00Z</DataWytworzeniaFa>
     <SystemInfo>Digital-Mailroom synth</SystemInfo>
   </Naglowek>
   <Podmiot1>
     <DaneIdentyfikacyjne>
-      <NIP>7090148973</NIP>
-      <Nazwa>Catering Sołek s.c.</Nazwa>
+      <NIP>1596970473</NIP>
+      <Nazwa>Biuro Kosiec sp. z o.o.</Nazwa>
     </DaneIdentyfikacyjne>
     <Adres>
       <KodKraju>PL</KodKraju>
-      <AdresL1>ulica Kazimierza Wielkiego 51</AdresL1>
-      <AdresL2>50-226 Malbork</AdresL2>
+      <AdresL1>ul. Kołłątaja 71/01</AdresL1>
+      <AdresL2>52-906 Lublin</AdresL2>
     </Adres>
   </Podmiot1>
   <Podmiot2>
@@ -32,12 +32,12 @@
   </Podmiot2>
   <Fa>
     <KodWaluty>PLN</KodWaluty>
-    <P_1>2026-10-02</P_1>
-    <P_1M>Malbork</P_1M>
-    <P_2>009/10/26</P_2>
-    <P_13_2>2370.00</P_13_2>
-    <P_14_2>189.60</P_14_2>
-    <P_15>2559.60</P_15>
+    <P_1>2026-09-22</P_1>
+    <P_1M>Lublin</P_1M>
+    <P_2>149/09/26</P_2>
+    <P_13_1>2618.90</P_13_1>
+    <P_14_1>602.35</P_14_1>
+    <P_15>3221.25</P_15>
     <Adnotacje>
       <P_16>2</P_16>
       <P_17>2</P_17>
@@ -57,29 +57,29 @@
     <RodzajFaktury>VAT</RodzajFaktury>
     <FaWiersz>
       <NrWierszaFa>1</NrWierszaFa>
-      <P_7>Dowóz i obsługa kelnerska</P_7>
-      <P_8A>usł.</P_8A>
-      <P_8B>1</P_8B>
-      <P_9A>470.00</P_9A>
-      <P_11>470.00</P_11>
-      <P_12>8</P_12>
+      <P_7>Papier ksero A4 80 g/m²</P_7>
+      <P_8A>ryza</P_8A>
+      <P_8B>100</P_8B>
+      <P_9A>23.90</P_9A>
+      <P_11>2390.00</P_11>
+      <P_12>23</P_12>
     </FaWiersz>
     <FaWiersz>
       <NrWierszaFa>2</NrWierszaFa>
-      <P_7>Lunch box dla kursantów</P_7>
+      <P_7>Segregator A4 75 mm</P_7>
       <P_8A>szt.</P_8A>
-      <P_8B>50</P_8B>
-      <P_9A>38.00</P_9A>
-      <P_11>1900.00</P_11>
-      <P_12>8</P_12>
+      <P_8B>21</P_8B>
+      <P_9A>10.90</P_9A>
+      <P_11>228.90</P_11>
+      <P_12>23</P_12>
     </FaWiersz>
     <Platnosc>
       <TerminPlatnosci>
-        <Termin>2026-10-16</Termin>
+        <Termin>2026-10-06</Termin>
       </TerminPlatnosci>
       <FormaPlatnosci>6</FormaPlatnosci>
       <RachunekBankowy>
-        <NrRB>48486203125288879572996897</NrRB>
+        <NrRB>62248980712084818733301700</NrRB>
       </RachunekBankowy>
     </Platnosc>
   </Fa>
