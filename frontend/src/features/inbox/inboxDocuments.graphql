@@ -1,0 +1,39 @@
+# The inbox list: one page of documents with the facts each row shows, plus the counts
+# of the whole filtered set (`totalCount`) and per status (`statusCounts`, which ignore
+# the status part of the filter, for the status tabs).
+fragment InboxDocumentRow on Document {
+  id
+  version
+  status
+  docType
+  department
+  receivedAt
+  file {
+    filename
+    contentType
+    sizeBytes
+  }
+  summary {
+    reference
+    counterpartyName
+    totalGross
+    currency
+  }
+}
+
+query InboxDocuments($filter: DocumentFilter, $page: PageInput, $order: DocumentOrder) {
+  documents(filter: $filter, page: $page, order: $order) {
+    nodes {
+      ...InboxDocumentRow
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    totalCount
+    statusCounts {
+      status
+      count
+    }
+  }
+}
