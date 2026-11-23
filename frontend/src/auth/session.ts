@@ -36,13 +36,22 @@ export function useCurrentUser(): User {
   return user;
 }
 
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /**
  * Where to go after signing in: the `next` parameter if it is a path of this panel,
  * otherwise the inbox. Anything that could leave the origin (`//host`, `https:`,
- * backslashes) is refused.
+ * backslashes) is refused, and so are control characters: URL parsing drops tabs and line
+ * breaks, which would turn `/<tab>/host` into `//host`.
  */
 export function safeReturnPath(next: string | null): string {
-  if (!next?.startsWith('/') || next.startsWith('//') || next.includes('\\')) return '/';
+  if (!next?.startsWith('/') || next.startsWith('//') || next.includes('\\') || hasControlCharacter(next)) return '/';
   if (next.startsWith('/login')) return '/';
   return next;
 }
