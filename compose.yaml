@@ -18,7 +18,7 @@ x-healthcheck-timing: &healthcheck-timing
   start_period: 30s
   start_interval: 2s
 
-# One backend image for api, migrate and seed (built once). Image names carry the project
+# One backend image for api, migrate, seed, the workers and the relay (built once). Image names carry the project
 # name, so a second clone with another COMPOSE_PROJECT_NAME does not overwrite them.
 x-backend-build: &backend-build
   context: ./backend
@@ -94,7 +94,8 @@ services:
         condition: service_healthy
     restart: "no"
 
-  # One-shot, idempotent: load demo data (for now the demo users).
+  # One-shot, idempotent: load demo data (the demo users and the example invoices, which
+  # it uploads through intake from /datasets/examples).
   seed:
     image: ${COMPOSE_PROJECT_NAME}-backend
     build: *backend-build
@@ -103,6 +104,9 @@ services:
       <<: *backend-environment
       # Only the seed needs the demo password; the API never sees it.
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:?DEMO_USER_PASSWORD is not set; run scripts/setup to create .env}
+    volumes:
+      - data:/data
+      - ./datasets:/datasets:ro
     security_opt: ["no-new-privileges:true"]
     depends_on:
       migrate:
@@ -124,6 +128,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - data:/data
+      - ./datasets:/datasets:ro
     security_opt: ["no-new-privileges:true"]
     depends_on:
       postgres:
@@ -141,6 +146,73 @@ services:
         - -c
         - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
       <<: *healthcheck-timing
+
+  # Pipeline workers (same image). Both read the stored files from the shared /data volume.
+  # Healthy while the broker link is up and the stage consumers run: they touch a
+  # heartbeat file, which `digital_mailroom.liveness` checks. On `docker stop` a worker
+  # finishes the messages it is processing; anything unfinished when the grace period
+  # ends is redelivered (safe: stages are idempotent).
+  #
+  # worker-io: quick stages (text, validate; export from stage 6), ten messages at once.
+  worker-io:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    command: ["python", "-m", "digital_mailroom.pipeline.worker", "--pool", "io"]
+    restart: unless-stopped
+    environment: *backend-environment
+    volumes:
+      - data:/data
+    security_opt: ["no-new-privileges:true"]
+    # The longest io stage timeout is 120 s (text; STAGE_TIMEOUT_TEXT), but PDF reading
+    # inside it is capped at 60 s and the rest is quick, so 30 s covers a normal drain;
+    # a message cut off here is redelivered.
+    stop_grace_period: 30s
+    depends_on: &pipeline-depends-on
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: &heartbeat-healthcheck
+      test: ["CMD", "python", "-m", "digital_mailroom.liveness", "/tmp/heartbeat", "--max-age", "30"]
+      <<: *healthcheck-timing
+
+  # worker-llm: model stages (classify, extract), one message at a time, so the model on
+  # the host serves one request at once. The `fake` provider answers from
+  # /datasets/examples/manifest.jsonl.
+  worker-llm:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    command: ["python", "-m", "digital_mailroom.pipeline.worker", "--pool", "llm"]
+    restart: unless-stopped
+    environment: *backend-environment
+    # The LLM runs on the host (LM Studio / Ollama); make the host reachable on Linux too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - data:/data
+      - ./datasets:/datasets:ro
+    security_opt: ["no-new-privileges:true"]
+    # On `docker stop` the worker finishes the message in progress, which may take up to
+    # the extract stage timeout (STAGE_TIMEOUT_EXTRACT, 600 s by default) plus the commit;
+    # the grace period leaves a 30 s margin above it. Raise both together.
+    stop_grace_period: 630s
+    depends_on: *pipeline-depends-on
+    healthcheck: *heartbeat-healthcheck
+
+  # Outbox relay: publishes the messages the API and the workers wrote to the `outbox`
+  # table. Several instances may run side by side (rows are locked with SKIP LOCKED).
+  relay:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    command: ["python", "-m", "digital_mailroom.messaging.relay"]
+    restart: unless-stopped
+    environment: *backend-environment
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 15s
+    depends_on: *pipeline-depends-on
+    healthcheck: *heartbeat-healthcheck
 
   web:
     image: ${COMPOSE_PROJECT_NAME}-web
@@ -202,6 +274,6 @@ services:
 volumes:
   postgres_data:
   rabbitmq_data:
-  # Shared document storage (/data); workers mount it too once they exist.
+  # Shared document storage (/data): written by intake (api, seed), read by the workers.
   data:
   ollama_models:

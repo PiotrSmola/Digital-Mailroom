@@ -20,6 +20,7 @@ LlmProvider = Literal["fake", "lmstudio", "ollama"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 MIN_SECRET_LENGTH = 32
+DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 # Host names the API always accepts: the browser on this machine, and the Compose service
 # names used inside the network: `api` (healthcheck, direct calls) and `web` (requests
@@ -77,7 +78,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(case_sensitive=False, extra="ignore", frozen=True)
 
     log_level: LogLevel = "INFO"
+    # Stored documents live under `<data_dir>/documents/` (shared by the API and workers).
     data_dir: Path = Path("/data")
+    # The committed example set (`datasets/examples`: manifest.jsonl and its files): the
+    # answers of the `fake` model provider and the sample uploads of the seed.
+    examples_dir: Path = Path("/datasets/examples")
+    # Largest accepted upload in bytes. A KSeF XML invoice is about 1 MB at most (3 MB
+    # with attachments); scans and photos are bigger. nginx in front allows 25 MB.
+    max_upload_bytes: int = Field(default=DEFAULT_MAX_UPLOAD_BYTES, gt=0)
     allowed_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:8080", "http://127.0.0.1:8080"]
     )
@@ -111,6 +119,17 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://host.docker.internal:11434/v1"
     llm_text_model: str = "google/gemma-4-12b-qat"
     llm_vision_model: str = "google/gemma-4-12b-qat"
+
+    # Longest a stage handler may run, in seconds, before the attempt counts as failed
+    # (`stage_timeout`, retried); `STAGE_TIMEOUT_<STAGE>` in the environment. A stopping
+    # worker finishes the message it is processing, so Docker's `stop_grace_period` of a
+    # worker (compose.yaml) must exceed the longest timeout of its stages: raise both
+    # together.
+    stage_timeout_text: float = Field(default=120.0, gt=0)
+    stage_timeout_classify: float = Field(default=300.0, gt=0)
+    stage_timeout_extract: float = Field(default=600.0, gt=0)
+    stage_timeout_validate: float = Field(default=60.0, gt=0)
+    stage_timeout_export: float = Field(default=120.0, gt=0)
 
     # Password for the demo accounts created by `tools.seed`. Only the seed needs it.
     demo_user_password: SecretStr | None = None
