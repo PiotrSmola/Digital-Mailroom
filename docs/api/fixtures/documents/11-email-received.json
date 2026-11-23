@@ -1,0 +1,36 @@
+{
+  "id": "8d4e76f2-fbf7-5e78-bc4e-728754565e1d",
+  "version": 1,
+  "status": "RECEIVED",
+  "docType": null,
+  "department": null,
+  "contentKind": null,
+  "file": {
+    "filename": "zapytanie-o-termin-kursu.eml",
+    "contentType": "message/rfc822",
+    "sizeBytes": 2911,
+    "sha256": "a3f9e1c7b5d3f1e9c7a5b3d1f9e7c5a3b1d9f7e5c3a1b9d7f5e3c1a9b7d5f3e1",
+    "url": "/api/documents/8d4e76f2-fbf7-5e78-bc4e-728754565e1d/file",
+    "downloadUrl": "/api/documents/8d4e76f2-fbf7-5e78-bc4e-728754565e1d/file?download=1"
+  },
+  "pages": [],
+  "receivedAt": "2026-11-23T10:58:41.000Z",
+  "updatedAt": "2026-11-23T10:58:41.000Z",
+  "referenceDate": "2026-11-23",
+  "uploadedBy": {
+    "id": "92755754-3e8c-54c8-a4f2-c0db0b0d800f",
+    "email": "accounting@wektra.example",
+    "displayName": "Anna Nowak",
+    "role": "reviewer",
+    "department": "accounting"
+  },
+  "summary": null,
+  "extracted": null,
+  "final": null,
+  "findings": [],
+  "fieldStates": [],
+  "stageRuns": [],
+  "failure": null,
+  "review": null,
+  "availableActions": []
+}

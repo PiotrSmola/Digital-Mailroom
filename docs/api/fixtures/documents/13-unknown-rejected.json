@@ -1,0 +1,90 @@
+{
+  "id": "d3e1dc6c-8821-5835-a728-0932008fe5fd",
+  "version": 4,
+  "status": "REJECTED",
+  "docType": "unknown",
+  "department": null,
+  "contentKind": "image",
+  "file": {
+    "filename": "ulotka-szkolenia-bhp.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 412733,
+    "sha256": "7b1d5f9c3e7a1b5d9f3c7e1a5b9d3f7c1e5a9b3d7f1c5e9a3b7d1f5c9e3a7b1d",
+    "url": "/api/documents/d3e1dc6c-8821-5835-a728-0932008fe5fd/file",
+    "downloadUrl": "/api/documents/d3e1dc6c-8821-5835-a728-0932008fe5fd/file?download=1"
+  },
+  "pages": [
+    {
+      "number": 1,
+      "url": "/api/documents/d3e1dc6c-8821-5835-a728-0932008fe5fd/pages/1.png"
+    }
+  ],
+  "receivedAt": "2026-11-17T14:10:09.000Z",
+  "updatedAt": "2026-11-17T14:31:55.000Z",
+  "referenceDate": "2026-11-17",
+  "uploadedBy": {
+    "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+    "email": "admin@wektra.example",
+    "displayName": "Tomasz Lewandowski",
+    "role": "admin",
+    "department": null
+  },
+  "summary": null,
+  "extracted": null,
+  "final": null,
+  "findings": [
+    {
+      "code": "fake_provider_unknown_file",
+      "kind": null,
+      "field": null,
+      "passed": false,
+      "params": {},
+      "stage": "classify"
+    }
+  ],
+  "fieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4142",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-17T14:10:09.015Z",
+      "finishedAt": "2026-11-17T14:10:10.505Z",
+      "durationMs": 1490,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "48b342e7-deab-5c8d-9128-fda790553343"
+    },
+    {
+      "id": "4143",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-17T14:10:10.520Z",
+      "finishedAt": "2026-11-17T14:10:10.532Z",
+      "durationMs": 12,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "fake",
+      "correlationId": "48b342e7-deab-5c8d-9128-fda790553343"
+    }
+  ],
+  "failure": null,
+  "review": {
+    "decision": "rejected",
+    "reviewer": {
+      "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+      "email": "admin@wektra.example",
+      "displayName": "Tomasz Lewandowski",
+      "role": "admin",
+      "department": null
+    },
+    "reviewedAt": "2026-11-17T14:31:55.000Z",
+    "rejectionReason": "not_for_organization",
+    "note": "Ulotka reklamowa, nie dokument do obsługi.",
+    "correctedFields": []
+  },
+  "availableActions": []
+}

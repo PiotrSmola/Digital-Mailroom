@@ -1,0 +1,80 @@
+{
+  "id": "d8af4877-7fed-5590-bc22-8229935d8a32",
+  "version": 3,
+  "status": "NEEDS_REVIEW",
+  "docType": "unknown",
+  "department": null,
+  "contentKind": "image",
+  "file": {
+    "filename": "zdjecie-dokumentu.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 1283551,
+    "sha256": "c2e6a0d4f8b2c6e0a4d8f2b6c0e4a8d2f6b0c4e8a2d6f0b4c8e2a6d0f4b8c2e6",
+    "url": "/api/documents/d8af4877-7fed-5590-bc22-8229935d8a32/file",
+    "downloadUrl": "/api/documents/d8af4877-7fed-5590-bc22-8229935d8a32/file?download=1"
+  },
+  "pages": [
+    {
+      "number": 1,
+      "url": "/api/documents/d8af4877-7fed-5590-bc22-8229935d8a32/pages/1.png"
+    }
+  ],
+  "receivedAt": "2026-11-22T09:03:44.000Z",
+  "updatedAt": "2026-11-22T09:03:45.429Z",
+  "referenceDate": "2026-11-22",
+  "uploadedBy": {
+    "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+    "email": "admin@wektra.example",
+    "displayName": "Tomasz Lewandowski",
+    "role": "admin",
+    "department": null
+  },
+  "summary": null,
+  "extracted": null,
+  "final": null,
+  "findings": [
+    {
+      "code": "fake_provider_unknown_file",
+      "kind": null,
+      "field": null,
+      "passed": false,
+      "params": {},
+      "stage": "classify"
+    }
+  ],
+  "fieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4144",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-22T09:03:44.015Z",
+      "finishedAt": "2026-11-22T09:03:45.403Z",
+      "durationMs": 1388,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "d75f7839-8141-504f-84b0-8900ec14002b"
+    },
+    {
+      "id": "4145",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-22T09:03:45.418Z",
+      "finishedAt": "2026-11-22T09:03:45.429Z",
+      "durationMs": 11,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "fake",
+      "correlationId": "d75f7839-8141-504f-84b0-8900ec14002b"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": [
+    "reject",
+    "reclassify"
+  ]
+}

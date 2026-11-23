@@ -1,0 +1,93 @@
+{
+  "id": "bfeb2176-de27-5eb3-bef3-dfc9f02c68aa",
+  "version": 4,
+  "status": "NEEDS_REVIEW",
+  "docType": "invoice",
+  "department": "accounting",
+  "contentKind": "xml",
+  "file": {
+    "filename": "korekta-FK-12-11-2026.xml",
+    "contentType": "application/xml",
+    "sizeBytes": 4187,
+    "sha256": "5d0c7f3b9e2a41c88f6d2b7e0a9c3f51e4b6d8a0c2e4f6a8b0d2e4f6a8c0e2f4",
+    "url": "/api/documents/bfeb2176-de27-5eb3-bef3-dfc9f02c68aa/file",
+    "downloadUrl": "/api/documents/bfeb2176-de27-5eb3-bef3-dfc9f02c68aa/file?download=1"
+  },
+  "pages": [],
+  "receivedAt": "2026-11-20T08:47:02.000Z",
+  "updatedAt": "2026-11-20T08:47:02.156Z",
+  "referenceDate": "2026-11-20",
+  "uploadedBy": {
+    "id": "92755754-3e8c-54c8-a4f2-c0db0b0d800f",
+    "email": "accounting@wektra.example",
+    "displayName": "Anna Nowak",
+    "role": "reviewer",
+    "department": "accounting"
+  },
+  "summary": null,
+  "extracted": null,
+  "final": null,
+  "findings": [
+    {
+      "code": "unsupported_variant",
+      "kind": "correction",
+      "field": null,
+      "passed": false,
+      "params": {
+        "reason": "correction",
+        "element": "Fa/RodzajFaktury",
+        "value": "KOR"
+      },
+      "stage": "extract"
+    }
+  ],
+  "fieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4138",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-20T08:47:02.015Z",
+      "finishedAt": "2026-11-20T08:47:02.059Z",
+      "durationMs": 44,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "681c6db1-5922-5c76-bca5-6f68c6c6e0be"
+    },
+    {
+      "id": "4139",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-20T08:47:02.074Z",
+      "finishedAt": "2026-11-20T08:47:02.078Z",
+      "durationMs": 4,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "681c6db1-5922-5c76-bca5-6f68c6c6e0be"
+    },
+    {
+      "id": "4140",
+      "stage": "extract",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-20T08:47:02.093Z",
+      "finishedAt": "2026-11-20T08:47:02.156Z",
+      "durationMs": 63,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "681c6db1-5922-5c76-bca5-6f68c6c6e0be"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": [
+    "approve_with_corrections",
+    "reject",
+    "reclassify"
+  ]
+}
