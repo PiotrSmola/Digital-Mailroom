@@ -31,7 +31,9 @@ export function Page({ headingId, title, documentTitle, description, actions, be
       <div className="flex flex-col gap-3">
         {before}
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-          <div className="flex min-w-0 flex-col gap-1.5">
+          {/* Grows into the free width (basis 20rem: below that the actions wrap under it), so
+              a long title only breaks when the line is really full. */}
+          <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-1.5">
             <PageHeading id={headingId}>{title}</PageHeading>
             {description ? <p className="max-w-prose text-fg-muted">{description}</p> : null}
           </div>

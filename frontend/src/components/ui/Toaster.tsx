@@ -48,7 +48,7 @@ export function Toaster() {
                 <Toast.Description className="text-[0.9375rem] text-fg-muted">{item.description}</Toast.Description>
               ) : null}
             </div>
-            <Toast.Close className="-my-2 -mr-2 grid size-10 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-surface-muted hover:text-fg">
+            <Toast.Close className="-my-2.5 -mr-2.5 grid size-11 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-surface-muted hover:text-fg">
               <X aria-hidden="true" className="size-4" />
               <span className="sr-only">{t('toast.close')}</span>
             </Toast.Close>

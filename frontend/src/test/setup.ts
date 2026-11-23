@@ -32,6 +32,21 @@ if (typeof window.matchMedia !== 'function') {
   });
 }
 
+// jsdom has no pointer capture and no scrollIntoView; Radix (toast swipe, select, menus)
+// calls them on pointer and keyboard events and would throw an uncaught TypeError after a
+// click, failing the run at random. One shim here, so no test file needs its own.
+const domShims: Record<string, () => boolean | undefined> = {
+  hasPointerCapture: () => false,
+  setPointerCapture: () => undefined,
+  releasePointerCapture: () => undefined,
+  scrollIntoView: () => undefined,
+};
+for (const [name, value] of Object.entries(domShims)) {
+  if (!(name in Element.prototype)) {
+    Object.defineProperty(Element.prototype, name, { value, writable: true, configurable: true });
+  }
+}
+
 // jsdom replaces FormData, File and Blob with its own classes, which Node's fetch cannot
 // send (multipart uploads to the mock API would fail). Use Node's, as a browser would use
 // its own: FormData from a Response, File and Blob from node:buffer.

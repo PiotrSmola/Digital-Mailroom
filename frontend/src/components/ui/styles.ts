@@ -66,5 +66,7 @@ export const CONTROL_FRAME = [
   // An invalid field gets a 2 px danger frame (inset shadow: no layout shift); the error
   // text below says what is wrong, so colour is not the only signal.
   'aria-invalid:border-danger aria-invalid:shadow-[inset_0_0_0_1px_var(--dm-color-danger)]',
-  'disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-fg-muted',
+  // Disabled: a dashed frame on the muted fill, so it reads as "not editable" in both
+  // themes (in dark mode the muted fill alone is barely different from the surface).
+  'disabled:cursor-not-allowed disabled:border-dashed disabled:bg-surface-muted disabled:text-fg-muted',
 ].join(' ');
