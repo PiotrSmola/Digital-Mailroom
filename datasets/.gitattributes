@@ -1,0 +1,7 @@
+# The committed example data set (examples/): keep its XML and manifest byte-identical to
+# what the generator wrote (LF line endings), so the SHA-256 values in its manifest.jsonl
+# hold in every checkout whatever core.autocrlf says. PDFs and JPEGs are binary (root
+# .gitattributes). This file sits here, not in examples/, because `--examples` deletes
+# and recreates that directory.
+examples/**/*.xml -text
+examples/**/*.jsonl -text
