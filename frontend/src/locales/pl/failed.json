@@ -1,4 +1,53 @@
 {
   "title": "Błędy",
-  "description": "Dokumenty, których przetwarzanie się nie powiodło. Ponów je albo odrzuć."
+  "description": "Dokumenty, których przetwarzanie się nie powiodło. Ponów je albo otwórz dokument, aby go odrzucić.",
+  "loading": "Wczytywanie dokumentów z błędem…",
+  "count_one": "{{count}} dokument z błędem",
+  "count_few": "{{count}} dokumenty z błędem",
+  "count_many": "{{count}} dokumentów z błędem",
+  "count_other": "{{count}} dokumentu z błędem",
+  "listChanged_one": "Lista się zmieniła: {{count}} dokument z błędem.",
+  "listChanged_few": "Lista się zmieniła: {{count}} dokumenty z błędem.",
+  "listChanged_many": "Lista się zmieniła: {{count}} dokumentów z błędem.",
+  "listChanged_other": "Lista się zmieniła: {{count}} dokumentu z błędem.",
+  "listEmptied": "Lista się zmieniła: nie ma już dokumentów z błędem.",
+  "empty": {
+    "title": "Nic nie czeka na ponowienie",
+    "body": "Gdy przetwarzanie dokumentu się nie powiedzie, pojawi się on tutaj z etapem, przyczyną i przyciskiem „Ponów”.",
+    "action": "Przejdź do skrzynki"
+  },
+  "columns": {
+    "document": "Dokument",
+    "stage": "Etap",
+    "reason": "Przyczyna",
+    "lastAttempt": "Ostatnia próba",
+    "actions": "Działania"
+  },
+  "typeNotYetKnown": "Typ jeszcze nierozpoznany",
+  "stageLabel": "Etap",
+  "attemptsLabel": "Próby",
+  "attemptsCount_one": "{{count}} próba",
+  "attemptsCount_few": "{{count}} próby",
+  "attemptsCount_many": "{{count}} prób",
+  "attemptsCount_other": "{{count}} próby",
+  "lastAttemptLabel": "Ostatnia próba",
+  "technicalMessage": "Komunikat techniczny",
+  "retry": "Ponów",
+  "retryFor": "Ponów: {{filename}}",
+  "retried": "Ponowiono przetwarzanie",
+  "retriedBody": "{{filename}} wraca do etapu „{{stage}}”.",
+  "retryFailed": "Nie udało się ponowić",
+  "noActions": "Brak działań",
+  "hints": {
+    "unexpected_error": "Ponów. Jeśli błąd się powtarza, zgłoś go administratorowi.",
+    "stage_timeout": "Ponów za chwilę.",
+    "invalid_stage_result": "Ponowienie zwykle nie pomaga: zgłoś błąd administratorowi albo odrzuć dokument.",
+    "file_not_found": "Ponów. Jeśli błąd wraca, wgraj plik jeszcze raz.",
+    "unsupported_file_type": "Odrzuć dokument i poproś nadawcę o PDF, JPEG, PNG albo XML KSeF.",
+    "corrupt_file": "Odrzuć dokument i poproś nadawcę o poprawny plik.",
+    "llm_provider_not_configured": "Ponów, gdy administrator włączy odczyt automatyczny.",
+    "llm_provider_unavailable": "Ponów, gdy usługa znów działa.",
+    "llm_request_rejected": "Ponowienie zwykle nie pomaga (np. dokument jest za długi dla modelu). Odrzuć dokument albo zgłoś problem administratorowi.",
+    "invalid_stage_input": "Ponów. Jeśli błąd wraca, odrzuć dokument."
+  }
 }

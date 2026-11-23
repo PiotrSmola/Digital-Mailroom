@@ -1,4 +1,53 @@
 {
   "title": "Errors",
-  "description": "Documents whose processing failed. Retry or reject them."
+  "description": "Documents whose processing failed. Retry them, or open a document to reject it.",
+  "loading": "Loading documents with errors…",
+  "count_one": "{{count}} document with an error",
+  "count_few": "{{count}} documents with errors",
+  "count_many": "{{count}} documents with errors",
+  "count_other": "{{count}} documents with errors",
+  "listChanged_one": "The list changed: {{count}} document with an error.",
+  "listChanged_few": "The list changed: {{count}} documents with errors.",
+  "listChanged_many": "The list changed: {{count}} documents with errors.",
+  "listChanged_other": "The list changed: {{count}} documents with errors.",
+  "listEmptied": "The list changed: no documents with errors are left.",
+  "empty": {
+    "title": "Nothing waits for a retry",
+    "body": "When processing a document fails, it appears here with the stage, the reason and a “Retry” button.",
+    "action": "Go to the inbox"
+  },
+  "columns": {
+    "document": "Document",
+    "stage": "Stage",
+    "reason": "Reason",
+    "lastAttempt": "Last attempt",
+    "actions": "Actions"
+  },
+  "typeNotYetKnown": "Type not recognised yet",
+  "stageLabel": "Stage",
+  "attemptsLabel": "Attempts",
+  "attemptsCount_one": "{{count}} attempt",
+  "attemptsCount_few": "{{count}} attempts",
+  "attemptsCount_many": "{{count}} attempts",
+  "attemptsCount_other": "{{count}} attempts",
+  "lastAttemptLabel": "Last attempt",
+  "technicalMessage": "Technical message",
+  "retry": "Retry",
+  "retryFor": "Retry: {{filename}}",
+  "retried": "Processing restarted",
+  "retriedBody": "{{filename}} goes back to the “{{stage}}” stage.",
+  "retryFailed": "The retry did not work",
+  "noActions": "No actions",
+  "hints": {
+    "unexpected_error": "Retry. If it happens again, report it to an administrator.",
+    "stage_timeout": "Retry in a moment.",
+    "invalid_stage_result": "A retry rarely helps: report it to an administrator or reject the document.",
+    "file_not_found": "Retry. If the error comes back, upload the file again.",
+    "unsupported_file_type": "Reject the document and ask the sender for a PDF, JPEG, PNG or KSeF XML.",
+    "corrupt_file": "Reject the document and ask the sender for a correct file.",
+    "llm_provider_not_configured": "Retry once an administrator turns automatic reading on.",
+    "llm_provider_unavailable": "Retry when the service works again.",
+    "llm_request_rejected": "A retry rarely helps (e.g. the document is too long for the model). Reject the document or report it to an administrator.",
+    "invalid_stage_input": "Retry. If the error comes back, reject the document."
+  }
 }
