@@ -77,17 +77,22 @@ export function formatAmount(value: string, language: Language, currency = 'PLN'
   return formatDecimal(value, language, { minimumFractionDigits: 2, currency });
 }
 
-/** A calendar date (`YYYY-MM-DD`), shown as the day itself, independent of time zones. */
+/**
+ * A calendar date (`YYYY-MM-DD`), shown as the day itself, independent of time zones. An
+ * impossible date (`2026-02-30`, `2026-13-01`) is returned unchanged, never rolled over.
+ */
 export function formatDate(value: string, language: Language): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return value;
   const [, year, month, day] = match.map(Number) as [number, number, number, number];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return value;
   return new Intl.DateTimeFormat(localeOf(language), {
     timeZone: 'UTC',
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-  }).format(new Date(Date.UTC(year, month - 1, day)));
+  }).format(date);
 }
 
 /** An instant (RFC 3339), shown in Europe/Warsaw, the organisation's business time. */
@@ -119,9 +124,12 @@ export function formatTime(value: string, language: Language): string {
 /** A file size: `36,5 kB`, `1,2 MB` (decimal units, as file managers show them). */
 export function formatBytes(bytes: number, language: Language): string {
   const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte'] as const;
+  const digits = (unit: number) => (unit === 0 ? 0 : 1);
+  // The unit follows the value as shown (rounded): 999 999 B is "1 MB", never "1000 kB".
+  const shown = (value: number, unit: number) => Math.round(value * 10 ** digits(unit)) / 10 ** digits(unit);
   let value = bytes;
   let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
+  while (shown(value, unit) >= 1000 && unit < units.length - 1) {
     value /= 1000;
     unit += 1;
   }
@@ -129,7 +137,7 @@ export function formatBytes(bytes: number, language: Language): string {
     style: 'unit',
     unit: units[unit],
     unitDisplay: 'short',
-    maximumFractionDigits: unit === 0 ? 0 : 1,
+    maximumFractionDigits: digits(unit),
   }).format(value);
 }
 
@@ -143,10 +151,14 @@ export function formatDuration(ms: number, language: Language): string {
       unitDisplay: 'short',
       maximumFractionDigits: digits,
     }).format(value);
-  if (ms < 1000) return unit(ms, 'millisecond');
-  if (ms < 60_000) return unit(ms / 1000, 'second', 1);
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
+  // Rounded before the unit is chosen and the minutes are split off: 59 960 ms is "1 min"
+  // and 119 600 ms "2 min", never "60 s" or "1 min 60 s".
+  if (Math.round(ms) < 1000) return unit(Math.round(ms), 'millisecond');
+  const tenths = Math.round(ms / 100);
+  if (tenths < 600) return unit(tenths / 10, 'second', 1);
+  const total = Math.round(ms / 1000);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
   return seconds ? `${unit(minutes, 'minute')} ${unit(seconds, 'second')}` : unit(minutes, 'minute');
 }
 
