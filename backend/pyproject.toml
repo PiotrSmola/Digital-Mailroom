@@ -9,8 +9,11 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi>=0.165.0",
+    "lxml>=6.1.3",
+    "pillow>=13.0.0",
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2.16.3",
+    "pypdfium2>=5.15.2",
     "sqlalchemy[asyncio]>=2.1.9",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
@@ -24,11 +27,21 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
 ]
+# Synthetic document generator (tools/synth) and evaluation only. Installed in the
+# `tools` and `dev` images, never in `runtime` (WeasyPrint also needs system libraries).
+synth = [
+    "faker>=40.63.0",
+    "jinja2>=3.1.6",
+    "weasyprint>=70.0",
+]
 
 [tool.uv]
 # The application is not installed as a distribution; the container images put
 # `src/` on PYTHONPATH instead. This keeps the dev bind mount free of build artefacts.
 package = false
+# A plain `uv sync` (dev image, dev entrypoint) installs everything. The runtime and
+# tools images opt out with --no-default-groups and pick their groups explicitly.
+default-groups = ["dev", "synth"]
 
 [tool.ruff]
 line-length = 100
@@ -51,7 +64,12 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S311"]
+# The generator uses seeded `random.Random` on purpose (reproducible data, not secrets),
+# and its Polish document content uses typographic characters (en dash, „quotes”, ×).
+"src/digital_mailroom/tools/synth/**" = ["S311", "RUF001"]
+# One catalogue item per line reads better than the formatter's vertical layout.
+"src/digital_mailroom/tools/synth/catalogue.py" = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["digital_mailroom"]
@@ -69,6 +87,12 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 # asyncpg ships no type information; only the tests use it directly.
 module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# No type information shipped (no py.typed, no stubs): KSeF XML (lxml), PDF rasterising
+# (pypdfium2) and PDF rendering (WeasyPrint). Wrap their calls in typed helpers.
+module = ["lxml", "lxml.*", "pypdfium2", "pypdfium2.*", "weasyprint", "weasyprint.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]

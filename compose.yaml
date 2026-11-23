@@ -2,6 +2,7 @@
 #
 #   docker compose up -d --wait        start everything (scripts/setup does this for you)
 #   docker compose --profile ollama up -d ollama   optional: a local model in Docker (GPU)
+#   docker compose --profile tools run --rm tools python -m <module>   generator / evaluation
 #
 # Only the panel (nginx, which also proxies the API) and the RabbitMQ management UI are
 # published, and only on 127.0.0.1. Settings come from .env (see .env.example).
@@ -156,6 +157,23 @@ services:
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
       <<: *healthcheck-timing
+
+  # Optional: one-shot generator and evaluation commands (`--profile tools`), e.g.
+  #   docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
+  # Its own image (`tools` target: WeasyPrint, its system libraries and fonts), so the api
+  # image stays lean. Needs no database or broker; writes into ./datasets on the host.
+  tools:
+    image: ${COMPOSE_PROJECT_NAME}-tools
+    build:
+      context: ./backend
+      target: tools
+    profiles: ["tools"]
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./datasets:/app/datasets
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
 
   # Optional: Ollama in Docker with the NVIDIA GPU (`--profile ollama`). Not started by
   # default. Point the backend at it with OLLAMA_BASE_URL=http://ollama:11434/v1.
