@@ -28,10 +28,23 @@ ${lines}
 </svg>`;
 }
 
-const svgHeaders = { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' };
+const svgHeaders = { 'Content-Type': 'image/svg+xml' };
 
+/** Authenticated files are revalidated on every use (openapi.yaml, file endpoints). */
+function cacheHeaders(etag: string): Record<string, string> {
+  return { 'Cache-Control': 'private, no-cache', ETag: `"${etag}"` };
+}
+
+/** `GET /api/documents/{id}/pages/{n}.png` of the mock: always inline. */
 export function pagePreview(document: DocumentRecord, page: number): Response {
-  return new HttpResponse(pageSvg(document, page), { headers: svgHeaders });
+  return new HttpResponse(pageSvg(document, page), {
+    headers: {
+      ...svgHeaders,
+      ...cacheHeaders(`${document.file.sha256}-${String(page)}`),
+      'Content-Disposition': 'inline',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
 }
 
 function invoiceXml(document: DocumentRecord): string {
@@ -59,14 +72,26 @@ ${lines}
 `;
 }
 
-/** `GET /api/documents/{id}/file` of the mock. */
+/** Types a browser must never render in the panel's origin: always attachments. */
+const ATTACHMENT_TYPES = new Set(['application/xml', 'message/rfc822']);
+
+/** `GET /api/documents/{id}/file` of the mock, with the contract's headers. */
 export function documentFile(document: DocumentRecord, download: boolean): Response {
-  const disposition = `${download || document.file.contentType === 'message/rfc822' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(document.file.filename)}`;
-  const common = { 'Content-Disposition': disposition, 'X-Content-Type-Options': 'nosniff' };
+  const attachment = download || ATTACHMENT_TYPES.has(document.file.contentType);
+  const disposition = `${attachment ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(document.file.filename)}`;
+  const common = {
+    'Content-Disposition': disposition,
+    'X-Content-Type-Options': 'nosniff',
+    ...cacheHeaders(document.file.sha256),
+  };
   switch (document.file.contentType) {
     case 'application/xml':
       return new HttpResponse(invoiceXml(document), {
-        headers: { ...common, 'Content-Type': 'application/xml; charset=utf-8' },
+        headers: {
+          ...common,
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Content-Security-Policy': "sandbox; default-src 'none'",
+        },
       });
     case 'message/rfc822':
       return new HttpResponse(

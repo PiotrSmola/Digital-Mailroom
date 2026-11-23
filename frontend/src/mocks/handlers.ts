@@ -11,6 +11,7 @@ import type {
   RejectRequest,
   RetryRequest,
   User,
+  ValidateRequest,
   WsHello,
 } from '../api/types';
 import { MockApiError, type DocumentChange, type MockDb } from './db';
@@ -23,7 +24,7 @@ import { validateAgainst } from './validate';
 export const HEARTBEAT_SECONDS = 25;
 
 function errorResponse(error: unknown): Response {
-  if (error instanceof MockApiError) return HttpResponse.json(error.body, { status: error.status });
+  if (error instanceof MockApiError) return HttpResponse.json(error.body, { status: error.status, headers: error.headers });
   console.error('[mock api] unexpected error', error);
   return HttpResponse.json({ code: 'internal_error' }, { status: 500 });
 }
@@ -46,8 +47,10 @@ async function body<T>(request: Request, schemaName: string, required: boolean):
     return {} as T;
   }
   const errors = validateAgainst(schemaName, value);
-  // The invoice inside `approve` is checked by the action (invalid_document_data).
-  const own = schemaName === 'ApproveRequest' ? errors.filter((error) => !error.path.startsWith('data')) : errors;
+  // The invoice inside `approve` and `validate` is checked by the action
+  // (invalid_document_data, paths relative to `data`); a missing `data` stays a request error.
+  const ownsData = schemaName === 'ApproveRequest' || schemaName === 'ValidateRequest';
+  const own = ownsData ? errors.filter((error) => !/^data[.[]/.test(error.path)) : errors;
   if (own.length) throw new MockApiError(422, 'invalid_request', { errors: own });
   return value as T;
 }
@@ -153,6 +156,14 @@ export function createHandlers(db: MockDb): AnyHandler[] {
         const user = db.requireUser();
         const payload = await body<ApproveRequest>(request, 'ApproveRequest', false);
         return HttpResponse.json(db.approve(user, idOf(params), payload));
+      }),
+    ),
+    http.post(
+      '*/api/documents/:id/validate',
+      handle(async ({ request, params }) => {
+        const user = db.requireUser();
+        const payload = await body<ValidateRequest>(request, 'ValidateRequest', true);
+        return HttpResponse.json(db.validate(user, idOf(params), payload));
       }),
     ),
     http.post(
