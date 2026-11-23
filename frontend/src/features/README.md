@@ -89,6 +89,11 @@ only has to:
   politely (`aria-live="polite"`, "1 new document") instead of moving focus;
 - in the detail view, check `useDocumentRemoved(id)` when `document` comes back null:
   "no longer available to you" (it moved out of the user's scope) versus "not found".
+  `useDocumentAction` also marks it after a reviewer reclassifies a document into another
+  department, so the acting tab says the same at once.
+
+Every `hello` of the socket (the first one too) refetches all document queries, and a
+status change refetches the lists even when the open detail already has that version.
 
 ### 4. Writes: actions and uploads
 
@@ -107,14 +112,59 @@ action.mutate({ action: 'approve', id, request: { version: document.version } })
   `invalid_document_data` to form fields by path (`lines[0].netValue`) with
   `fieldErrorMessage(type)`.
 - Show exactly the buttons in `availableActions`; do not re-derive them from the status.
+  Since contract 1.1 that includes `retry` for an **admin** on a document stuck in a
+  processing status (RECEIVED..EXTRACTED, unchanged for 15 minutes; fixtures 03 and 07,
+  and in a live mock also 11 and 12), and `approve` without data for a known type other
+  than invoice (`final` stays null). A stuck retry keeps the status (the stage is queued
+  again; `resumedStage` says which); `409 document_not_stuck` is handled as a stale answer.
 - Upload: `uploadDocument(file)`; `409 duplicate_document` carries the existing
   document's id (`error.documentId`) for a link. Invalidate `queryKeys.documents.lists`
   after a successful upload (the `document.created` event does it too, later).
 - Forms: React Hook Form + Zod (`zodResolver`), with Zod messages as translation keys
   translated when shown (see `features/login/LoginPage.tsx`). Field components
   (`TextField`, `SelectField`, `TextAreaField`, `Checkbox`) take `error` and spread
-  `register(...)`. Amounts stay strings end to end: validate the pattern
-  (`^-?\d+(\.\d{1,2})?$`), never `Number()` them for display or for sending.
+  `register(...)`. Amounts stay strings end to end; never `Number()` them for display
+  or for sending.
+- Upload: the same bytes are a `409 duplicate_document` for good, also when the first
+  upload was rejected; link to `error.documentId` (it may be outside the user's scope).
+
+### Invoice data: the shared schema, validate, approve
+
+`lib/invoiceSchema.ts` is **the** invoice schema of the panel; do not write another one.
+
+- `invoiceFormSchema` (with `zodResolver`) validates the form values
+  (`InvoiceFormValues`: every value a string as typed, `paid` a boolean). It accepts what
+  people type (`1 234,50`, `PL 583-274-10-92`, an account with spaces) and guarantees
+  that `toInvoiceInput(values)` is a valid `InvoiceInput`. Its messages are
+  `validation.*` keys of the `contract` namespace: show them with
+  `validationMessage(error.message)` (`lib/codes.ts`).
+- `toInvoiceFormValues(final ?? extracted)` gives the starting values (`null`: an empty
+  invoice to type in); `toInvoiceInput(values)` the body for approve and validate;
+  `parseInvoiceForm(values)` both in one step, with contract paths for errors.
+- Pieces for extending: `partyFormSchema`, `lineFormSchema`, `rateTotalFormSchema`,
+  `paymentFormSchema`, `emptyLineValues`, `emptyRateTotalValues`. A row that keeps extra
+  keys (e.g. `origin`, the extracted row it came from) extends the row schema, because
+  Zod drops unknown keys: `invoiceFormSchema.extend({ lines: z.array(lineFormSchema.extend({
+  origin: z.number().nullable() })).min(1, 'validation.minLines') })`.
+- `invoiceInputSchema` is the request body exactly as openapi.yaml defines it (tests,
+  checks before sending); `INVOICE_PATTERNS` are the contract's patterns.
+- The schema checks formats only. Whether the invoice adds up is for the rules on the
+  server: **before showing the confirmation of "approve with corrections", call
+  `validateDocumentData(id, { data })`** (`POST /validate`, nothing is saved) and show in
+  the dialog the changed fields plus the remaining failed findings (`findingMessage`) and
+  field states of the answer. Approval is allowed anyway. Approving the same `data` stores
+  exactly that answer as `Document.finalFindings` / `finalFieldStates`: select them to show
+  an approved document's checks (empty when `final` equals `extracted`). A
+  `422 invalid_document_data` from validate carries field errors like approve does.
+
+### Preview of the original file
+
+- PDFs and images: the page PNGs (`pages[].url` in an `<img>`, served inline).
+- KSeF XML is always served as an attachment (`nosniff`, CSP sandbox): never put
+  `file.url` in an `<iframe>`. Fetch it with `fetchDocumentText(file.url, signal)`
+  (`api/documents.ts`, inside a query) and render the text in a `<pre>` (wrapping,
+  scrollable), with a download link to `file.downloadUrl`. E-mails: a download link only.
+- Files are cached `private, no-cache` with an ETag: the browser revalidates by itself.
 
 ### 5. States
 
@@ -157,7 +207,12 @@ Every data area has a designed loading, empty and error state:
   `Tabs` ("Dokument" / "Dane"). Touch targets at least 44 px (`size="sm"` buttons only in
   dense desktop tables). The side navigation is above 1024 px; below, the menu panel.
 - Dialogs (`Dialog` + `DialogContent title description`) for confirmations (reject with a
-  reason); focus handling is built in. Toasts (`toast(...)`) for results of actions,
+  reason); focus handling is built in. Focus returns to the `DialogTrigger`, or, for a
+  controlled dialog opened from state, to the element that had the focus when it opened
+  (the button that set the state). When that element is gone by the time the dialog
+  closes (a menu item, a row that re-rendered), pass `returnFocusTo={ref}`.
+- `Badge` (and `StatusBadge`) stay on one line and truncate; pass `wrap` where a long
+  translated label must be readable in full (narrow columns, error codes). Toasts (`toast(...)`) for results of actions,
   `Notice` for messages that stay in the page.
 
 ## Accessibility checklist
@@ -177,6 +232,10 @@ everything readable; `prefers-reduced-motion` is respected globally.
   `mockDb.all()`, `mockDb.signInAs(...)`; the pipeline is manual in tests:
   `mockDb.runPendingSteps()` (one stage) or `mockDb.settle()`. `mockDb.reset()` runs
   after every test.
+- `MockDb` takes a `now` option (the clock for stuck documents); `mockDb.validate` and the
+  rule port in `mocks/rules.ts` give the backend's findings (checked against the fixtures).
+- Sign-in in the mock is rate-limited like the contract (5 failures per e-mail in 15
+  minutes, then `429 too_many_requests`; `errorMessage` adds when to try again).
 - Errors: `server.use(http.post('*/api/documents/:id/approve', () => HttpResponse.json({ code: 'internal_error' }, { status: 500 }), { once: true }))`.
 - Query by role and name, assert what a user perceives (text, roles, states, focus).
 - Fixtures (`docs/api/fixtures/documents`, admin view): 14 documents in every status;
