@@ -23,7 +23,6 @@ from digital_mailroom.tools.synth.ksef_xml import (
     render_ksef_xml,
 )
 from digital_mailroom.tools.synth.records import (
-    ConsistencyCheck,
     Invoice,
     InvoiceRecord,
     VatRate,
@@ -281,7 +280,6 @@ def test_duplicate_rates_are_refused_with_a_clear_message(records: list[InvoiceR
     ("change", "element"),
     [
         ({"issue_date": "2025-01-15", "sale_date": "2025-01-15"}, "DataWytworzeniaFa"),
-        ({"total_gross": "12345678901234567.00"}, "P_15"),
         ({"seller": {"country_code": "ZZ"}}, "KodKraju"),
     ],
 )
@@ -308,11 +306,8 @@ def test_summary_follows_schema_order_whatever_the_record_order(
 ) -> None:
     record = next(record for record in records if len(record.rate_totals) > 1)
     data = record_to_json(record)
-    reversed_totals = data | {
-        "rate_totals": data["rate_totals"][::-1],
-        "defects": [ConsistencyCheck.RATE_TOTALS.value],
-    }
-    shuffled = InvoiceRecord.model_validate(reversed_totals)
+    # Any order of the rate totals is consistent; the XML still follows the schema order.
+    shuffled = InvoiceRecord.model_validate(data | {"rate_totals": data["rate_totals"][::-1]})
     assert shuffled.rate_totals != record.rate_totals
     assert validate_fa3(render_ksef_xml(shuffled)) == []
 

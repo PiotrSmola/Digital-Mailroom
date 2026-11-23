@@ -6,16 +6,21 @@ rules of the pipeline (stage 2), which flag problems with the default 1-grosz to
 real invoices, including an official MF sample, can be a grosz off.
 
 Each problem carries a stable `code` (a `ConsistencyCheck` value, also used as the defect
-name in the generator), an English message for logs and `params` (strings) for UI texts.
+name in the generator), a stable `kind` (`ProblemKind`: which of the code's cases it is),
+a `field` pointer into the invoice (`payment.bank_account`, `lines[2].net_value`, with
+0-based list indexes), an English message for logs and `params` (strings) for UI texts.
+The panel picks its sentence by `(code, kind)` and marks `field` as `rule_failed`. The
+table of codes, kinds, fields and params is in `tools/synth/README.md` ("Consistency
+problems").
 """
 
+import dataclasses
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
 from typing import Final
 
-from digital_mailroom.domain.rules.amounts import line_net_value, vat_for
+from digital_mailroom.domain.rules.amounts import exact_context, line_net_value, vat_for
 from digital_mailroom.domain.rules.bank_account import is_valid_nrb
 from digital_mailroom.domain.rules.nip import is_valid_nip
 from digital_mailroom.domain.types.invoice import Invoice, PaymentForm, VatRate
@@ -37,11 +42,31 @@ class ConsistencyCheck(StrEnum):
     EXEMPTION_BASIS = "exemption_basis"
 
 
-@dataclass(frozen=True, slots=True)
+class ProblemKind(StrEnum):
+    """Which case of its check a problem is (stable, like the codes)."""
+
+    NOT_SEQUENTIAL = "not_sequential"
+    MISMATCH = "mismatch"
+    MISSING_RATE = "missing_rate"
+    UNEXPECTED_RATE = "unexpected_rate"
+    DUPLICATE_RATE = "duplicate_rate"
+    NET_MISMATCH = "net_mismatch"
+    VAT_MISMATCH = "vat_mismatch"
+    GROSS_MISMATCH = "gross_mismatch"
+    BEFORE_ISSUE_DATE = "before_issue_date"
+    CHECKSUM = "checksum"
+    MISSING = "missing"
+    UNEXPECTED = "unexpected"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class Problem:
     code: ConsistencyCheck
+    kind: ProblemKind
+    # Path of the offending value, e.g. `seller.nip`, `lines[0].net_value` (0-based).
+    field: str
     message: str
-    params: Mapping[str, str] = field(default_factory=dict)
+    params: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
     def __str__(self) -> str:
         return f"{self.code.value}: {self.message}"
@@ -57,23 +82,27 @@ def consistency_problems(
     computing it on the per-rate sum (art. 106e ust. 10). `Decimal(0)` means exact.
 
     - `line_positions`: positions are 1, 2, ... in order;
-    - `line_net_value`: net value = quantity x unit net price (rounded half up);
-    - `rate_totals`: one total per rate of the lines, in `VatRate` order; its net is the
-      sum of the lines' net values, its VAT = net x rate;
+    - `line_net_value`: net value = quantity x unit net price (rounded half up); lines
+      without a quantity or a unit price (e.g. utility bills) are not checked;
+    - `rate_totals`: one row per rate of the lines, in any order; a row of zeros for a
+      rate without lines is ignored; a row's net is the sum of its lines' net values, its
+      VAT = net x rate;
     - `totals`: total net and VAT are the sums of the rate totals, gross = net + VAT;
-    - `due_date`: not before the issue date;
+    - `due_date`: not before the issue date (not checked when paid or absent);
     - `seller_nip`, `buyer_nip`: NIP checksums;
-    - `bank_account`: a transfer names an account, and a given account passes mod 97;
+    - `bank_account`: an unpaid transfer names an account, and a given account passes
+      mod 97 (not checked when the invoice is paid);
     - `exemption_basis`: given exactly when a line is exempt (`zw`).
     """
     if not tolerance.is_finite() or tolerance < 0:
         raise ValueError(f"tolerance must be a non-negative number, got {tolerance!r}")
-    problems: list[Problem] = []
-    problems += _line_problems(invoice, tolerance)
-    problems += _rate_total_problems(invoice, tolerance)
-    problems += _total_problems(invoice, tolerance)
-    problems += _date_and_identifier_problems(invoice)
-    return problems
+    with exact_context():
+        problems: list[Problem] = []
+        problems += _line_problems(invoice, tolerance)
+        problems += _rate_total_problems(invoice, tolerance)
+        problems += _total_problems(invoice, tolerance)
+        problems += _date_and_identifier_problems(invoice)
+        return problems
 
 
 def _line_problems(invoice: Invoice, tolerance: Decimal) -> list[Problem]:
@@ -83,16 +112,22 @@ def _line_problems(invoice: Invoice, tolerance: Decimal) -> list[Problem]:
         problems.append(
             Problem(
                 ConsistencyCheck.LINE_POSITIONS,
+                ProblemKind.NOT_SEQUENTIAL,
+                "lines",
                 f"positions {positions}",
                 {"positions": ",".join(map(str, positions))},
             )
         )
-    for line in invoice.lines:
+    for index, line in enumerate(invoice.lines):
+        if line.quantity is None or line.unit_net_price is None:
+            continue
         expected = line_net_value(line.quantity, line.unit_net_price)
         if abs(line.net_value - expected) > tolerance:
             problems.append(
                 Problem(
                     ConsistencyCheck.LINE_NET_VALUE,
+                    ProblemKind.MISMATCH,
+                    f"lines[{index}].net_value",
                     f"line {line.position} net {line.net_value} != {expected}",
                     {
                         "position": str(line.position),
@@ -105,51 +140,75 @@ def _line_problems(invoice: Invoice, tolerance: Decimal) -> list[Problem]:
 
 
 def _rate_total_problems(invoice: Invoice, tolerance: Decimal) -> list[Problem]:
+    check = ConsistencyCheck.RATE_TOTALS
+    line_sums: dict[VatRate, Decimal] = {}
+    line_counts: dict[VatRate, int] = {}
+    for line in invoice.lines:
+        line_sums[line.vat_rate] = line_sums.get(line.vat_rate, Decimal("0.00")) + line.net_value
+        line_counts[line.vat_rate] = line_counts.get(line.vat_rate, 0) + 1
+
     problems: list[Problem] = []
-    expected_rates = [
-        rate for rate in VatRate if any(line.vat_rate is rate for line in invoice.lines)
-    ]
-    declared_rates = [total.rate for total in invoice.rate_totals]
-    if declared_rates != expected_rates:
-        declared = ",".join(rate.value for rate in declared_rates)
-        expected = ",".join(rate.value for rate in expected_rates)
-        problems.append(
-            Problem(
-                ConsistencyCheck.RATE_TOTALS,
-                f"rate totals for [{declared}], the lines need [{expected}] in this order",
-                {"rates": declared, "expected": expected},
+    seen: set[VatRate] = set()
+    for index, total in enumerate(invoice.rate_totals):
+        rate = total.rate.value
+        if total.net == 0 and total.vat == 0 and not line_sums.get(total.rate):
+            continue  # a row of zeros adds nothing (some systems print every rate)
+        path = f"rate_totals[{index}]"
+        if total.rate in seen:
+            problems.append(
+                Problem(
+                    check,
+                    ProblemKind.DUPLICATE_RATE,
+                    path,
+                    f"rate {rate} listed more than once",
+                    {"rate": rate},
+                )
             )
-        )
-    for total in invoice.rate_totals:
-        nets = [line.net_value for line in invoice.lines if line.vat_rate is total.rate]
-        if not nets:
-            continue  # reported above as an unexpected rate
-        line_sum = sum(nets, Decimal("0.00"))
+            continue
+        seen.add(total.rate)
+        if total.rate not in line_sums:
+            problems.append(
+                Problem(
+                    check,
+                    ProblemKind.UNEXPECTED_RATE,
+                    path,
+                    f"rate {rate} has a total but no lines",
+                    {"rate": rate, "net": str(total.net), "vat": str(total.vat)},
+                )
+            )
+            continue
+        line_sum = line_sums[total.rate]
         if abs(total.net - line_sum) > tolerance:
             problems.append(
                 Problem(
-                    ConsistencyCheck.RATE_TOTALS,
-                    f"rate {total.rate.value} net {total.net} != sum of lines {line_sum}",
-                    {
-                        "rate": total.rate.value,
-                        "field": "net",
-                        "value": str(total.net),
-                        "expected": str(line_sum),
-                    },
+                    check,
+                    ProblemKind.NET_MISMATCH,
+                    f"{path}.net",
+                    f"rate {rate} net {total.net} != sum of lines {line_sum}",
+                    {"rate": rate, "value": str(total.net), "expected": str(line_sum)},
                 )
             )
         expected_vat = vat_for(total.net, total.rate)
-        if abs(total.vat - expected_vat) > tolerance * len(nets):
+        if abs(total.vat - expected_vat) > tolerance * line_counts[total.rate]:
             problems.append(
                 Problem(
-                    ConsistencyCheck.RATE_TOTALS,
-                    f"rate {total.rate.value} VAT {total.vat} != {expected_vat}",
-                    {
-                        "rate": total.rate.value,
-                        "field": "vat",
-                        "value": str(total.vat),
-                        "expected": str(expected_vat),
-                    },
+                    check,
+                    ProblemKind.VAT_MISMATCH,
+                    f"{path}.vat",
+                    f"rate {rate} VAT {total.vat} != {expected_vat}",
+                    {"rate": rate, "value": str(total.vat), "expected": str(expected_vat)},
+                )
+            )
+    for rate_code in VatRate:
+        line_sum = line_sums.get(rate_code, Decimal(0))
+        if line_sum and rate_code not in seen:
+            problems.append(
+                Problem(
+                    check,
+                    ProblemKind.MISSING_RATE,
+                    "rate_totals",
+                    f"no total for rate {rate_code.value} (lines sum to {line_sum})",
+                    {"rate": rate_code.value, "expected": str(line_sum)},
                 )
             )
     return problems
@@ -159,17 +218,25 @@ def _total_problems(invoice: Invoice, tolerance: Decimal) -> list[Problem]:
     net = sum((total.net for total in invoice.rate_totals), Decimal("0.00"))
     vat = sum((total.vat for total in invoice.rate_totals), Decimal("0.00"))
     comparisons = (
-        ("total_net", invoice.total_net, net, "sum of rate nets"),
-        ("total_vat", invoice.total_vat, vat, "sum of rate VATs"),
-        ("total_gross", invoice.total_gross, invoice.total_net + invoice.total_vat, "net + VAT"),
+        (ProblemKind.NET_MISMATCH, "total_net", invoice.total_net, net, "sum of rate nets"),
+        (ProblemKind.VAT_MISMATCH, "total_vat", invoice.total_vat, vat, "sum of rate VATs"),
+        (
+            ProblemKind.GROSS_MISMATCH,
+            "total_gross",
+            invoice.total_gross,
+            invoice.total_net + invoice.total_vat,
+            "net + VAT",
+        ),
     )
     return [
         Problem(
             ConsistencyCheck.TOTALS,
+            kind,
+            name,
             f"{name} {value} != {label} {expected}",
-            {"field": name, "value": str(value), "expected": str(expected)},
+            {"value": str(value), "expected": str(expected)},
         )
-        for name, value, expected, label in comparisons
+        for kind, name, value, expected, label in comparisons
         if abs(value - expected) > tolerance
     ]
 
@@ -177,43 +244,72 @@ def _total_problems(invoice: Invoice, tolerance: Decimal) -> list[Problem]:
 def _date_and_identifier_problems(invoice: Invoice) -> list[Problem]:
     problems: list[Problem] = []
     payment = invoice.payment
-    if payment.due_date < invoice.issue_date:
+    due_date = payment.due_date
+    if not payment.paid and due_date is not None and due_date < invoice.issue_date:
         problems.append(
             Problem(
                 ConsistencyCheck.DUE_DATE,
-                f"due date {payment.due_date} before issue date {invoice.issue_date}",
-                {
-                    "due_date": payment.due_date.isoformat(),
-                    "issue_date": invoice.issue_date.isoformat(),
-                },
+                ProblemKind.BEFORE_ISSUE_DATE,
+                "payment.due_date",
+                f"due date {due_date} before issue date {invoice.issue_date}",
+                {"due_date": due_date.isoformat(), "issue_date": invoice.issue_date.isoformat()},
             )
         )
-    for code, party in (
-        (ConsistencyCheck.SELLER_NIP, invoice.seller),
-        (ConsistencyCheck.BUYER_NIP, invoice.buyer),
+    for code, role, party in (
+        (ConsistencyCheck.SELLER_NIP, "seller", invoice.seller),
+        (ConsistencyCheck.BUYER_NIP, "buyer", invoice.buyer),
     ):
         if not is_valid_nip(party.nip):
-            role = "seller" if code is ConsistencyCheck.SELLER_NIP else "buyer"
-            problems.append(Problem(code, f"invalid {role} NIP {party.nip}", {"nip": party.nip}))
+            problems.append(
+                Problem(
+                    code,
+                    ProblemKind.CHECKSUM,
+                    f"{role}.nip",
+                    f"invalid {role} NIP {party.nip}",
+                    {"nip": party.nip},
+                )
+            )
 
     account = payment.bank_account
-    if payment.form is PaymentForm.TRANSFER and account is None:
-        problems.append(Problem(ConsistencyCheck.BANK_ACCOUNT, "bank transfer without an account"))
-    if account is not None and not is_valid_nrb(account):
-        problems.append(
-            Problem(
-                ConsistencyCheck.BANK_ACCOUNT,
-                "invalid bank account (NRB)",
-                {"bank_account": account},
+    if not payment.paid:
+        if account is None and payment.form is PaymentForm.TRANSFER:
+            problems.append(
+                Problem(
+                    ConsistencyCheck.BANK_ACCOUNT,
+                    ProblemKind.MISSING,
+                    "payment.bank_account",
+                    "bank transfer without an account",
+                )
             )
-        )
+        if account is not None and not is_valid_nrb(account):
+            problems.append(
+                Problem(
+                    ConsistencyCheck.BANK_ACCOUNT,
+                    ProblemKind.CHECKSUM,
+                    "payment.bank_account",
+                    "invalid bank account (NRB)",
+                    {"bank_account": account},
+                )
+            )
 
-    if invoice.has_exempt_lines != (invoice.exemption_basis is not None):
+    basis = invoice.exemption_basis
+    if invoice.has_exempt_lines and basis is None:
         problems.append(
             Problem(
                 ConsistencyCheck.EXEMPTION_BASIS,
-                "exemption basis must be given exactly when a line is exempt (zw)",
-                {"has_exempt_lines": str(invoice.has_exempt_lines).lower()},
+                ProblemKind.MISSING,
+                "exemption_basis",
+                "an exempt (zw) line needs the legal basis of the exemption",
+            )
+        )
+    if not invoice.has_exempt_lines and basis is not None:
+        problems.append(
+            Problem(
+                ConsistencyCheck.EXEMPTION_BASIS,
+                ProblemKind.UNEXPECTED,
+                "exemption_basis",
+                "exemption basis given, but no line is exempt (zw)",
+                {"exemption_basis": basis},
             )
         )
     return problems
