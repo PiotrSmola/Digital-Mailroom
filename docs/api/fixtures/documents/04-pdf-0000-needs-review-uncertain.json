@@ -444,6 +444,8 @@
       "findings": []
     }
   ],
+  "finalFindings": [],
+  "finalFieldStates": [],
   "stageRuns": [
     {
       "id": "4113",

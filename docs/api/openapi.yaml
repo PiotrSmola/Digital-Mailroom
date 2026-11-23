@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Digital Mailroom API
-  version: 1.0.0
+  version: 1.1.0
   license:
     name: MIT
     identifier: MIT
@@ -66,6 +66,12 @@ paths:
         (plus `Secure` when `COOKIE_SECURE=true`, i.e. behind HTTPS). Returns the user.
         Unknown e-mail and wrong password give the same `invalid_credentials`. An
         existing session cookie is replaced.
+
+        Brute-force protection: after 5 failed attempts for one e-mail, or 20 from one
+        client address, within 15 minutes, further attempts answer
+        `429 too_many_requests` until the window has passed (`Retry-After` header and
+        `details.retryAfter`, both in seconds). A successful sign-in clears the count of
+        that e-mail. `POST /api/auth/token` shares the same counters.
       security: []
       x-roles: [anonymous]
       x-implementation: stage-4
@@ -97,6 +103,8 @@ paths:
           $ref: '#/components/responses/OriginNotAllowed'
         '422':
           $ref: '#/components/responses/InvalidRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /api/auth/token:
     post:
@@ -106,7 +114,8 @@ paths:
       description: |
         OAuth2 password grant (RFC 6749 section 4.3) for integration clients and the
         interactive documentation. Returns the same JWT the cookie carries; no cookie is
-        set. Send it as `Authorization: Bearer <access_token>`.
+        set. Send it as `Authorization: Bearer <access_token>`. Failed attempts count
+        against the same limits as `POST /api/auth/login` (`429 too_many_requests`).
       security: []
       x-roles: [anonymous]
       x-implementation: stage-4
@@ -142,6 +151,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/InvalidRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /api/auth/logout:
     post:
@@ -190,7 +201,11 @@ paths:
         from the content (magic bytes); the file name is kept for display only. Answers
         `202` once the file is stored and the first stage is queued; the document then
         moves through the pipeline in the background (watch the WebSocket). The same
-        bytes again answer `409` with the existing document's id.
+        bytes again answer `409 duplicate_document` with the existing document's id, for
+        good: also when that document was rejected (a file is stored once, by SHA-256,
+        and a rejection is final). This concerns identical bytes only; the `duplicate`
+        rule (the same seller and invoice number in another file) is a finding, not an
+        upload error.
 
         The size limit is `MAX_UPLOAD_BYTES` (default 10 MiB) and applies while the body
         streams in; a declared `Content-Length` above it is refused at once.
@@ -229,7 +244,7 @@ paths:
         '403':
           $ref: '#/components/responses/OriginNotAllowed'
         '409':
-          description: '`duplicate_document`: the same bytes were uploaded before; `id` is that document (it may be outside the caller''s scope).'
+          description: '`duplicate_document`: the same bytes were uploaded before, in any status (REJECTED included); `id` is that document (it may be outside the caller''s scope).'
           content:
             application/json:
               schema:
@@ -257,12 +272,19 @@ paths:
         `image/jpeg`, `image/png`, `application/xml`, `message/rfc822`). Cookie
         authentication makes it usable directly in `<iframe>`, `<img>` and `fetch`.
 
-        Headers: `Content-Disposition: inline; filename*=UTF-8''<name>` (`attachment` with
-        `download=1`, and always for `message/rfc822`); `ETag: "<sha256>"`;
-        `Cache-Control: private, max-age=31536000, immutable` (the bytes never change);
-        `X-Content-Type-Options: nosniff`; for XML additionally
-        `Content-Security-Policy: sandbox; default-src 'none'` so an XML file can never run
-        script in the panel's origin. `If-None-Match` with the ETag answers `304`.
+        Headers:
+
+        - `Content-Disposition: inline; filename*=UTF-8''<name>` for PDF, JPEG and PNG;
+          `attachment` with `download=1`, and **always** for `application/xml` and
+          `message/rfc822`, so a browser never renders those in the panel's origin. The
+          panel shows a KSeF XML by fetching it as text (`fetch(file.url)`) and rendering
+          the text in a `<pre>`; e-mails are only downloaded.
+        - `X-Content-Type-Options: nosniff` on every response; for XML additionally
+          `Content-Security-Policy: sandbox; default-src 'none'` (defence in depth).
+        - `ETag: "<sha256>"` and `Cache-Control: private, no-cache`: the browser may keep a
+          copy but revalidates it on every use, so access is checked every time (after
+          sign-out, or when the document left the user's scope, nothing is served from the
+          cache). `If-None-Match` with the current ETag answers `304` without a body.
       x-roles: [admin, reviewer]
       x-implementation: stage-4
       parameters:
@@ -319,7 +341,10 @@ paths:
         Page `n` (1-based) rendered as PNG, at most 1600 px wide (PDF pages at 150 dpi,
         photos and scans scaled down and turned upright by their EXIF orientation). The
         valid pages are listed in GraphQL `Document.pages`; KSeF XML and e-mails have none.
-        Same caching headers as the file (`ETag` = `"<sha256>-<n>"`).
+        Always `Content-Disposition: inline` (for `<img src>`) with
+        `X-Content-Type-Options: nosniff`, and the same revalidated caching as the file:
+        `Cache-Control: private, no-cache`, `ETag: "<sha256>-<n>"`, `304` on a matching
+        `If-None-Match`.
       x-roles: [admin, reviewer]
       x-implementation: stage-4
       parameters:
@@ -355,14 +380,25 @@ paths:
       operationId: approveDocument
       summary: Approve a document in NEEDS_REVIEW
       description: |
-        `NEEDS_REVIEW -> APPROVED` by a person. Without `data` the extracted data is
-        approved as it is (`final` = `extracted`); with `data` the given invoice becomes
-        `final` (corrections, or data typed in when extraction produced none, e.g. an
-        unsupported KSeF variant). The server checks `data` against the invoice model
-        (types and formats, `422 invalid_document_data`) but does not re-run the rules: a
-        person may approve what a rule flagged. The findings stay as the pipeline wrote
-        them; `Review.correctedFields` lists what changed. Approved invoices continue to
-        the export stage (stage 6).
+        `NEEDS_REVIEW -> APPROVED` by a person.
+
+        - **Without `data`**: an invoice is approved with its extracted data as it is
+          (`final` = `extracted`; `422 document_data_required` when nothing was
+          extracted). A document of another known type (`trainee_request`,
+          `customer_email`: no data schema until stage 6) is approved with `final` = null.
+        - **With `data`** (invoices only, `422 document_data_not_supported` otherwise): the
+          given invoice becomes `final` (corrections, or data typed in when extraction
+          produced none, e.g. an unsupported KSeF variant). The server checks `data`
+          against the invoice model (types and formats, `422 invalid_document_data`),
+          then re-runs the validate-stage rules on it, exactly as
+          `POST /api/documents/{id}/validate` does, and stores the result as GraphQL
+          `Document.finalFindings` / `finalFieldStates`. The findings of the pipeline
+          (`Document.findings`, about `extracted`) stay as they were.
+          `Review.correctedFields` lists what changed.
+
+        Approval is allowed whatever the findings say: a person may approve what a rule
+        still flags (the panel shows the remaining findings, from `validate`, in its
+        confirmation). Approved invoices continue to the export stage (stage 6).
 
         Which variant is allowed right now is in GraphQL `availableActions`
         (`approve`, `approve_with_corrections`).
@@ -402,9 +438,68 @@ paths:
           description: |
             `invalid_request` (malformed body), `invalid_document_data` (the invoice model
             refused `data`; `details.errors[]` with `path` and `type`),
-            `document_data_required` (no `data` and nothing extracted) or
+            `document_data_required` (an invoice, no `data` and nothing extracted) or
             `document_data_not_supported` (`data` for a type without a data schema in v1:
             only invoices have one).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/documents/{id}/validate:
+    post:
+      tags: [documents]
+      operationId: validateDocumentData
+      summary: Check corrected invoice data without saving it
+      description: |
+        Runs the validate-stage rules (consistency checks and invoice rules, with the
+        document's `referenceDate` and the duplicate lookup excluding this document) on
+        the given invoice and answers the findings and field states it would get, without
+        changing anything (no new version, no event). The body takes the same `data` as
+        `POST /approve`, and the answer has the shape of `Document.finalFindings` and
+        `Document.finalFieldStates`, which approving the same data stores.
+
+        The panel calls it before showing the confirmation of "approve with corrections",
+        so the person sees what still does not add up; approval is allowed anyway.
+
+        Allowed while `approve_with_corrections` is in `availableActions` (an invoice in
+        NEEDS_REVIEW). A POST for the `Origin` check, though it changes nothing.
+      x-roles: [admin, reviewer]
+      x-implementation: stage-4
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateRequest'
+      responses:
+        '200':
+          description: The rule results for `data`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationResult'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
+        '403':
+          $ref: '#/components/responses/OriginNotAllowed'
+        '404':
+          $ref: '#/components/responses/DocumentNotFound'
+        '409':
+          description: |
+            `document_not_reviewable` (not NEEDS_REVIEW; `details.status`) or
+            `document_type_required` (type `unknown`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: |
+            `invalid_request` (malformed body, `data` missing), `invalid_document_data`
+            (the invoice model refused `data`; `details.errors[]`, paths relative to
+            `data`) or `document_data_not_supported` (not an invoice).
           content:
             application/json:
               schema:
@@ -461,11 +556,22 @@ paths:
     post:
       tags: [documents]
       operationId: retryDocument
-      summary: Retry a FAILED document
+      summary: Retry a FAILED or stuck document
       description: |
-        Resumes a FAILED document from its failed stage (`pipeline/actions.retry_document`):
-        the status goes back to that stage's input status, the stage is queued with
-        attempt 1 and a new correlation id. `202`: the work happens in the background.
+        - **FAILED** (admins and reviewers): resumes the document from its failed stage
+          (`pipeline/actions.retry_document`): the status goes back to that stage's input
+          status, the stage is queued with attempt 1 and a new correlation id.
+        - **Stuck in processing** (admins only): a document in RECEIVED, TEXT_READY,
+          CLASSIFIED or EXTRACTED whose `updatedAt` is more than 15 minutes old (its
+          message was lost, e.g. a broker outage) gets the stage for its status queued
+          again (`text`, `classify`, `extract`, `validate`) with a new correlation id. The
+          status stays, the version grows, `updatedAt` is now (so it is not stuck again
+          for 15 minutes) and a `document.status_changed` event with the unchanged status
+          goes out. Any other retry in a processing status (younger than 15 minutes, or by
+          a reviewer) is `409 document_not_stuck`.
+
+        `202`: the work happens in the background; `resumedStage` is the queued stage.
+        GraphQL `availableActions` contains `retry` exactly when this call is allowed.
       x-roles: [admin, reviewer]
       x-implementation: stage-4
       parameters:
@@ -490,7 +596,10 @@ paths:
         '404':
           $ref: '#/components/responses/DocumentNotFound'
         '409':
-          description: '`document_not_retryable` (not FAILED; `details.status`) or `document_version_conflict`.'
+          description: |
+            `document_not_retryable` (neither FAILED nor in a processing status:
+            `details.status`), `document_not_stuck` (a processing status, but not stuck or
+            not an admin: `details.status`) or `document_version_conflict`.
           content:
             application/json:
               schema:
@@ -715,6 +824,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: '`too_many_requests`: too many failed sign-in attempts; `details.retryAfter` (and the `Retry-After` header) is the number of seconds to wait.'
+      headers:
+        Retry-After:
+          description: Seconds until the next attempt is accepted (same as `details.retryAfter`).
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
 
   schemas:
     # ------------------------------------------------------------------- errors
@@ -727,6 +848,7 @@ components:
         # any endpoint
         - not_authenticated
         - invalid_credentials
+        - too_many_requests
         - forbidden
         - origin_not_allowed
         - not_found
@@ -747,6 +869,7 @@ components:
         - document_not_reviewable
         - document_not_rejectable
         - document_not_retryable
+        - document_not_stuck
         - document_not_reclassifiable
         - document_type_required
         - invalid_document_data
@@ -768,7 +891,8 @@ components:
     ErrorDetails:
       description: |
         Machine-readable context, camelCase keys. Used keys: `status` and `version` (the
-        document's current ones, on 409), `errors` (on 422), `maxBytes` (on 413, optional).
+        document's current ones, on 409), `errors` (on 422), `maxBytes` (on 413, optional),
+        `retryAfter` (on 429: seconds to wait).
       type: object
       properties:
         status:
@@ -778,6 +902,9 @@ components:
           minimum: 1
         maxBytes:
           type: integer
+        retryAfter:
+          type: integer
+          minimum: 1
         errors:
           type: array
           items:
@@ -902,6 +1029,84 @@ components:
           $ref: '#/components/schemas/ExpectedVersion'
         data:
           $ref: '#/components/schemas/InvoiceInput'
+    ValidateRequest:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/InvoiceInput'
+    ValidationResult:
+      description: |
+        The rule results for a corrected invoice: what `POST /validate` answers and what
+        approving with `data` stores as GraphQL `Document.finalFindings` and
+        `Document.finalFieldStates` (same shapes as GraphQL `Finding` and
+        `FieldStateEntry`). Paths address the given `data`.
+      type: object
+      required: [findings, fieldStates]
+      additionalProperties: false
+      properties:
+        findings:
+          description: One entry per rule problem, then one `passed` entry per rule that held (as the validate stage writes them).
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleFinding'
+        fieldStates:
+          description: One entry per non-null leaf of `data`.
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleFieldState'
+    RuleCode:
+      description: The rule codes of GraphQL `FindingCode` (consistency checks and invoice rules).
+      type: string
+      enum: [line_positions, line_net_value, rate_totals, totals, due_date, payment, seller_nip, buyer_nip, bank_account, exemption_basis, buyer_organization, issue_date, duplicate]
+    RuleKind:
+      description: The rule kinds of GraphQL `FindingKind` (`ProblemKind`, `InvoiceRuleKind`).
+      type: string
+      enum: [not_sequential, mismatch, missing_rate, unexpected_rate, duplicate_rate, net_mismatch, vat_mismatch, gross_mismatch, before_issue_date, checksum, missing, unexpected, paid_without_date, date_without_paid, not_organization, after_reference_date, already_received]
+    RuleFinding:
+      description: A rule result, shaped like GraphQL `Finding` (always from the `validate` stage).
+      type: object
+      required: [code, kind, field, passed, params, stage]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/RuleCode'
+        kind:
+          oneOf:
+            - $ref: '#/components/schemas/RuleKind'
+            - type: 'null'
+        field:
+          type: ['string', 'null']
+        passed:
+          type: boolean
+        params:
+          description: snake_case keys, string values, verbatim from the backend (README, "Findings").
+          type: object
+          additionalProperties:
+            type: string
+        stage:
+          type: string
+          const: validate
+    RuleFieldState:
+      description: |
+        The state of one leaf of corrected data, shaped like GraphQL `FieldStateEntry`. A
+        person typed or checked every value, so only the rules speak: `rule_failed` when a
+        failed finding points at the path, otherwise `confirmed`.
+      type: object
+      required: [path, state, findings]
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+        state:
+          type: string
+          enum: [confirmed, rule_failed]
+        findings:
+          description: The failed findings whose `field` is this path (empty unless `rule_failed`).
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleFinding'
     RejectRequest:
       type: object
       required: [reason]

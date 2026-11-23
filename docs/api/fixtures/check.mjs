@@ -10,7 +10,8 @@
 // What is checked:
 // 1. schema.graphql builds; openapi.yaml parses.
 // 2. Enums that exist on both sides (statuses, stages, types, departments, roles,
-//    rejection reasons, VAT rates, payment forms) have the same values, and the
+//    rejection reasons, VAT rates, payment forms) have the same values, the REST rule
+//    codes and kinds (`POST /validate`) are GraphQL finding codes and kinds, and the
 //    REST `InvoiceInput` has the same fields as the GraphQL `Invoice` (recursively).
 // 3. Each GraphQL fixture (documents/*, users/*, stats.json) is executed against the
 //    schema with a query selecting every field: enum values, nullability, list shapes
@@ -113,6 +114,13 @@ if (!sameValues(components.KnownDocType.enum, graphqlEnum('DocType').filter((v) 
   fail('enums', 'OpenAPI KnownDocType must be DocType without unknown');
 }
 if (!sameValues(components.VatRate.enum, VAT_RATES)) fail('enums', 'OpenAPI VatRate differs');
+const subset = (rest, gql) => {
+  const known = new Set(graphqlEnum(gql));
+  for (const value of rest) if (!known.has(value)) fail('enums', `${value} is not a GraphQL ${gql}`);
+};
+subset(components.RuleCode.enum, 'FindingCode');
+subset(components.RuleKind.enum, 'FindingKind');
+subset(components.RuleFieldState.properties.state.enum, 'FieldState');
 if (!sameValues(components.PaymentForm.enum, PAYMENT_FORMS)) fail('enums', 'OpenAPI PaymentForm differs');
 
 // REST InvoiceInput <-> GraphQL Invoice, field by field.
@@ -255,6 +263,9 @@ function validateAs(where, name, value) {
 
 const restSchemas = {
   'approve-with-corrections.request.json': 'ApproveRequest',
+  'validate.request.json': 'ValidateRequest',
+  'validate.response.json': 'ValidationResult',
+  'too-many-requests.response.json': 'Error',
   'approve.response.json': 'ActionResult',
   'reject.request.json': 'RejectRequest',
   'retry.request.json': 'RetryRequest',
@@ -306,6 +317,39 @@ for (const { path, doc } of documents) {
 
 // ------------------------------------------------------------------ 5. invariants
 
+const PROCESSING = ['RECEIVED', 'TEXT_READY', 'CLASSIFIED', 'EXTRACTED'];
+
+/** Paths of the non-null leaves of invoice data (`lines[0].netValue`), without `__typename`. */
+function leafPaths(value, prefix = '') {
+  if (Array.isArray(value)) return value.flatMap((item, index) => leafPaths(item, `${prefix}[${index}]`));
+  if (value !== null && typeof value === 'object') {
+    return Object.entries(value)
+      .filter(([key]) => key !== '__typename')
+      .flatMap(([key, item]) => leafPaths(item, prefix ? `${prefix}.${key}` : key));
+  }
+  return value === null || value === undefined ? [] : [prefix];
+}
+
+/** Rule results for corrected data (`finalFindings`/`finalFieldStates`, `POST /validate`). */
+function checkRuleResult(where, data, findings, fieldStates) {
+  for (const finding of findings) {
+    if (finding.stage !== 'validate') fail(where, `finding ${finding.code}: stage must be validate`);
+    if (!components.RuleCode.enum.includes(finding.code)) fail(where, `${finding.code} is not a rule code`);
+  }
+  const paths = fieldStates.map((entry) => entry.path);
+  if (!isDeepStrictEqual(paths, leafPaths(data))) fail(where, 'field states must list every non-null leaf of the data, in order');
+  for (const entry of fieldStates) {
+    const failed = findings.filter((finding) => !finding.passed && finding.field === entry.path);
+    if (!['confirmed', 'rule_failed'].includes(entry.state)) fail(where, `${entry.path}: state ${entry.state}`);
+    if ((entry.state === 'rule_failed') !== (failed.length > 0)) fail(where, `${entry.path}: rule_failed exactly with a failed finding`);
+    if (!isDeepStrictEqual(entry.findings, failed)) fail(where, `${entry.path}: findings must be the failed findings of this path`);
+  }
+}
+
+const validateRequest = readJson(join(here, 'rest', 'validate.request.json'));
+const validateResponse = readJson(join(here, 'rest', 'validate.response.json'));
+checkRuleResult('rest/validate.response.json', validateRequest.data, validateResponse.findings, validateResponse.fieldStates);
+
 const ids = new Set();
 for (const { path, doc } of documents) {
   const where = show(path);
@@ -324,8 +368,19 @@ for (const { path, doc } of documents) {
   if (['APPROVED', 'EXPORTED'].includes(doc.status) && doc.docType === 'invoice' && !doc.final) {
     fail(where, 'an approved invoice has final data');
   }
-  if (!['NEEDS_REVIEW', 'FAILED'].includes(doc.status) && doc.availableActions.length) {
+  if (PROCESSING.includes(doc.status)) {
+    if (doc.availableActions.length && !isDeepStrictEqual(doc.availableActions, ['retry'])) {
+      fail(where, `only retry (stuck, admin) is available in ${doc.status}`);
+    }
+  } else if (!['NEEDS_REVIEW', 'FAILED'].includes(doc.status) && doc.availableActions.length) {
     fail(where, `no actions are available in ${doc.status}`);
+  }
+  if (doc.finalFindings.length || doc.finalFieldStates.length) {
+    if (!doc.review || doc.review.decision !== 'approved' || !doc.final) {
+      fail(where, 'final findings exist only for data a person approved');
+    } else {
+      checkRuleResult(`${where} final`, doc.final, doc.finalFindings, doc.finalFieldStates);
+    }
   }
   if (doc.file.url !== `/api/documents/${doc.id}/file`) fail(where, 'file.url');
   doc.pages.forEach((page, index) => {

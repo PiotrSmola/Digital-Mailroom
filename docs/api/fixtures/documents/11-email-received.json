@@ -29,6 +29,8 @@
   "final": null,
   "findings": [],
   "fieldStates": [],
+  "finalFindings": [],
+  "finalFieldStates": [],
   "stageRuns": [],
   "failure": null,
   "review": null,

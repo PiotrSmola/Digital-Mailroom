@@ -23,11 +23,12 @@ import re
 import sys
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from digital_mailroom.domain.types.invoice import Invoice
-from digital_mailroom.pipeline.stages.validate import field_state_findings, rule_findings
+from digital_mailroom.pipeline.stages.validate import field_state_findings, leaf_paths, rule_findings
 
 EXAMPLES = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
@@ -107,6 +108,11 @@ USERS = {
 }
 
 STAGE_ORDER = ["text", "classify", "extract", "validate", "export"]
+PROCESSING = ("RECEIVED", "TEXT_READY", "CLASSIFIED", "EXTRACTED")
+# The moment the fixtures show (the `hello` of events/hello.json): what "now" is for the
+# admin's `retry` of a document stuck in processing (README, "Roles and department scope").
+FIXTURE_NOW = datetime(2026, 11, 23, 11, 0, 0, tzinfo=UTC)
+STUCK_AFTER = timedelta(minutes=15)
 LLM_MODEL = "google/gemma-4-12b-qat"
 
 
@@ -177,6 +183,26 @@ def validate(extracted_snake: dict, *, reference: date, from_xml: bool):
     return findings, states, approved
 
 
+def validate_final(final_snake: dict, *, reference: date):
+    """`finalFindings` and `finalFieldStates` of data a person approved (or `POST /validate`):
+    the same rules; a leaf is rule_failed when a failed finding points at it, else confirmed."""
+    invoice = Invoice.model_validate(final_snake)
+    rules = rule_findings(invoice, reference_date=reference, duplicates=())
+    findings = [api_finding(f, "validate") for f in rules]
+    failed_by_field: dict[str, list] = {}
+    for f in findings:
+        if not f["passed"] and f["field"]:
+            failed_by_field.setdefault(f["field"], []).append(f)
+    states = []
+    for path in leaf_paths(invoice.model_dump(mode="json")):
+        api_path = camel_path(path)
+        failed = failed_by_field.get(api_path, [])
+        states.append(
+            {"path": api_path, "state": "rule_failed" if failed else "confirmed", "findings": failed}
+        )
+    return findings, states
+
+
 def invoice_data(snake: dict | None):
     if snake is None:
         return None
@@ -196,7 +222,11 @@ def summary(snake: dict | None):
     }
 
 
-def actions(status, doc_type, has_extracted):
+def actions(status, doc_type, has_extracted, updated_at):
+    """`availableActions` for the admin (the fixtures' point of view)."""
+    if status in PROCESSING:
+        updated = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+        return ["retry"] if FIXTURE_NOW - updated > STUCK_AFTER else []
     if status == "NEEDS_REVIEW":
         result = []
         if doc_type not in (None, "unknown"):
@@ -243,6 +273,8 @@ def document(
     final=None,
     findings=(),
     field_states=(),
+    final_findings=(),
+    final_field_states=(),
     runs=(),
     review=None,
     uploaded_by=None,
@@ -295,10 +327,12 @@ def document(
         "final": invoice_data(final),
         "findings": list(findings),
         "fieldStates": list(field_states),
+        "finalFindings": list(final_findings),
+        "finalFieldStates": list(final_field_states),
         "stageRuns": list(runs),
         "failure": failure,
         "review": review,
-        "availableActions": actions(status, doc_type, extracted is not None),
+        "availableActions": actions(status, doc_type, extracted is not None, updated),
     }
 
 
@@ -467,6 +501,8 @@ runs = [
     c.run("validate", 30, corr=corr),
 ]
 findings, states, _ = validate(p1_read, reference=date(2026, 11, 18), from_xml=False)
+# Approved with corrections: the rules ran again on what the reviewer approved.
+final_findings, final_states = validate_final(p1, reference=date(2026, 11, 18))
 review = {
     "decision": "approved",
     "reviewer": USERS["accounting"],
@@ -491,6 +527,8 @@ docs.append(
             final=p1,
             findings=findings,
             field_states=states,
+            final_findings=final_findings,
+            final_field_states=final_states,
             runs=runs,
             review=review,
         ),
@@ -536,6 +574,14 @@ docs.append(
     )
 )
 approve_request = {"version": docs[-1][1]["version"], "data": camel_keys(p2)}
+# POST /validate of the reviewer's first try: the gross total fixed, but the net total
+# mistyped (10 zl too much), so the totals rule still fails.
+p2_try = copy.deepcopy(p2)
+p2_try["total_net"] = str(Decimal(p2["total_net"]) + Decimal("10.00"))
+validate_request = {"data": camel_keys(p2_try)}
+validate_findings, validate_states = validate_final(p2_try, reference=date(2026, 11, 23))
+assert any(not f["passed"] for f in validate_findings)
+validate_response = {"findings": validate_findings, "fieldStates": validate_states}
 
 # 7. Scan 0000: classified, extraction queued.
 c = Clock(t(23, 11, 2, 18))
@@ -807,6 +853,8 @@ dump(OUT / "users" / "admin.json", USERS["admin"])
 dump(OUT / "users" / "reviewer-accounting.json", USERS["accounting"])
 
 dump(OUT / "rest" / "approve-with-corrections.request.json", approve_request)
+dump(OUT / "rest" / "validate.request.json", validate_request)
+dump(OUT / "rest" / "validate.response.json", validate_response)
 target = docs[5][1]
 dump(
     OUT / "rest" / "approve.response.json",
@@ -867,6 +915,10 @@ dump(
             ]
         },
     },
+)
+dump(
+    OUT / "rest" / "too-many-requests.response.json",
+    {"code": "too_many_requests", "details": {"retryAfter": 840}},
 )
 dump(
     OUT / "rest" / "token.response.json",
@@ -962,6 +1014,8 @@ stats = {
     ],
     "failureRate": {"count": tot["failed"], "total": tot["received"]},
     "manualReviewRate": {"count": manual, "total": tot["received"] - tot["failed"] - 4},
+    # About 2 h 41 min: automatic approvals take seconds, a person's decision hours.
+    "meanTimeToDecisionMs": 9_663_412,
 }
 dump(OUT / "stats.json", stats)
 for name, doc in docs:
