@@ -137,6 +137,8 @@ class Defect(StrEnum):
     RATE_TOTALS = "rate_totals"
     TOTALS = "totals"
     DUE_DATE = "due_date"
+    # Not declarable while a record is never paid and has no payment date (it cannot fail).
+    PAYMENT = "payment"
     SELLER_NIP = "seller_nip"
     BUYER_NIP = "buyer_nip"
     BANK_ACCOUNT = "bank_account"

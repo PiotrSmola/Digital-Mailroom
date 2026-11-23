@@ -244,7 +244,20 @@ def test_each_inconsistency_is_rejected_and_only_that_check_can_waive_it(
 
 
 def test_every_consistency_check_is_covered_by_a_case() -> None:
-    assert {case[0] for case in _CASES} == set(ConsistencyCheck)
+    # `payment` (paid vs payment date) has no case: a record is never paid and has no
+    # payment date, so it cannot fail that check (see the next test).
+    assert {case[0] for case in _CASES} == set(ConsistencyCheck) - {ConsistencyCheck.PAYMENT}
+
+
+@pytest.mark.parametrize("payment", [{"paid": True}, {"payment_date": "2026-11-12"}])
+def test_a_record_cannot_hold_or_declare_a_payment_inconsistency(payment: Data) -> None:
+    data = base_data()
+    data["payment"] = data["payment"] | payment
+    for defects in ([], [ConsistencyCheck.PAYMENT.value]):
+        with pytest.raises(ValidationError):
+            build(data | {"defects": defects})
+    with pytest.raises(ValidationError, match="defects declare checks the record passes: payment"):
+        build(base_data() | {"defects": [ConsistencyCheck.PAYMENT.value]})
 
 
 def test_waiving_one_check_keeps_the_others_active() -> None:

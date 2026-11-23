@@ -232,15 +232,44 @@ def test_a_paid_invoice_needs_no_due_date_or_account() -> None:
     data = _clean()
     data["payment"] = {"form": "6", "paid": True, "payment_date": data["issue_date"]}
     assert consistency_problems(_invoice(data)) == []
-    # Paid: an earlier due date and a broken account do not matter any more.
-    data["payment"] |= {"due_date": "2000-01-01", "bank_account": "61109010140000071219812873"}
+    # Paid: an earlier due date does not matter any more.
+    data["payment"] |= {"due_date": "2000-01-01"}
     assert consistency_problems(_invoice(data)) == []
+    # A printed account is still checked when paid.
+    data["payment"] |= {"bank_account": "61109010140000071219812873"}
+    problems = consistency_problems(_invoice(data))
+    assert [(p.code, p.kind, p.field) for p in problems] == [
+        (ConsistencyCheck.BANK_ACCOUNT, ProblemKind.CHECKSUM, "payment.bank_account"),
+    ]
     data["payment"]["paid"] = False
     problems = consistency_problems(_invoice(data))
     assert [(p.code, p.kind, p.field) for p in problems] == [
         (ConsistencyCheck.DUE_DATE, ProblemKind.BEFORE_ISSUE_DATE, "payment.due_date"),
+        (ConsistencyCheck.PAYMENT, ProblemKind.DATE_WITHOUT_PAID, "payment.paid"),
         (ConsistencyCheck.BANK_ACCOUNT, ProblemKind.CHECKSUM, "payment.bank_account"),
     ]
+
+
+def test_paid_and_payment_date_go_together() -> None:
+    data = _clean()
+    data["payment"] |= {"paid": True, "payment_date": None}
+    (problem,) = consistency_problems(_invoice(data))
+    assert (problem.code, problem.kind, problem.field) == (
+        ConsistencyCheck.PAYMENT,
+        ProblemKind.PAID_WITHOUT_DATE,
+        "payment.payment_date",
+    )
+    assert problem.params == {}
+    data["payment"] |= {"paid": False, "payment_date": data["issue_date"]}
+    (problem,) = consistency_problems(_invoice(data))
+    assert (problem.code, problem.kind, problem.field) == (
+        ConsistencyCheck.PAYMENT,
+        ProblemKind.DATE_WITHOUT_PAID,
+        "payment.paid",
+    )
+    assert problem.params == {"payment_date": data["issue_date"]}
+    data["payment"] |= {"paid": True}
+    assert consistency_problems(_invoice(data)) == []
 
 
 def test_absent_payment_details_are_not_problems() -> None:

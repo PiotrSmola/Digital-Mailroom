@@ -3,7 +3,8 @@
 Every (code, kind) of the README table ("Consistency problems") is reachable by a
 constructed invoice, its `field` resolves to a real attribute path of that invoice, its
 `params` are the documented ones (all strings), the README table lists exactly what the
-code can produce, and problems come in the table's order.
+code can produce, and problems come in the documented order (the table's, except that
+`rate_totals` reports row by row with `missing_rate` last).
 """
 
 import copy
@@ -154,6 +155,10 @@ CASES: dict[Key, Callable[[], dict[str, Any]]] = {
     ("totals", "vat_mismatch"): lambda: _breaks(_set(("total_vat",), "51.00")),
     ("totals", "gross_mismatch"): lambda: _breaks(_set(("total_gross",), "301.00")),
     ("due_date", "before_issue_date"): lambda: _breaks(_set(("payment", "due_date"), "2026-11-09")),
+    ("payment", "paid_without_date"): lambda: _breaks(_set(("payment", "paid"), True)),
+    ("payment", "date_without_paid"): lambda: _breaks(
+        _set(("payment", "payment_date"), "2026-11-12")
+    ),
     ("seller_nip", "checksum"): lambda: _breaks(_bad_nip("seller")),
     ("buyer_nip", "checksum"): lambda: _breaks(_bad_nip("buyer")),
     ("bank_account", "missing"): lambda: _breaks(_unpaid_transfer_without_account),
@@ -215,7 +220,7 @@ def _readme_table() -> list[tuple[str, str, str, tuple[str, ...]]]:
 
 
 def test_the_readme_table_was_parsed() -> None:
-    assert len(_readme_table()) == len(CASES) == 17
+    assert len(_readme_table()) == len(CASES) == 19
 
 
 def test_the_readme_table_lists_exactly_the_reachable_pairs() -> None:
@@ -231,8 +236,8 @@ def test_every_code_and_kind_of_the_enums_is_in_the_table() -> None:
 
 
 def _broken_invoice_problems() -> list[Problem]:
-    """An invoice with 13 of the 17 kinds (all but gross_mismatch, missing_rate and the two
-    `missing` kinds)."""
+    """An invoice with 14 of the 19 kinds (all but gross_mismatch, missing_rate,
+    paid_without_date and the two `missing` kinds)."""
     data = _base()
     data["lines"][1]["position"] = 3
     data["lines"][0]["net_value"] = "201.00"
@@ -242,6 +247,7 @@ def _broken_invoice_problems() -> list[Problem]:
     data["rate_totals"][1]["net"] = "49.00"
     data["total_net"], data["total_vat"], data["total_gross"] = "1.00", "2.00", "3.00"
     data["payment"]["due_date"] = "2026-11-01"
+    data["payment"]["payment_date"] = "2026-11-12"
     data["seller"]["nip"] = "3779358055"
     data["buyer"]["nip"] = "5832741093"
     data["payment"]["bank_account"] = "65098128657135216173113633"
@@ -252,21 +258,48 @@ def _broken_invoice_problems() -> list[Problem]:
 def test_codes_come_in_the_order_of_the_readme_table() -> None:
     table_codes = list(dict.fromkeys(code for code, _, _, _ in _readme_table()))
     found = list(dict.fromkeys(p.code.value for p in _broken_invoice_problems()))
-    assert len(found) == 9
+    assert len(found) == 10
     assert [code for code in table_codes if code in found] == found
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG (doc): README says problems come in the order of the table, but the "
-    "rate_totals kinds are reported row by row (consistency.py _rate_total_problems), so "
-    "net/vat mismatches of row 0 and 1 come before the duplicate_rate of row 2",
-)
-def test_kinds_come_in_the_order_of_the_readme_table() -> None:
+def _documented_position(problem: Problem, table: list[Key]) -> tuple[int, float, int]:
+    """Where the README puts `problem`: codes in table order; within `rate_totals` row by
+    row (a row's kinds in table order) and `missing_rate` last; other kinds in table order."""
+    pair = (problem.code.value, problem.kind.value)
+    code_rank = next(i for i, (code, _) in enumerate(table) if code == pair[0])
+    row: float = 0
+    if problem.code is ConsistencyCheck.RATE_TOTALS:
+        match = re.match(r"rate_totals\[(\d+)\]", problem.field)
+        row = int(match.group(1)) if match else float("inf")
+    return code_rank, row, table.index(pair)
+
+
+def test_kinds_come_in_the_documented_order() -> None:
     table = [(code, kind) for code, kind, _, _ in _readme_table()]
-    found = list(dict.fromkeys((p.code.value, p.kind.value) for p in _broken_invoice_problems()))
-    assert len(found) == 13
-    assert [pair for pair in table if pair in found] == found
+    problems = _broken_invoice_problems()
+    assert len({(p.code, p.kind) for p in problems}) == 14
+    # Outside rate_totals the kinds follow the table exactly.
+    found = list(dict.fromkeys((p.code.value, p.kind.value) for p in problems))
+    others = [pair for pair in found if pair[0] != "rate_totals"]
+    assert [pair for pair in table if pair in others] == others
+    # With missing_rate too: positions never go back.
+    data = _base()
+    data["rate_totals"][0]["vat"] = "47.00"
+    data["rate_totals"].append({"rate": "5", "net": "10.00", "vat": "0.50"})
+    data["rate_totals"].append(copy.deepcopy(data["rate_totals"][0]))
+    data["rate_totals"][0]["net"] = "199.00"
+    del data["rate_totals"][1]
+    for case in (problems, _problems(data)[1]):
+        positions = [_documented_position(p, table) for p in case]
+        assert positions == sorted(positions)
+    rate_kinds = [p.kind for p in _problems(data)[1] if p.code is ConsistencyCheck.RATE_TOTALS]
+    assert rate_kinds == [
+        ProblemKind.NET_MISMATCH,
+        ProblemKind.VAT_MISMATCH,
+        ProblemKind.UNEXPECTED_RATE,
+        ProblemKind.DUPLICATE_RATE,
+        ProblemKind.MISSING_RATE,
+    ]
 
 
 def test_rate_totals_problems_are_in_row_order_and_missing_rate_comes_last() -> None:
@@ -332,14 +365,17 @@ def test_every_problem_of_a_heavily_broken_invoice_resolves() -> None:
         resolve(invoice, problem.field)
 
 
-def test_a_paid_invoice_is_not_checked_for_due_date_or_account() -> None:
-    for key in (("due_date", "before_issue_date"), ("bank_account", "checksum")):
+def test_a_paid_invoice_is_not_checked_for_due_date_or_a_missing_account() -> None:
+    for key in (("due_date", "before_issue_date"), ("bank_account", "missing")):
         data = CASES[key]()
         data["payment"].update(paid=True, payment_date="2026-11-12")
         assert _problems(data)[1] == []
-    data = CASES[("bank_account", "missing")]()
+    # A printed account is checked (mod 97) whether the invoice is paid or not.
+    data = CASES[("bank_account", "checksum")]()
     data["payment"].update(paid=True, payment_date="2026-11-12")
-    assert _problems(data)[1] == []
+    assert [(p.code.value, p.kind.value) for p in _problems(data)[1]] == [
+        ("bank_account", "checksum")
+    ]
 
 
 def test_an_absent_due_date_or_payment_is_not_a_problem() -> None:
