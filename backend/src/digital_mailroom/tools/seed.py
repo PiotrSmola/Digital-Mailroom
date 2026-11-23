@@ -1,25 +1,36 @@
 """Load demo data. Idempotent: running it again changes nothing that is already correct.
 
 Usage:
-    python -m digital_mailroom.tools.seed           # upsert demo users
+    python -m digital_mailroom.tools.seed           # upsert demo users, upload examples
     python -m digital_mailroom.tools.seed --list    # print demo logins, no database access
+
+The example documents (`settings.examples_dir / "manifest.jsonl"`, the committed
+`datasets/examples` mounted read-only at /datasets/examples) go through the same intake
+service as an upload, so they are processed by the pipeline like any other document.
+Files received before are duplicates and are left alone. Without the mount the step is
+skipped with a log line.
 """
 
 import argparse
 import asyncio
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
 
 from pwdlib import PasswordHash
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from digital_mailroom.config import Settings, get_settings
 from digital_mailroom.db.models import Department, User, UserRole
 from digital_mailroom.db.session import create_engine, create_session_factory, session_scope
 from digital_mailroom.domain.organization import ORGANIZATION_EMAIL_DOMAIN
+from digital_mailroom.intake import IntakeError, ingest
 from digital_mailroom.log import configure_logging, get_logger
+from digital_mailroom.tools.synth.manifest import MANIFEST_NAME, ManifestEntry, read_manifest
 
 MIN_DEMO_PASSWORD_LENGTH = 12
 
@@ -104,6 +115,80 @@ async def seed_users(
     return summary
 
 
+@dataclass(slots=True)
+class ExamplesSummary:
+    created: int = 0
+    duplicates: int = 0
+    # Listed in the manifest but missing, unreadable or refused by intake (logged).
+    failed: int = 0
+    # True when there was no manifest to read (the examples are not mounted).
+    skipped: bool = False
+
+
+def _display_name(entry: ManifestEntry) -> str:
+    """`invoice/pdf/0001.pdf` -> `invoice-pdf-0001.pdf`: unique and readable in the inbox."""
+    return "-".join(PurePosixPath(entry.path).parts)
+
+
+async def seed_examples(
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    examples_dir: Path,
+    data_dir: Path,
+    max_bytes: int,
+    now: datetime | None = None,
+) -> ExamplesSummary:
+    """Upload every file listed in `examples_dir/manifest.jsonl` through intake.
+
+    Each file is its own transaction (`ingest` commits), so one bad entry does not undo
+    the others. Already received files count as duplicates.
+    """
+    summary = ExamplesSummary()
+    manifest = examples_dir / MANIFEST_NAME
+    if not manifest.is_file():
+        logger.info("seed_examples_skipped", reason="no_manifest", manifest=str(manifest))
+        summary.skipped = True
+        return summary
+    try:
+        entries = await asyncio.to_thread(read_manifest, manifest)
+    except (OSError, ValueError, ValidationError) as exc:
+        logger.error("seed_examples_manifest_invalid", manifest=str(manifest), error=repr(exc))
+        summary.failed += 1
+        return summary
+
+    for entry in entries:
+        path = examples_dir.joinpath(*PurePosixPath(entry.path).parts)
+        try:
+            content = await asyncio.to_thread(path.read_bytes)
+        except OSError as exc:
+            logger.error("seed_example_unreadable", path=entry.path, error=repr(exc))
+            summary.failed += 1
+            continue
+        try:
+            async with factory() as session:
+                result = await ingest(
+                    session,
+                    data_dir=data_dir,
+                    filename=_display_name(entry),
+                    content=content,
+                    content_type=None,
+                    now=now or datetime.now(UTC),
+                    max_bytes=max_bytes,
+                )
+        except IntakeError as exc:
+            logger.error("seed_example_refused", path=entry.path, code=exc.code)
+            summary.failed += 1
+            continue
+        if result.sha256 != entry.sha256:
+            # Still uploaded; the fake model provider then finds it by its text only.
+            logger.warning("seed_example_sha256_mismatch", path=entry.path)
+        if result.duplicate:
+            summary.duplicates += 1
+        else:
+            summary.created += 1
+    return summary
+
+
 def _demo_password(settings: Settings) -> str:
     if settings.demo_user_password is None:
         raise SystemExit("DEMO_USER_PASSWORD is not set; run scripts/setup to create .env")
@@ -119,16 +204,30 @@ async def run(settings: Settings) -> SeedSummary:
     password = _demo_password(settings)
     engine = create_engine(settings)
     try:
-        async with session_scope(create_session_factory(engine)) as session:
+        factory = create_session_factory(engine)
+        async with session_scope(factory) as session:
             summary = await seed_users(session, password)
+        logger.info(
+            "seed_users_done",
+            created=summary.created,
+            updated=summary.updated,
+            unchanged=summary.unchanged,
+        )
+        examples = await seed_examples(
+            factory,
+            examples_dir=settings.examples_dir,
+            data_dir=settings.data_dir,
+            max_bytes=settings.max_upload_bytes,
+        )
     finally:
         await engine.dispose()
-    logger.info(
-        "seed_users_done",
-        created=summary.created,
-        updated=summary.updated,
-        unchanged=summary.unchanged,
-    )
+    if not examples.skipped:
+        logger.info(
+            "seed_examples_done",
+            created=examples.created,
+            duplicates=examples.duplicates,
+            failed=examples.failed,
+        )
     return summary
 
 
