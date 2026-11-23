@@ -72,13 +72,10 @@ def test_invalid_paths(path: str) -> None:
         ManifestEntry(**_entry_args(path=path))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: manifest.py _relative_posix accepts '.', which names the directory, not a file",
-)
-def test_dot_path_is_rejected() -> None:
+@pytest.mark.parametrize("path", [".", "C:/x.pdf", "c:x.pdf", "D:", "a/."])
+def test_dot_and_drive_paths_are_rejected(path: str) -> None:
     with pytest.raises(ValidationError):
-        ManifestEntry(**_entry_args(path="."))
+        ManifestEntry(**_entry_args(path=path))
 
 
 @pytest.mark.parametrize("sha", ["", "A" * 64, "a" * 63, "a" * 65, "g" * 64, " " + "a" * 63])
