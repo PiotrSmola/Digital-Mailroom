@@ -5,17 +5,21 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from digital_mailroom.extraction.ksef import validate_fa3
 from digital_mailroom.tools.synth import cli
 from digital_mailroom.tools.synth.cli import (
+    PDF_LAYOUT,
     GenerationError,
     Options,
     generate_dataset,
+    image_seed_for,
     options_from_args,
     profile_for,
     split_for,
 )
+from digital_mailroom.tools.synth.degrade import pdf_to_image_with_params
 from digital_mailroom.tools.synth.manifest import (
     EXAMPLES_DIR,
     GENERATED_DIR,
@@ -26,8 +30,20 @@ from digital_mailroom.tools.synth.manifest import (
     sha256_hex,
 )
 from digital_mailroom.tools.synth.records import DEFAULT_SEED, REFERENCE_DATE
+from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf
 
 COUNT = 3
+# Keys every image's degradation record has, whatever the profile kind.
+_COMMON_KEYS = {
+    "profile", "jpeg_quality", "width", "height", "rotation_deg", "paper_r", "paper_g",
+    "paper_b", "ink_level", "gamma", "blur_radius", "noise_sigma",
+}  # fmt: skip
+_SCAN_KEYS = {"dpi", "edge_shadow", "edge_shadow_edge", "edge_shadow_strength", "dust_specks"}
+_PHONE_KEYS = {
+    "page_fill", "keystone_vertical", "keystone_horizontal", "corner_tl_x", "corner_br_y",
+    "desk", "page_shadow", "vignette", "light_direction_deg", "hand_shadow", "exposure",
+    "chroma_sigma",
+}  # fmt: skip
 
 
 @pytest.fixture(scope="module")
@@ -51,6 +67,7 @@ def test_every_record_gets_three_files_with_their_own_numbers(generated: Path) -
         assert image.path == f"invoice/image/{index:04d}-{image.profile}.jpg"
         assert (xml.layout, pdf.layout, image.layout) == ("fa3", "basic", "basic")
         assert (xml.profile, pdf.profile, image.profile) == (None, None, profile_for(index))
+        assert (xml.degradation, pdf.degradation) == (None, None)
         assert xml.split == pdf.split == image.split == split_for(7, index)
         # same invoice apart from the number
         bodies = [{**e.expected, "number": None} for e in (xml, pdf, image)]
@@ -69,10 +86,89 @@ def test_every_record_gets_three_files_with_their_own_numbers(generated: Path) -
             assert data.startswith(b"\xff\xd8")
 
 
+def test_image_entries_record_the_drawn_degradation(generated: Path) -> None:
+    images = [e for e in read_manifest(generated / MANIFEST_NAME) if e.form is DocForm.IMAGE]
+    assert [image.profile for image in images] == ["scan", "phone", "scan"]
+    for index, image in enumerate(images):
+        params = image.degradation
+        assert params is not None
+        assert params["profile"] == image.profile
+        kind_keys = _SCAN_KEYS if image.profile == "scan" else _PHONE_KEYS
+        other_keys = _PHONE_KEYS if image.profile == "scan" else _SCAN_KEYS
+        assert params.keys() >= _COMMON_KEYS | kind_keys
+        assert not other_keys & params.keys()
+        with Image.open(generated / image.path) as jpeg:
+            assert jpeg.size == (params["width"], params["height"])
+        # The file and the record are exactly what degrade gives for the image's own PDF.
+        pdf = render_invoice_pdf(image.expected_invoice(), PDF_LAYOUT)
+        data, drawn = pdf_to_image_with_params(
+            pdf, seed=image_seed_for(7, index), profile=image.profile
+        )
+        assert sha256_hex(data) == image.sha256
+        assert drawn == params
+
+
 def test_same_arguments_give_an_identical_manifest(generated: Path, tmp_path: Path) -> None:
     generate_dataset(Options(out=tmp_path, seed=7, count=COUNT))
     first = (generated / MANIFEST_NAME).read_bytes()
+    assert b'"degradation":{"profile":"scan",' in first
     assert (tmp_path / MANIFEST_NAME).read_bytes() == first
+
+
+def test_image_profiles_option_gives_phone_hard_images(generated: Path, tmp_path: Path) -> None:
+    options = options_from_args(
+        ["--out", str(tmp_path), "--seed", "7", "--count", "2", "--forms", "image",
+         "--image-profiles", "phone_hard"]
+    )  # fmt: skip
+    assert options.image_profiles == ("phone_hard",)
+    entries = generate_dataset(options)
+    assert [entry.path for entry in entries] == [
+        "invoice/image/0000-phone_hard.jpg",
+        "invoice/image/0001-phone_hard.jpg",
+    ]
+    default = [e for e in read_manifest(generated / MANIFEST_NAME) if e.form is DocForm.IMAGE]
+    for entry, same_record in zip(entries, default, strict=False):
+        assert entry.profile == "phone_hard"
+        assert entry.degradation is not None
+        assert entry.degradation["profile"] == "phone_hard"
+        assert entry.degradation.keys() >= _COMMON_KEYS | _PHONE_KEYS
+        assert entry.expected == same_record.expected  # only the look differs
+        assert entry.split == same_record.split
+    # Same image seed as the default `phone` image of record 1: same scene, harsher values.
+    hard, phone = entries[1].degradation, default[1].degradation
+    assert hard is not None
+    assert phone is not None
+    assert hard["desk"] == phone["desk"]
+    assert hard["blur_radius"] != phone["blur_radius"]
+    assert (tmp_path / "invoice" / "image" / "0001-phone_hard.jpg").is_file()
+
+
+def test_image_profiles_are_used_in_turn() -> None:
+    profiles = ("phone", "phone_hard", "phone_hard")
+    assert [profile_for(i, profiles) for i in range(4)] == [
+        "phone", "phone_hard", "phone_hard", "phone",
+    ]  # fmt: skip
+    parsed = options_from_args(["--image-profiles", " scan , phone_hard,"])
+    assert parsed.image_profiles == ("scan", "phone_hard")
+    assert options_from_args([]).image_profiles == ("scan", "phone")
+
+
+@pytest.mark.parametrize("value", ["blurry", "scan,phone_hardest", "", " , "])
+def test_unknown_image_profile_is_a_usage_error(
+    value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        options_from_args(["--image-profiles", value])
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert "argument --image-profiles: unknown image profile(s)" in message
+    assert "valid: scan, phone, phone_hard" in message
+
+
+def test_options_reject_an_unknown_image_profile(tmp_path: Path) -> None:
+    for profiles in ((), ("scan", "sepia")):
+        with pytest.raises(ValueError, match="unknown image profile"):
+            Options(out=tmp_path, image_profiles=profiles)
 
 
 def test_a_subset_of_forms_gives_the_same_entries_for_those_forms(
@@ -134,7 +230,7 @@ def test_options_defaults_and_examples_preset() -> None:
     assert (examples.out, examples.count, examples.clean) == (EXAMPLES_DIR, 3, True)
     custom = options_from_args(
         ["--seed", "5", "--count", "4", "--out", "x", "--forms", "pdf, ksef_xml",
-         "--reference-date", "2025-03-01", "--clean"]
+         "--reference-date", "2025-03-01", "--clean", "--image-profiles", "phone,phone_hard"]
     )  # fmt: skip
     assert custom == Options(
         out=Path("x"),
@@ -143,6 +239,7 @@ def test_options_defaults_and_examples_preset() -> None:
         forms=(DocForm.KSEF_XML, DocForm.PDF),
         reference_date=date(2025, 3, 1),
         clean=True,
+        image_profiles=("phone", "phone_hard"),
     )
 
 

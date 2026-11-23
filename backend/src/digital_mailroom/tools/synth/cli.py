@@ -3,14 +3,17 @@
     docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
     ... python -m digital_mailroom.tools.synth --count 30 --clean
     ... python -m digital_mailroom.tools.synth --examples
+    ... python -m digital_mailroom.tools.synth --image-profiles phone_hard --forms image
 
 Every file gets its own invoice number (`sibling_numbers`: the XML keeps the record's
 number, the PDF and the image continue the seller's running number), so the forms of one
 record are not duplicates of each other. Every XML is validated against the bundled FA(3)
-schema; one invalid document fails the run and no manifest is written.
+schema; one invalid document fails the run and no manifest is written. An image's entry
+records the degradation values drawn for it (`pdf_to_image_with_params`).
 
 The output depends only on the arguments: records, numbers, image seeds, profiles and the
-dev/test split all derive from `(seed, record index)`.
+dev/test split all derive from `(seed, record index)`; the image seed does not depend on
+the profile, so `phone` and `phone_hard` sets of one seed show the same scenes.
 """
 
 import argparse
@@ -26,13 +29,14 @@ from pathlib import Path
 from typing import Final
 
 from digital_mailroom.extraction.ksef import validate_fa3
-from digital_mailroom.tools.synth.degrade import IMAGE_PROFILES, pdf_to_image
+from digital_mailroom.tools.synth.degrade import IMAGE_PROFILES, pdf_to_image_with_params
 from digital_mailroom.tools.synth.ksef_xml import render_ksef_xml
 from digital_mailroom.tools.synth.manifest import (
     DATASETS_DIR,
     EXAMPLES_DIR,
     GENERATED_DIR,
     MANIFEST_NAME,
+    DegradationParams,
     DocForm,
     DocType,
     ManifestEntry,
@@ -55,8 +59,8 @@ EXAMPLES_COUNT: Final = 3
 PDF_LAYOUT: Final = "basic"
 XML_LAYOUT: Final = "fa3"
 DEV_SHARE_PERCENT: Final = 70
-# Image profiles of the stage-1 data set, used in turn; stronger profiles (`phone_hard`)
-# are for the stage-7 evaluation set.
+# Default image profiles (the stage-1 data set), used in turn; `--image-profiles` picks
+# others, e.g. `phone_hard` for the stage-7 evaluation set.
 GENERATOR_PROFILES: Final = ("scan", "phone")
 
 # Which of a record's sibling numbers each form carries (fixed, so a form's file does not
@@ -71,8 +75,18 @@ _WRITE_HINT: Final = (
 )
 
 
-if set(GENERATOR_PROFILES) - set(IMAGE_PROFILES):
-    raise RuntimeError(f"unknown image profile in {GENERATOR_PROFILES}")
+def check_image_profiles(profiles: Sequence[str]) -> tuple[str, ...]:
+    """`profiles` as a tuple; `ValueError` when empty or naming an unknown profile."""
+    unknown = sorted(set(profiles) - set(IMAGE_PROFILES))
+    if unknown or not profiles:
+        raise ValueError(
+            f"unknown image profile(s) {', '.join(unknown) or '(none)'}; "
+            f"valid: {', '.join(IMAGE_PROFILES)}"
+        )
+    return tuple(profiles)
+
+
+check_image_profiles(GENERATOR_PROFILES)
 
 
 class GenerationError(RuntimeError):
@@ -87,6 +101,11 @@ class Options:
     forms: tuple[DocForm, ...] = tuple(DocForm)
     reference_date: date = REFERENCE_DATE
     clean: bool = False
+    # Used in turn by record index (scan, phone, scan, ...); repeat one to weight it.
+    image_profiles: tuple[str, ...] = GENERATOR_PROFILES
+
+    def __post_init__(self) -> None:
+        check_image_profiles(self.image_profiles)
 
 
 # ------------------------------------------------------------------ derivations
@@ -107,9 +126,9 @@ def image_seed_for(seed: int, index: int) -> int:
     return int.from_bytes(_digest("image", seed, index)[:8], "big")
 
 
-def profile_for(index: int) -> str:
-    """`GENERATOR_PROFILES` in turn (scan, phone, scan, ...)."""
-    return GENERATOR_PROFILES[index % len(GENERATOR_PROFILES)]
+def profile_for(index: int, profiles: Sequence[str] = GENERATOR_PROFILES) -> str:
+    """`profiles` in turn by record index (by default scan, phone, scan, ...)."""
+    return profiles[index % len(profiles)]
 
 
 def file_path(form: DocForm, index: int, profile: str | None = None) -> str:
@@ -121,7 +140,10 @@ def file_path(form: DocForm, index: int, profile: str | None = None) -> str:
 # --------------------------------------------------------------------- rendering
 
 
-def _render(record: InvoiceRecord, form: DocForm, *, seed: int, index: int) -> bytes:
+def _render(
+    record: InvoiceRecord, form: DocForm, *, seed: int, index: int, profile: str | None
+) -> tuple[bytes, DegradationParams | None]:
+    """The file's bytes, plus the degradation values drawn for an image (else None)."""
     if form is DocForm.KSEF_XML:
         xml = render_ksef_xml(record)
         errors = validate_fa3(xml)
@@ -129,11 +151,15 @@ def _render(record: InvoiceRecord, form: DocForm, *, seed: int, index: int) -> b
             raise GenerationError(
                 f"record {index} ({record.number}): invalid FA(3) XML: " + "; ".join(errors)
             )
-        return xml
+        return xml, None
     pdf = render_invoice_pdf(record, PDF_LAYOUT)
     if form is DocForm.PDF:
-        return pdf
-    return pdf_to_image(pdf, seed=image_seed_for(seed, index), profile=profile_for(index))
+        return pdf, None
+    if profile is None:
+        raise ValueError("an image needs a profile")
+    jpeg, params = pdf_to_image_with_params(pdf, seed=image_seed_for(seed, index), profile=profile)
+    degradation: DegradationParams = {**params}
+    return jpeg, degradation
 
 
 def generate_dataset(options: Options) -> list[ManifestEntry]:
@@ -153,8 +179,10 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
         split = split_for(options.seed, index)
         for form in options.forms:
             file_record = with_number(record, numbers[_NUMBER_SLOT[form]])
-            data = _render(file_record, form, seed=options.seed, index=index)
-            profile = profile_for(index) if form is DocForm.IMAGE else None
+            profile = profile_for(index, options.image_profiles) if form is DocForm.IMAGE else None
+            data, degradation = _render(
+                file_record, form, seed=options.seed, index=index, profile=profile
+            )
             relative = file_path(form, index, profile)
             _write(out / relative, data)
             entries.append(
@@ -167,6 +195,7 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
                     split=split,
                     seed=options.seed,
                     profile=profile,
+                    degradation=degradation,
                 )
             )
         if (index + 1) % 10 == 0 and index + 1 < len(records):
@@ -224,6 +253,13 @@ def _forms(value: str) -> tuple[DocForm, ...]:
     return tuple(form for form in DocForm if form.value in names)
 
 
+def _image_profiles(value: str) -> tuple[str, ...]:
+    try:
+        return check_image_profiles([name.strip() for name in value.split(",") if name.strip()])
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def _count(value: str) -> int:
     count = int(value)
     if count < 1:
@@ -257,6 +293,16 @@ def _parser() -> argparse.ArgumentParser:
         help="comma-separated subset of " + ",".join(form.value for form in DocForm),
     )
     parser.add_argument(
+        "--image-profiles",
+        type=_image_profiles,
+        default=GENERATOR_PROFILES,
+        help="comma-separated image profiles used in turn by record index, from "
+        + ",".join(IMAGE_PROFILES)
+        + " (default: "
+        + ",".join(GENERATOR_PROFILES)
+        + ")",
+    )
+    parser.add_argument(
         "--reference-date",
         type=date.fromisoformat,
         default=REFERENCE_DATE,
@@ -287,6 +333,7 @@ def options_from_args(argv: Sequence[str] | None = None) -> Options:
         forms=args.forms,
         reference_date=args.reference_date,
         clean=args.clean or examples,
+        image_profiles=args.image_profiles,
     )
 
 
