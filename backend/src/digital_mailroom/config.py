@@ -77,7 +77,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(case_sensitive=False, extra="ignore", frozen=True)
 
     log_level: LogLevel = "INFO"
+    # Stored documents live under `<data_dir>/documents/` (shared by the API and workers).
     data_dir: Path = Path("/data")
+    # The committed example set (`datasets/examples`: manifest.jsonl and its files): the
+    # answers of the `fake` model provider and the sample uploads of the seed.
+    examples_dir: Path = Path("/datasets/examples")
     allowed_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:8080", "http://127.0.0.1:8080"]
     )
