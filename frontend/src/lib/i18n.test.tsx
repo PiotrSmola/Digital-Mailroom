@@ -1,11 +1,8 @@
-import { render, screen } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import en from '../locales/en/common.json';
-import pl from '../locales/pl/common.json';
-import { routes } from '../routes';
-import i18n, { changeLanguage, DEFAULT_LANGUAGE, LANGUAGES } from './i18n';
+import { findPageHeading, renderApp } from '../test/render';
+import i18n, { changeLanguage, DEFAULT_LANGUAGE, LANGUAGES, NAMESPACES, resources } from './i18n';
 
 function flattenKeys(value: unknown, prefix = ''): string[] {
   if (typeof value !== 'object' || value === null) return [prefix];
@@ -27,20 +24,24 @@ afterEach(async () => {
 });
 
 describe('locale files', () => {
-  it('have identical key sets, recursively', () => {
-    expect(flattenKeys(en).sort()).toEqual(flattenKeys(pl).sort());
+  it.each(NAMESPACES)('%s: identical key sets in both languages, recursively', (namespace) => {
+    expect(flattenKeys(resources.en[namespace]).sort()).toEqual(flattenKeys(resources.pl[namespace]).sort());
   });
 
-  it('contain only non-empty strings', () => {
-    for (const [key, value] of [...leaves(pl), ...leaves(en)]) {
+  it.each(NAMESPACES)('%s: only non-empty strings', (namespace) => {
+    for (const [key, value] of [...leaves(resources.pl[namespace]), ...leaves(resources.en[namespace])]) {
       expect(typeof value, key).toBe('string');
       expect((value as string).trim().length, key).toBeGreaterThan(0);
     }
   });
 
   it('actually differ between languages for user-facing text', () => {
-    expect(en.inbox.title).not.toBe(pl.inbox.title);
-    expect(en.app.skipToContent).not.toBe(pl.app.skipToContent);
+    expect(resources.en.inbox.title).not.toBe(resources.pl.inbox.title);
+    expect(resources.en.common.app.skipToContent).not.toBe(resources.pl.common.app.skipToContent);
+  });
+
+  it('register every namespace with i18next', () => {
+    for (const namespace of NAMESPACES) expect(i18n.hasResourceBundle('pl', namespace)).toBe(true);
   });
 });
 
@@ -56,7 +57,7 @@ describe('language handling', () => {
 
     expect(document.documentElement.lang).toBe('en');
     expect(window.localStorage.getItem('dm.language')).toBe('en');
-    expect(i18n.t('inbox.title')).toBe('Inbox');
+    expect(i18n.t('inbox:title')).toBe('Inbox');
   });
 
   it('switching back to Polish updates <html lang> and storage', async () => {
@@ -65,7 +66,7 @@ describe('language handling', () => {
 
     expect(document.documentElement.lang).toBe('pl');
     expect(window.localStorage.getItem('dm.language')).toBe('pl');
-    expect(i18n.t('inbox.title')).toBe('Skrzynka');
+    expect(i18n.t('inbox:title')).toBe('Skrzynka');
   });
 
   it('does not persist the language unless the user picks one', async () => {
@@ -87,29 +88,24 @@ describe('language handling', () => {
 
   it('reports an unknown key as missing', () => {
     expect(i18n.exists('does.not.exist')).toBe(false);
-    expect(i18n.exists('inbox.title')).toBe(true);
+    expect(i18n.exists('inbox:title')).toBe(true);
   });
 });
 
 describe('document title', () => {
-  function renderAt(path: string) {
-    const router = createMemoryRouter(routes, { initialEntries: [path] });
-    return render(<RouterProvider router={router} />);
-  }
-
   it('is "<view> · Digital Mailroom" in Polish and follows the language switch', async () => {
-    renderAt('/');
-    await screen.findByRole('heading', { level: 1, name: 'Skrzynka' });
+    renderApp('/');
+    await findPageHeading('Skrzynka');
     expect(document.title).toBe('Skrzynka · Digital Mailroom');
 
     await changeLanguage('en');
-    await screen.findByRole('heading', { level: 1, name: 'Inbox' });
+    await findPageHeading('Inbox');
     expect(document.title).toBe('Inbox · Digital Mailroom');
   });
 
   it('changes with the route', async () => {
-    renderAt('/nope');
-    await screen.findByRole('heading', { level: 1, name: 'Nie znaleziono strony' });
+    renderApp('/nope');
+    await findPageHeading('Nie znaleziono strony');
 
     expect(document.title).toBe('Nie znaleziono strony · Digital Mailroom');
   });
@@ -157,13 +153,12 @@ describe('cross-tab language sync', () => {
   });
 
   it('re-renders mounted components when another tab switches the language', async () => {
-    const router = createMemoryRouter(routes, { initialEntries: ['/'] });
-    render(<RouterProvider router={router} />);
-    await screen.findByRole('heading', { level: 1, name: 'Skrzynka' });
+    renderApp('/');
+    await findPageHeading('Skrzynka');
 
     otherTabSets('en');
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument();
+    expect(await findPageHeading('Inbox')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /^EN/ })).toBeChecked();
   });
 });
