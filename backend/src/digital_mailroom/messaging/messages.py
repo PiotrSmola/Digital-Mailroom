@@ -40,10 +40,23 @@ class StageMessage(_Message):
     # Ties together every message, stage run and log line of one pass through the
     # pipeline (from intake, or from a manual retry). Bind it to the log context.
     correlation_id: uuid.UUID
+    # The document version this message was written for: whoever enqueues a stage
+    # message sets it to the version its own (just written) document row has. Intake:
+    # 1; the runner: the version after its update (Advance and Retry both bump it); a
+    # manual retry or reclassification: the version after that change. Required, so a
+    # writer that forgets it fails loudly. The runner skips a message whose version is
+    # not the document's current one, so at most one message per document is live and an
+    # outdated retry chain dies out.
+    version: Annotated[int, Field(ge=1)]
 
-    def retried(self) -> "StageMessage":
-        """The same message for the next attempt."""
-        return self.model_copy(update={"attempt": self.attempt + 1})
+    def retried(self, *, version: int | None = None) -> "StageMessage":
+        """The same message for the next attempt (with `version` when the writer bumped it)."""
+        update: dict[str, int] = {"attempt": self.attempt + 1}
+        if version is not None:
+            if version < 1:  # model_copy does not validate
+                raise ValueError(f"version must be at least 1, got {version}")
+            update["version"] = version
+        return self.model_copy(update=update)
 
 
 class DocumentEventType(StrEnum):

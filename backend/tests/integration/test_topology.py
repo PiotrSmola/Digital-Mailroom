@@ -31,7 +31,9 @@ async def connection(settings: Settings) -> AsyncIterator[AbstractRobustConnecti
 
 
 def _message(stage: Stage) -> aio_pika.Message:
-    body = StageMessage(document_id=uuid.uuid4(), stage=stage, correlation_id=uuid.uuid4())
+    body = StageMessage(
+        version=1, document_id=uuid.uuid4(), stage=stage, correlation_id=uuid.uuid4()
+    )
     return aio_pika.Message(body.to_json_bytes(), content_type=JSON_CONTENT_TYPE)
 
 

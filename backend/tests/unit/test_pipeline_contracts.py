@@ -25,7 +25,9 @@ SHA = "ab" + "0" * 62
 
 
 def test_stage_message_round_trips_as_json() -> None:
-    message = StageMessage(document_id=uuid.uuid4(), stage=Stage.TEXT, correlation_id=uuid.uuid4())
+    message = StageMessage(
+        version=1, document_id=uuid.uuid4(), stage=Stage.TEXT, correlation_id=uuid.uuid4()
+    )
 
     parsed = parse_stage_message(message.to_json_bytes())
 
