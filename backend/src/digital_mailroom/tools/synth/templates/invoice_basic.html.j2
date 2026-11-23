@@ -3,14 +3,14 @@
 {% import "_invoice.html.j2" as inv %}
 
 {% block layout_css %}
-{% include "basic.css" %}
+{{ stylesheet("basic.css") }}
 {% endblock %}
 
 {% block content %}
 <header class="doc-head">
   <div class="doc-title">
     <h1>Faktura VAT</h1>
-    <div class="doc-number">nr <span class="text">{{ record.number }}</span></div>
+    <div class="doc-number">nr <span class="text">{{ record.number | nobreak }}</span></div>
   </div>
   {{ inv.issue_details(record) }}
 </header>

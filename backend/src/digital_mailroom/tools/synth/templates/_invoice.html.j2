@@ -1,19 +1,20 @@
 {#- Building blocks of an invoice page, shared by the layouts. Every value printed here
-    comes from the record and is formatted by the renderer's filters (render_pdf.py). -#}
+    comes from the record and is formatted by the renderer's filters (render_pdf.py);
+    record text goes through `text`, so no word breaks at "-" or "/". -#}
 
 {% macro party(title, p) -%}
 <div class="party">
   <div class="party-title">{{ title }}</div>
   <div class="party-name text">{{ p.name | party_name }}</div>
-  <div class="text">{{ p.address_line1 }}</div>
-  <div class="text">{{ p.address_line2 }}{% if p.country_code != "PL" %}, {{ p.country_code }}{% endif %}</div>
+  <div class="text">{{ p.address_line1 | text }}</div>
+  <div class="text">{{ p.address_line2 | text }}{% if p.country_code != "PL" %}, {{ p.country_code }}{% endif %}</div>
   <div class="party-nip">NIP: <span class="nowrap">{{ p.nip | nip }}</span></div>
 </div>
 {%- endmacro %}
 
 {% macro issue_details(record) -%}
 <table class="issue-details">
-  <tr><th>Miejsce wystawienia:</th><td class="text">{{ record.place_of_issue }}</td></tr>
+  <tr><th>Miejsce wystawienia:</th><td class="text">{{ record.place_of_issue | text }}</td></tr>
   <tr><th>Data wystawienia:</th><td class="nowrap">{{ record.issue_date | date_pl }}</td></tr>
   <tr><th>Data sprzedaży:</th><td class="nowrap">{{ record.sale_date | date_pl }}</td></tr>
 </table>
@@ -36,8 +37,8 @@
     {% for line in record.lines %}
     <tr>
       <td class="col-lp num">{{ line.position }}</td>
-      <td class="col-name text">{{ line.name }}</td>
-      <td class="col-unit text">{{ line.unit }}</td>
+      <td class="col-name text">{{ line.name | text }}</td>
+      <td class="col-unit text">{{ line.unit | text }}</td>
       <td class="col-qty num">{{ line.quantity | quantity }}</td>
       <td class="col-price num">{{ line.unit_net_price | amount }}</td>
       <td class="col-net num">{{ line.net_value | amount }}</td>
@@ -93,7 +94,7 @@
 {% if record.exemption_basis is not none %}
 <div class="exemption">
   <span class="exemption-label">Podstawa zwolnienia z VAT (zw):</span>
-  <span class="text">{{ record.exemption_basis }}</span>
+  <span class="text">{{ record.exemption_basis | text }}</span>
 </div>
 {% endif %}
 {%- endmacro %}

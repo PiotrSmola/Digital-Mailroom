@@ -21,7 +21,8 @@ body {
   margin: 0;
 }
 
-/* Long names wrap at spaces; an unbroken token may break anywhere rather than overflow.
+/* Long names wrap at spaces only (the `text` filter joins words at "-" and "/"); a word
+   wider than its cell breaks anywhere, as a last resort, rather than overflow.
    No automatic hyphenation: it would add hyphens that are not in the record's text. */
 .text {
   overflow-wrap: anywhere;
