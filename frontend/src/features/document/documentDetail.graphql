@@ -1,0 +1,143 @@
+# The document details view: everything the review screen shows. Kept as the query's
+# data under queryKeys.documents.detail(id), with `version`, so live events can tell a
+# stale event from a new one.
+query DocumentDetail($id: ID!) {
+  document(id: $id) {
+    id
+    version
+    status
+    docType
+    department
+    contentKind
+    file {
+      filename
+      contentType
+      sizeBytes
+      url
+      downloadUrl
+    }
+    pages {
+      number
+      url
+    }
+    receivedAt
+    updatedAt
+    referenceDate
+    uploadedBy {
+      id
+      displayName
+    }
+    extracted {
+      ...DetailInvoice
+    }
+    final {
+      ...DetailInvoice
+    }
+    findings {
+      ...DetailFinding
+    }
+    fieldStates {
+      path
+      state
+      findings {
+        ...DetailFinding
+      }
+    }
+    finalFindings {
+      ...DetailFinding
+    }
+    finalFieldStates {
+      path
+      state
+      findings {
+        ...DetailFinding
+      }
+    }
+    stageRuns {
+      id
+      stage
+      attempt
+      outcome
+      startedAt
+      finishedAt
+      durationMs
+      errorCode
+      errorMessage
+      model
+    }
+    failure {
+      stage
+      errorCode
+      at
+      attempts
+    }
+    review {
+      decision
+      reviewer {
+        id
+        displayName
+      }
+      reviewedAt
+      rejectionReason
+      note
+      correctedFields
+    }
+    availableActions
+  }
+}
+
+fragment DetailFinding on Finding {
+  code
+  kind
+  field
+  passed
+  params
+  stage
+}
+
+fragment DetailParty on Party {
+  name
+  nip
+  addressLine1
+  addressLine2
+  countryCode
+}
+
+fragment DetailInvoice on Invoice {
+  number
+  issueDate
+  saleDate
+  placeOfIssue
+  currency
+  seller {
+    ...DetailParty
+  }
+  buyer {
+    ...DetailParty
+  }
+  lines {
+    position
+    name
+    unit
+    quantity
+    unitNetPrice
+    netValue
+    vatRate
+  }
+  rateTotals {
+    rate
+    net
+    vat
+  }
+  totalNet
+  totalVat
+  totalGross
+  payment {
+    dueDate
+    form
+    bankAccount
+    paid
+    paymentDate
+  }
+  exemptionBasis
+}
