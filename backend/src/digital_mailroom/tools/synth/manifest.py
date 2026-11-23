@@ -9,10 +9,11 @@ Locations, relative to the working directory (`/app` in the tools image, where
 `./datasets` of the repository is mounted):
 
 - `datasets/generated/` (gitignored): the full set, reproducible from the seed;
-- `datasets/` root: the committed manifest and a few examples (later stages).
+- `datasets/examples/` (committed): a few examples with their own manifest.
 """
 
 import hashlib
+import re
 from collections.abc import Iterable
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -24,7 +25,10 @@ from digital_mailroom.tools.synth.records import InvoiceRecord, record_from_json
 
 DATASETS_DIR: Final = Path("datasets")
 GENERATED_DIR: Final = DATASETS_DIR / "generated"
+EXAMPLES_DIR: Final = DATASETS_DIR / "examples"
 MANIFEST_NAME: Final = "manifest.jsonl"
+
+_DRIVE: Final = re.compile(r"^[A-Za-z]:")
 
 
 class DocType(StrEnum):
@@ -63,9 +67,18 @@ class ManifestEntry(BaseModel):
     @field_validator("path")
     @classmethod
     def _relative_posix(cls, value: str) -> str:
+        """A normalised relative POSIX path naming a file: no `..`, no `.`, no trailing
+        slash, no backslash and no Windows drive (`C:/x`)."""
         pure = PurePosixPath(value)
-        if "\\" in value or pure.is_absolute() or ".." in pure.parts or str(pure) != value:
-            raise ValueError(f"must be a normalised relative POSIX path, got {value!r}")
+        if (
+            "\\" in value
+            or pure.is_absolute()
+            or ".." in pure.parts
+            or str(pure) != value
+            or value == "."
+            or _DRIVE.match(value)
+        ):
+            raise ValueError(f"must be a normalised relative POSIX file path, got {value!r}")
         return value
 
     def expected_invoice(self) -> InvoiceRecord:
