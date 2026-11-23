@@ -1,0 +1,38 @@
+{#- Layout "basic": the plain print of a typical accounting program. -#}
+{% extends "_base.html.j2" %}
+{% import "_invoice.html.j2" as inv %}
+
+{% block layout_css %}
+{{ stylesheet("basic.css") }}
+{% endblock %}
+
+{% block content %}
+<header class="doc-head">
+  <div class="doc-title">
+    <h1>Faktura VAT</h1>
+    <div class="doc-number">nr <span class="text">{{ record.number | nobreak }}</span></div>
+  </div>
+  {{ inv.issue_details(record) }}
+</header>
+
+<section class="parties">
+  {{ inv.party("Sprzedawca", record.seller) }}
+  {{ inv.party("Nabywca", record.buyer) }}
+</section>
+
+{{ inv.lines_table(record) }}
+
+<section class="summary">
+  <div class="summary-left">
+    {{ inv.payment(record) }}
+    {{ inv.exemption(record) }}
+  </div>
+  <div class="summary-right">
+    {{ inv.rate_summary(record) }}
+  </div>
+</section>
+
+{{ inv.total_due(record) }}
+
+{{ inv.signatures() }}
+{% endblock %}

@@ -79,6 +79,24 @@ is upcoming.) `LMSTUDIO_BASE_URL` and `OLLAMA_BASE_URL` are OpenAI-compatible en
   `OLLAMA_HOST=0.0.0.0` before starting it. With Ollama, the model names rule above applies too.
   `scripts/setup` and `scripts/doctor` check this from inside a container and print a hint.
 
+### Generating test documents
+
+The project brings its own test data: a generator creates cost invoices for the demo organisation
+and renders each one as a KSeF FA(3) XML file, a PDF and a scan- or phone-like photo, together with a
+`manifest.jsonl` that holds the correct extraction result of every file.
+
+```bash
+docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --count 30 --clean
+```
+
+The files land in `datasets/generated/` (not committed; the same seed always gives the same data).
+Every XML file is checked against the official FA(3) schema, offline. A few committed examples are in
+`datasets/examples/`. On Linux, set `TOOLS_UID` and `TOOLS_GID` in `.env` to your `id -u` / `id -g` so
+the container can write to `./datasets`. Options, the output layout and the determinism guarantees
+are described in
+[`backend/src/digital_mailroom/tools/synth/README.md`](backend/src/digital_mailroom/tools/synth/README.md).
+The files are structurally valid but have never been through the real KSeF (no KSeF number, no UPO).
+
 ### What cannot be automated
 
 - Installing Docker Desktop (and, on Windows, enabling WSL 2 when the installer asks for it).

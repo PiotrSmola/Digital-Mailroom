@@ -1,0 +1,144 @@
+{#- Building blocks of an invoice page, shared by the layouts. Every value printed here
+    comes from the record and is formatted by the renderer's filters (render_pdf.py);
+    record text goes through `text`, so no word breaks at "-" or "/". -#}
+
+{% macro party(title, p) -%}
+<div class="party">
+  <div class="party-title">{{ title }}</div>
+  <div class="party-name text">{{ p.name | party_name }}</div>
+  <div class="text">{{ p.address_line1 | text }}</div>
+  {% if p.address_line2 is not none %}
+  <div class="text">{{ p.address_line2 | text }}{% if p.country_code != "PL" %}, {{ p.country_code }}{% endif %}</div>
+  {% elif p.country_code != "PL" %}
+  <div>{{ p.country_code }}</div>
+  {% endif %}
+  <div class="party-nip">NIP: <span class="nowrap">{{ p.nip | nip }}</span></div>
+</div>
+{%- endmacro %}
+
+{% macro issue_details(record) -%}
+<table class="issue-details">
+  {% if record.place_of_issue is not none %}
+  <tr><th>Miejsce wystawienia:</th><td class="text">{{ record.place_of_issue | text }}</td></tr>
+  {% endif %}
+  <tr><th>Data wystawienia:</th><td class="nowrap">{{ record.issue_date | date_pl }}</td></tr>
+  <tr><th>Data sprzedaży:</th><td class="nowrap">{{ record.sale_date | date_pl }}</td></tr>
+</table>
+{%- endmacro %}
+
+{% macro lines_table(record) -%}
+<table class="lines">
+  <thead>
+    <tr>
+      <th class="col-lp">Lp.</th>
+      <th class="col-name">Nazwa towaru/usługi</th>
+      <th class="col-unit">J.m.</th>
+      <th class="col-qty">Ilość</th>
+      <th class="col-price">Cena jedn. netto</th>
+      <th class="col-net">Wartość netto</th>
+      <th class="col-rate">Stawka VAT</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for line in record.lines %}
+    <tr>
+      <td class="col-lp num">{{ line.position }}</td>
+      <td class="col-name text">{{ line.name | text }}</td>
+      <td class="col-unit text">{{ line.unit | text }}</td>
+      <td class="col-qty num">{{ line.quantity | quantity }}</td>
+      <td class="col-price num">{{ line.unit_net_price | amount }}</td>
+      <td class="col-net num">{{ line.net_value | amount }}</td>
+      <td class="col-rate num">{{ line.vat_rate | rate }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{%- endmacro %}
+
+{% macro rate_summary(record) -%}
+<table class="rates">
+  <thead>
+    <tr>
+      <th class="col-rate">Stawka VAT</th>
+      <th>Netto</th>
+      <th>VAT</th>
+      <th>Brutto</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for total in record.rate_totals %}
+    <tr>
+      <td class="col-rate num">{{ total.rate | rate }}</td>
+      <td class="num">{{ total.net | amount }}</td>
+      <td class="num">{{ total.vat | amount }}</td>
+      <td class="num">{{ total | rate_gross | amount }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr>
+      <th class="col-rate">Razem</th>
+      <td class="num">{{ record.total_net | amount }}</td>
+      <td class="num">{{ record.total_vat | amount }}</td>
+      <td class="num">{{ record.total_gross | amount }}</td>
+    </tr>
+  </tfoot>
+</table>
+{%- endmacro %}
+
+{#- Only the details the invoice states; none at all (official sample 26) -> no table.
+    A paid invoice shows its payment date instead of the due date. -#}
+{% macro payment(record) -%}
+{% set pay = record.payment %}
+{% if pay.paid or pay.form is not none or pay.due_date is not none or pay.bank_account is not none %}
+<table class="payment">
+  {% if pay.form is not none %}
+  <tr><th>Forma płatności:</th><td>{{ pay.form | payment_form }}</td></tr>
+  {% endif %}
+  {% if pay.paid %}
+  <tr><th>Zapłacono:</th><td class="nowrap">{{ pay.payment_date | date_pl }}</td></tr>
+  {% elif pay.due_date is not none %}
+  <tr><th>Termin płatności:</th><td class="nowrap">{{ pay.due_date | date_pl }}</td></tr>
+  {% endif %}
+  {% if pay.bank_account is not none %}
+  <tr><th>Numer rachunku:</th><td class="nowrap">{{ pay.bank_account | nrb }}</td></tr>
+  {% endif %}
+</table>
+{%- endif %}
+{%- endmacro %}
+
+{% macro exemption(record) -%}
+{% if record.exemption_basis is not none %}
+<div class="exemption">
+  <span class="exemption-label">Podstawa zwolnienia z VAT (zw):</span>
+  <span class="text">{{ record.exemption_basis | text }}</span>
+</div>
+{% endif %}
+{%- endmacro %}
+
+{#- Unpaid: the gross is the amount due. Paid: the gross stays visible as "Razem brutto",
+    and nothing is left to pay. "Słownie" spells the gross, so it always directly follows
+    the line that prints the gross; on a paid invoice "Do zapłaty: 0,00" comes after it. -#}
+{% macro total_due(record) -%}
+{% if record.payment.paid %}
+<div class="total-due">
+  <span class="total-due-label">Razem brutto:</span>
+  <span class="total-due-value nowrap">{{ record.total_gross | amount }} {{ record.currency }}</span>
+</div>
+<div class="in-words">Słownie: <span class="text">{{ record.total_gross | amount_words | text }}</span></div>
+<div class="in-words">Do zapłaty: <span class="nowrap">0,00 {{ record.currency }}</span></div>
+{% else %}
+<div class="total-due">
+  <span class="total-due-label">Razem do zapłaty:</span>
+  <span class="total-due-value nowrap">{{ record.total_gross | amount }} {{ record.currency }}</span>
+</div>
+<div class="in-words">Słownie: <span class="text">{{ record.total_gross | amount_words | text }}</span></div>
+{%- endif %}
+{%- endmacro %}
+
+{% macro signatures() -%}
+<div class="signatures">
+  <div class="signature">Osoba upoważniona do odbioru</div>
+  <div class="signature">Osoba upoważniona do wystawienia</div>
+</div>
+{%- endmacro %}

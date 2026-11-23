@@ -1,0 +1,8 @@
+# Official MF schemas: their bytes must stay as published (mixed CR / CRLF / LF line
+# endings, no final newline in some files), so the SHA-256 values in SOURCES.md hold.
+# Turn off the repository's whitespace and encoding rules for every file here.
+[*]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset

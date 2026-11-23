@@ -1,0 +1,9 @@
+# The committed example data set (examples/): its bytes must stay as the generator wrote
+# them, so the SHA-256 values in its manifest.jsonl hold. Turn off the repository's
+# whitespace and encoding rules there. This file sits here, not in examples/, because
+# `--examples` deletes and recreates that directory.
+[examples/**]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset

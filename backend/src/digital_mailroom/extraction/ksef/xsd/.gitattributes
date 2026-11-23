@@ -1,0 +1,3 @@
+# Official MF schemas: keep them byte-identical (mixed CR / CRLF / LF endings), so the
+# SHA-256 values in SOURCES.md hold in every checkout.
+*.xsd -text

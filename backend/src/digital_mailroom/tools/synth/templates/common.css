@@ -1,0 +1,49 @@
+/* Shared by every layout: page box, fonts, number cells, wrapping, demo footer.
+   Layout stylesheets (e.g. basic.css) come after this one and may override it. */
+
+@page {
+  size: A4;
+  margin: 14mm 15mm 18mm 15mm;
+  @bottom-center {
+    content: element(demo-footer);
+    vertical-align: top;
+  }
+}
+
+html {
+  font-family: "Liberation Sans", "DejaVu Sans";
+  font-size: 9pt;
+  line-height: 1.35;
+  color: #1c1c1c;
+}
+
+body {
+  margin: 0;
+}
+
+/* Long names wrap at spaces only (the `text` filter joins words at "-" and "/"); a word
+   wider than its cell breaks anywhere, as a last resort, rather than overflow.
+   No automatic hyphenation: it would add hyphens that are not in the record's text. */
+.text {
+  overflow-wrap: anywhere;
+  hyphens: manual;
+}
+
+/* Amounts, quantities, dates, NIP and account numbers stay on one line, so the text
+   layer holds them exactly as printed ("1 234,50", "583-274-10-92"). */
+.num,
+.nowrap {
+  white-space: nowrap;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.demo-footer {
+  position: running(demo-footer);
+  font-size: 6.5pt;
+  color: #8a8a8a;
+  text-align: center;
+}
