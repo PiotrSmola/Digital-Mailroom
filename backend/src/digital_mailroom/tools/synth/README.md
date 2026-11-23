@@ -168,10 +168,11 @@ unit_net_price, 2)`; per rate `vat = round_half_up(net * rate / 100, 2)` on the 
 net sum; totals are sums, computed in a local decimal context wide enough for any value
 the model accepts. `consistency_problems(invoice, *, tolerance=Decimal("0.01"))`
 (`domain/rules/consistency.py`) reports what breaks this, a due date before the issue date,
-bad NIP/NRB checksums or a missing/extra exemption basis, as `Problem(code, kind, field,
-message, params)` (table below). `InvoiceRecord` runs it with zero tolerance, the stage-2
-rules with the default 1 grosz (per line for a rate's VAT). Renderers never re-check the
-arithmetic and never compute amounts themselves: they print the record's values.
+bad NIP/NRB checksums, a paid state without its payment date (or the other way round) or a
+missing/extra exemption basis, as `Problem(code, kind, field, message, params)` (table
+below). `InvoiceRecord` runs it with zero tolerance, the stage-2 rules with the default 1
+grosz (per line for a rate's VAT). Renderers never re-check the arithmetic and never
+compute amounts themselves: they print the record's values.
 
 ### Consistency problems
 
@@ -179,7 +180,10 @@ arithmetic and never compute amounts themselves: they print the record's values.
 value: the panel picks its sentence by `(code, kind)`, fills it from `params` (all strings)
 and marks `field` as `rule_failed`. `field` is a path into the invoice with 0-based list
 indexes (`lines[0]` is the first line, whatever its `position`). `message` is English, for
-logs only. Problems come in the order of the table.
+logs only. Codes come in the order of the table, and so do the kinds of every code except
+`rate_totals`: its problems are reported row by row (the kinds of one row in table order,
+`duplicate_rate` and `unexpected_rate` end a row's checks), then every `missing_rate` last,
+in `VatRate` order.
 
 | `code` | `kind` | `field` | `params` | When |
 |---|---|---|---|---|
@@ -194,14 +198,19 @@ logs only. Problems come in the order of the table.
 | `totals` | `vat_mismatch` | `total_vat` | `value`, `expected` | total VAT != sum of the rows' VAT |
 | `totals` | `gross_mismatch` | `total_gross` | `value`, `expected` | gross != total net + total VAT |
 | `due_date` | `before_issue_date` | `payment.due_date` | `due_date`, `issue_date` | unpaid, and due before the issue date |
+| `payment` | `paid_without_date` | `payment.payment_date` | (none) | paid, but no payment date |
+| `payment` | `date_without_paid` | `payment.paid` | `payment_date` | a payment date, but not paid |
 | `seller_nip` | `checksum` | `seller.nip` | `nip` | NIP checksum fails |
 | `buyer_nip` | `checksum` | `buyer.nip` | `nip` | NIP checksum fails |
 | `bank_account` | `missing` | `payment.bank_account` | (none) | an unpaid transfer without an account |
-| `bank_account` | `checksum` | `payment.bank_account` | `bank_account` | unpaid, and the account fails mod 97 |
+| `bank_account` | `checksum` | `payment.bank_account` | `bank_account` | the account fails mod 97, paid or not |
 | `exemption_basis` | `missing` | `exemption_basis` | (none) | an exempt (`zw`) line, no basis |
 | `exemption_basis` | `unexpected` | `exemption_basis` | `exemption_basis` | a basis, but no exempt line |
 
-A paid invoice (`payment.paid`) is not checked for its due date or account.
+`paid` means nothing is left to pay (the document states the full amount was paid); a
+partial payment, "Zapłacono: 0,00" or "Pozostało do zapłaty" above zero is `paid` = false.
+A paid invoice (`payment.paid`) is not checked for its due date or for a missing account;
+an account it prints is still checked (mod 97).
 
 Invoices with annex-15 goods (laptops, `Item.annex_15` in `catalogue.py`) are kept at or
 below `MPP_THRESHOLD` (15 000 PLN gross), so no generated invoice requires split payment.
@@ -317,8 +326,9 @@ def render_invoice_html(record: Invoice, layout: str = "basic") -> str: ...  # d
   prints "—" in those cells; no `form`, `due_date` or `bank_account` leaves out its row,
   and a payment without any detail (unpaid) leaves out the whole payment table. A paid
   invoice prints "Zapłacono: <payment date>" instead of the due date, and below the
-  summary "Razem brutto: <gross> PLN" and "Do zapłaty: 0,00 PLN" instead of "Razem do
-  zapłaty"; "Słownie" spells the gross either way.
+  summary "Razem brutto: <gross> PLN" instead of "Razem do zapłaty". "Słownie" spells the
+  gross either way and directly follows the line that prints it; a paid invoice then adds
+  "Do zapłaty: 0,00 PLN".
 - Polish formatting is the renderer's choice and may vary between layouts (e.g.
   `1 234,50 zł`, `15.11.2026`, NIP `583-274-10-92`, rate `23%` / `zw`), but the printed
   values must be the record's values. A None that reaches the output prints as a dash:

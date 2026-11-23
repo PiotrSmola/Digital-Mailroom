@@ -361,10 +361,15 @@ class Payment(_Frozen):
     )
     paid: bool = Field(
         default=False,
-        description="True when the document says it is already paid, zapłacono (Zaplacono)",
+        description="True only when nothing is left to pay: the document states that the "
+        "full amount was paid, e.g. Zapłacono with the full gross amount or Zapłacono w "
+        "całości (Zaplacono). False for a partial payment, Zapłacono: 0,00 or Pozostało do "
+        "zapłaty above 0,00",
     )
     payment_date: IsoDate | None = Field(
-        default=None, description="Date of payment, data zapłaty, if paid (DataZaplaty)"
+        default=None,
+        description="Date of the full payment, data zapłaty (DataZaplaty); only when paid is "
+        "true, otherwise null",
     )
 
 

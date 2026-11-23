@@ -36,6 +36,7 @@ class ConsistencyCheck(StrEnum):
     RATE_TOTALS = "rate_totals"
     TOTALS = "totals"
     DUE_DATE = "due_date"
+    PAYMENT = "payment"
     SELLER_NIP = "seller_nip"
     BUYER_NIP = "buyer_nip"
     BANK_ACCOUNT = "bank_account"
@@ -57,6 +58,8 @@ class ProblemKind(StrEnum):
     CHECKSUM = "checksum"
     MISSING = "missing"
     UNEXPECTED = "unexpected"
+    PAID_WITHOUT_DATE = "paid_without_date"
+    DATE_WITHOUT_PAID = "date_without_paid"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -89,9 +92,11 @@ def consistency_problems(
       VAT = net x rate;
     - `totals`: total net and VAT are the sums of the rate totals, gross = net + VAT;
     - `due_date`: not before the issue date (not checked when paid or absent);
+    - `payment`: `paid` and `payment_date` go together (a paid invoice states its payment
+      date, an unpaid one has none);
     - `seller_nip`, `buyer_nip`: NIP checksums;
-    - `bank_account`: an unpaid transfer names an account, and a given account passes
-      mod 97 (not checked when the invoice is paid);
+    - `bank_account`: an unpaid transfer names an account (not checked when the invoice is
+      paid), and a given account passes mod 97 (always checked);
     - `exemption_basis`: given exactly when a line is exempt (`zw`).
     """
     if not tolerance.is_finite() or tolerance < 0:
@@ -255,6 +260,25 @@ def _date_and_identifier_problems(invoice: Invoice) -> list[Problem]:
                 {"due_date": due_date.isoformat(), "issue_date": invoice.issue_date.isoformat()},
             )
         )
+    if payment.paid and payment.payment_date is None:
+        problems.append(
+            Problem(
+                ConsistencyCheck.PAYMENT,
+                ProblemKind.PAID_WITHOUT_DATE,
+                "payment.payment_date",
+                "paid, but no payment date",
+            )
+        )
+    if not payment.paid and payment.payment_date is not None:
+        problems.append(
+            Problem(
+                ConsistencyCheck.PAYMENT,
+                ProblemKind.DATE_WITHOUT_PAID,
+                "payment.paid",
+                f"payment date {payment.payment_date} on an invoice that is not paid",
+                {"payment_date": payment.payment_date.isoformat()},
+            )
+        )
     for code, role, party in (
         (ConsistencyCheck.SELLER_NIP, "seller", invoice.seller),
         (ConsistencyCheck.BUYER_NIP, "buyer", invoice.buyer),
@@ -271,26 +295,26 @@ def _date_and_identifier_problems(invoice: Invoice) -> list[Problem]:
             )
 
     account = payment.bank_account
-    if not payment.paid:
-        if account is None and payment.form is PaymentForm.TRANSFER:
-            problems.append(
-                Problem(
-                    ConsistencyCheck.BANK_ACCOUNT,
-                    ProblemKind.MISSING,
-                    "payment.bank_account",
-                    "bank transfer without an account",
-                )
+    # Paid: no account is needed any more, but a printed one must still be a real one.
+    if not payment.paid and account is None and payment.form is PaymentForm.TRANSFER:
+        problems.append(
+            Problem(
+                ConsistencyCheck.BANK_ACCOUNT,
+                ProblemKind.MISSING,
+                "payment.bank_account",
+                "bank transfer without an account",
             )
-        if account is not None and not is_valid_nrb(account):
-            problems.append(
-                Problem(
-                    ConsistencyCheck.BANK_ACCOUNT,
-                    ProblemKind.CHECKSUM,
-                    "payment.bank_account",
-                    "invalid bank account (NRB)",
-                    {"bank_account": account},
-                )
+        )
+    if account is not None and not is_valid_nrb(account):
+        problems.append(
+            Problem(
+                ConsistencyCheck.BANK_ACCOUNT,
+                ProblemKind.CHECKSUM,
+                "payment.bank_account",
+                "invalid bank account (NRB)",
+                {"bank_account": account},
             )
+        )
 
     basis = invoice.exemption_basis
     if invoice.has_exempt_lines and basis is None:

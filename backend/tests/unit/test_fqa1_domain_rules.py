@@ -163,6 +163,7 @@ def test_every_problem_has_a_stable_code_and_string_params() -> None:
     data["rate_totals"][0]["net"] = "250.00"
     data["total_net"] = "1.00"
     data["payment"]["due_date"] = "2026-01-01"
+    data["payment"]["payment_date"] = "2026-11-12"
     data["seller"]["nip"] = "5252248482"
     data["buyer"]["nip"] = "5832741093"
     data["payment"]["bank_account"] = NRB[:-1] + "3"
@@ -185,6 +186,7 @@ def test_every_problem_has_a_stable_code_and_string_params() -> None:
         ConsistencyCheck.RATE_TOTALS: (ProblemKind.NET_MISMATCH, "rate_totals[0].net"),
         ConsistencyCheck.TOTALS: (ProblemKind.NET_MISMATCH, "total_net"),
         ConsistencyCheck.DUE_DATE: (ProblemKind.BEFORE_ISSUE_DATE, "payment.due_date"),
+        ConsistencyCheck.PAYMENT: (ProblemKind.DATE_WITHOUT_PAID, "payment.paid"),
         ConsistencyCheck.SELLER_NIP: (ProblemKind.CHECKSUM, "seller.nip"),
         ConsistencyCheck.BUYER_NIP: (ProblemKind.CHECKSUM, "buyer.nip"),
         ConsistencyCheck.BANK_ACCOUNT: (ProblemKind.CHECKSUM, "payment.bank_account"),
@@ -202,6 +204,7 @@ def test_every_problem_has_a_stable_code_and_string_params() -> None:
         "due_date": "2026-01-01",
         "issue_date": "2026-11-10",
     }
+    assert by_code[ConsistencyCheck.PAYMENT].params == {"payment_date": "2026-11-12"}
     assert by_code[ConsistencyCheck.EXEMPTION_BASIS].params == {"exemption_basis": "art. 43"}
     assert by_code[ConsistencyCheck.BANK_ACCOUNT].params == {"bank_account": NRB[:-1] + "3"}
 
