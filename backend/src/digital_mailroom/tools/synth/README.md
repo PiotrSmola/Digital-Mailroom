@@ -2,8 +2,66 @@
 
 The generator creates a ground-truth record per invoice and renders it into several forms
 (KSeF FA(3) XML, PDF with a text layer, scanned/photographed image), so every generated file
-has a known correct extraction result. This file fixes the interfaces between the parts, so
-they can be built independently.
+has a known correct extraction result. This file describes how to run it, what it writes and
+the interfaces between its parts.
+
+## Usage
+
+```bash
+docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
+docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --count 30 --clean
+docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --examples
+```
+
+Add `--build` to `run` after changing the code (the `tools` image contains the sources).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--seed N` | `20261115` (`DEFAULT_SEED`) | seed of the whole data set |
+| `--count N` | 30 (3 with `--examples`) | number of records; each gives one file per form |
+| `--out DIR` | `datasets/generated` (`datasets/examples` with `--examples`) | output directory, relative to `/app`, where `./datasets` of the repository is mounted |
+| `--forms LIST` | `ksef_xml,pdf,image` | comma-separated subset of the forms |
+| `--reference-date YYYY-MM-DD` | `2026-11-15` (`REFERENCE_DATE`) | issue dates fall within 60 days before it |
+| `--clean` | off | delete the output directory first; refused outside `datasets/` and for `datasets/` itself |
+| `--examples` | off | the small committed preset: 3 records into `datasets/examples/`, cleaned first |
+
+Without `--clean`, files of an earlier, larger run stay next to the new ones (only the
+manifest lists what this run wrote). The run ends with exit code 1 and no manifest when an
+XML fails the FA(3) schema or the output is not writable. On Linux set `TOOLS_UID` and
+`TOOLS_GID` in `.env` (see `.env.example`) so the container user owns `./datasets`.
+
+### Output
+
+```
+<out>/
+  manifest.jsonl                  one JSON object per file, in record order
+  invoice/ksef_xml/0000.xml       FA(3) XML, schema-valid
+  invoice/pdf/0000.pdf            PDF, layout "basic", real text layer
+  invoice/image/0000-scan.jpg     scan- or phone-like JPEG (profile in the name)
+  invoice/ksef_xml/0001.xml ...   file name = record index, 4 digits
+```
+
+For record `i` (all derived from `(seed, i)`, independent of `--count` and `--forms`):
+
+- **Numbers.** The forms of one record are different invoices of the same seller: the XML
+  keeps the record's number, the PDF and the image continue the seller's running number in
+  the same style (`sibling_numbers`: `FV/12/11/2026`, `FV/13/11/2026`, `FV/14/11/2026`), so
+  the duplicate rule never pairs them. Each manifest entry's `expected` carries its file's
+  number. The image is rendered from a PDF with the image's own number (not the PDF file).
+- **Image profile** alternates `scan`, `phone`, `scan`, ...; the image seed is a hash of
+  `(seed, i)`.
+- **Split** `dev` / `test` from a hash of `(seed, i)`, about 70/30; all forms of a record
+  share it.
+
+### Determinism
+
+The same arguments give the same records, numbers, splits, XML bytes and manifest: a
+second run writes a byte-identical `manifest.jsonl`, SHA-256 values included, **within the
+same `tools` image build**. The bytes of PDFs and JPEGs (and so their SHA-256) depend on
+the fonts and on the WeasyPrint, Pango, pypdfium2, Pillow and libjpeg versions in the
+image, so a rebuilt image may change them; the XML does not. Consumers that need to
+recognise a file, such as the stage-2 `fake` model provider, should key on the invoice
+number in the file's `expected` record (unique per file), not on the file hash.
 
 Code, names and comments are English; the document content is Polish (it is data).
 
@@ -26,18 +84,24 @@ them as `Any` (`pyproject.toml`). Keep their calls behind small typed functions.
 
 | Module | Owner | Status |
 |---|---|---|
-| `records.py` | foundation | done: record model, arithmetic, `generate_invoice_records`, `with_number` |
+| `records.py` | foundation | done: `InvoiceRecord`, `Defect`, `generate_invoice_records`, `with_number`, `sibling_numbers` |
+| `domain/types/invoice.py` | foundation | done: lenient `Invoice` (shared target schema) and its parts |
+| `domain/rules/amounts.py`, `domain/rules/consistency.py` | foundation | done: arithmetic, `consistency_problems` |
 | `catalogue.py` | foundation | done: seller kinds, items, legal forms, number styles (data only) |
 | `manifest.py` | foundation | done: `ManifestEntry`, JSONL read/write |
 | `ksef_xml.py` + `digital_mailroom/extraction/ksef/` | KSeF agent | contract below |
 | `render_pdf.py` + `templates/` | PDF agent | contract below |
 | `degrade.py` | image agent | contract below |
-| `__main__.py` (CLI) | integration step | later: `python -m digital_mailroom.tools.synth` |
+| `cli.py` + `__main__.py` | integration step | done: `python -m digital_mailroom.tools.synth` |
 
 ## The record (`records.py`)
 
-`InvoiceRecord` is a frozen pydantic model and the only input of every renderer.
-Field by field (FA(3) element in brackets):
+`InvoiceRecord` is a frozen pydantic model and the only input of every renderer. It
+extends the domain model `Invoice` (`digital_mailroom/domain/types/invoice.py`), the target
+schema shared with the KSeF parser and the language-model extraction. `Invoice` checks
+types and formats only, so it can hold what a defective document says; `InvoiceRecord`
+adds `defects` and refuses every consistency problem it does not declare. Renderers take
+an `Invoice` and only read attributes. Field by field (FA(3) element in brackets):
 
 - `number` [`P_2`], `issue_date` [`P_1`], `sale_date` [`P_6`], `place_of_issue` [`P_1M`],
   `currency` = `"PLN"` [`KodWaluty`]
@@ -50,26 +114,42 @@ Field by field (FA(3) element in brackets):
   `name` [`P_7`], `unit` [`P_8A`], `quantity` [`P_8B`], `unit_net_price` [`P_9A`],
   `net_value` [`P_11`], `vat_rate: VatRate` [`P_12`]
 - `rate_totals: tuple[RateTotal(rate, net, vat), ...]`, one per rate present, in `VatRate`
-  order (23, 8, 5, zw). `rate.net_field` / `rate.vat_field` give the FA(3) element names
-  (`P_13_1`/`P_14_1`, `P_13_2`/`P_14_2`, `P_13_3`/`P_14_3`, `P_13_7`/None). For `zw` the
-  `vat` is `0.00` and there is no VAT element.
+  order (23, 8, 5, 0 KR, zw). `rate.net_field` / `rate.vat_field` give the FA(3) element
+  names (`P_13_1`/`P_14_1`, `P_13_2`/`P_14_2`, `P_13_3`/`P_14_3`, `P_13_6_1`/None,
+  `P_13_7`/None). For `0 KR` and `zw` the `vat` is `0.00` and there is no VAT element.
+  The generator does not produce `0 KR` (a training company's suppliers do not use it);
+  the model, the renderers and the rules support it.
 - `total_net`, `total_vat`, `total_gross` [`P_15` = `total_gross`]
 - `payment: Payment(due_date, form, bank_account)` [`Platnosc/TerminPlatnosci/Termin`,
   `FormaPlatnosci` code `"6"` = transfer, `RachunekBankowy/NrRB` = 26 digits]. Stage 1
   always generates transfers with an account.
 - `exemption_basis: str | None`: set exactly when a line is `zw`, e.g.
   `"art. 43 ust. 1 pkt 37 ustawy o VAT"` [`Adnotacje/Zwolnienie/P_19A`].
-- `defects: tuple[str, ...]`: empty in stage 1; stage 7 lists deliberate defects. Listing a
-  `ConsistencyCheck` value switches off that one self-check.
+- `defects: tuple[Defect, ...]`: empty in stage 1; stage 7 lists deliberate defects. Names
+  outside the `Defect` enum are rejected. Listing a `ConsistencyCheck` code allows exactly
+  that check to fail, and the record must really fail it, so `defects` always describes
+  the record. `duplicate_number`, `foreign_buyer_nip` (verified: the buyer is not the
+  organisation) and `future_issue_date` are defects no self-check can see.
 
 Canonical values, so `str(value)` is already the right text for XML:
 amounts are `Decimal` with exactly 2 places (`"1950.00"`), unit prices at least 2 places,
 quantities without trailing zeros (`"650"`, `"2.5"`), text fields whitespace-collapsed.
-Arithmetic: `net_value = round_half_up(quantity * unit_net_price, 2)`; per rate
-`vat = round_half_up(net * rate / 100, 2)` on the per-rate net sum; totals are sums. The
-model validator rejects any record that breaks this, a due date before the issue date,
-bad NIP/NRB checksums or a missing/extra exemption basis, so renderers never re-check the
-arithmetic and never compute amounts themselves: they print the record's values.
+Floats are refused; in JSON and in the JSON Schema amounts are strings with a pattern
+(FA(3) `TKwotowy` style), so a schema-constrained model emits `"1234.50"`. `nip` follows
+`etd:TNrNIP`, so a broken seller NIP can only break the checksum, never the XSD.
+
+Arithmetic (`domain/rules/amounts.py`): `net_value = round_half_up(quantity *
+unit_net_price, 2)`; per rate `vat = round_half_up(net * rate / 100, 2)` on the per-rate
+net sum; totals are sums. `consistency_problems(invoice, *, tolerance=Decimal("0.01"))`
+(`domain/rules/consistency.py`) reports what breaks this, a due date before the issue date,
+bad NIP/NRB checksums or a missing/extra exemption basis, as `Problem(code, message,
+params)` with the `ConsistencyCheck` codes. `InvoiceRecord` runs it with zero tolerance,
+the stage-2 rules with the default 1 grosz (per line for a rate's VAT). Renderers never
+re-check the arithmetic and never compute amounts themselves: they print the record's
+values.
+
+Invoices with annex-15 goods (laptops, `Item.annex_15` in `catalogue.py`) are kept at or
+below `MPP_THRESHOLD` (15 000 PLN gross), so no generated invoice requires split payment.
 
 Other helpers: `generate_invoice_records(seed, count, reference_date)` (deterministic;
 record `i` does not depend on `count`), `with_number(record, number)`,
@@ -89,9 +169,8 @@ use the system clock). Identifier helpers for formatting live in the domain laye
 3. **Errors.** An unknown `layout` / `profile` raises `ValueError` naming the valid ones.
    A renderer never returns partial output; failures raise.
 4. **Read-only input.** Never mutate or re-create the record; render what it holds.
-5. **Stay in your files.** Do not edit `records.py`, `catalogue.py`, `manifest.py`,
-   `pyproject.toml`, the Dockerfile or Compose files. If a change there is needed, report it
-   instead (the three renderers are built in parallel).
+5. **Take an `Invoice`.** Type hints use the lenient domain model; the record's
+   attributes keep their names, so a renderer works for any `Invoice`.
 6. **Tests** go in `backend/tests/unit/test_<module>.py` and run in the `dev` image.
 
 ## `ksef_xml.py` (KSeF agent)
@@ -156,21 +235,48 @@ def render_invoice_pdf(record: InvoiceRecord, layout: str = "basic") -> bytes: .
 ## `degrade.py` (image agent)
 
 ```python
-IMAGE_PROFILES: tuple[str, ...] = ("scan", "phone")
+IMAGE_PROFILES: tuple[str, ...] = ("scan", "phone", "phone_hard")
+
+type Params = dict[str, str | float | bool]
 
 
 def pdf_to_image(pdf: bytes, *, seed: int, profile: str = "scan") -> bytes: ...
+def pdf_to_image_with_params(
+    pdf: bytes, *, seed: int, profile: str = "scan"
+) -> tuple[bytes, Params]: ...
 ```
 
 - Rasterises page 1 with `pypdfium2`, then degrades it with Pillow and returns JPEG bytes.
-  Raises `ValueError` for a PDF with no pages or more than one page.
-- `scan`: flatbed look, e.g. ~200 dpi, slight rotation (≤ 1.5°), mild blur, grain, slightly
-  grey paper. `phone`: photo look, e.g. stronger rotation and perspective, uneven lighting,
-  more noise and blur, lower JPEG quality. Text must stay readable for OCR and a vision
-  model.
-- Deterministic: same `(pdf, seed, profile)`, same bytes. All randomness from
-  `random.Random(seed)`. Do not use `Image.effect_noise` (unseeded C RNG); build noise from
-  the seeded generator. Save with fixed parameters (quality, subsampling, no EXIF).
+  `pdf` must be `bytes`, `bytearray` or `memoryview` (`TypeError` otherwise; a `str` or
+  `Path` is never read from disk); `seed` must be an `int` >= 0 (`ValueError` for a
+  negative one, since `random.Random(-n)` equals `random.Random(n)`). `ValueError` also
+  for an unknown profile, unreadable data, a page count other than one, a page whose
+  bitmap would exceed 40 MP or be under 16 px on a side, and a render error in PDFium.
+- `pdf_to_image_with_params` returns the same bytes plus the values drawn for that image:
+  a flat, JSON-safe dict with a fixed key set per profile kind (an effect that was not
+  applied keeps its key with `False` / `0.0` / `"none"`). Scan: rotation, paper colour,
+  ink level, gamma, blur, noise, edge shadow (on/off, edge, width, strength), dust specks.
+  Phone: page fill, rotation, keystone, offset, page corners on the canvas, desk, drop
+  shadow, vignette, light gradient and direction, hand shadow (on/off, strength), light
+  gains, exposure, blur, noise. Both: `profile`, `jpeg_quality`, `width`, `height`.
+  Angles are degrees, counter-clockwise. Meant to be stored in the manifest.
+- Profiles, and the mean (worst seed) of 29 key tokens that Tesseract `-l pol` reads
+  exactly from the test invoice, seeds 1-12 / 1-72 (clean render 29/29):
+
+  | profile | look | Tesseract |
+  |---|---|---|
+  | `scan` | flatbed, 200 dpi, rotation ≤ 1.5°, mild blur, grain, tinted paper | 28.3 (28) / 28.4 (27) |
+  | `phone` | everyday photo on a desk: rotation ≤ 2°, keystone ≤ 2 %, uneven warm light, phone sharpening, JPEG q80 | 26.8 (25) / 26.3 (21) |
+  | `phone_hard` | careless photo for stage 7: rotation ≤ 4°, keystone ≤ 5 %, more blur and noise, q78 | 21.3 (13) / 18.8 (0) |
+
+  The misses are mostly whole cells of the ruled item table; the text stays readable for a
+  person and a vision model. Fields Tesseract loses are expected to become `uncertain`.
+- Deterministic: same `(pdf, seed, profile)`, same bytes, but only for the same `uv.lock`,
+  base image and CPU architecture (PDFium rasteriser, Pillow resampling, the bundled
+  libjpeg-turbo and libm all take part). All randomness from `random.Random(seed)`, drawn
+  in a fixed order: adding, removing or reordering a draw changes every later image. Do
+  not use `Image.effect_noise` (unseeded C RNG). Save with fixed parameters (quality,
+  subsampling, no EXIF).
 - Only runtime dependencies (`pypdfium2`, `pillow`), so the pipeline can reuse it.
 
 ## Manifest (`manifest.py`) and output layout
@@ -179,11 +285,11 @@ One `ManifestEntry` per generated file: `path` (POSIX, relative to the manifest'
 directory), `sha256`, `doc_type` (`invoice`), `form` (`ksef_xml` | `pdf` | `image`),
 `layout` (`fa3` for XML, the PDF layout for PDFs and images), `profile` (images only),
 `split` (`dev` | `test`), `seed`, `expected` (`record_to_json` of the file's record) and
-`defects`. `invoice_entry(...)` builds one from the bytes and the record;
+`defects`. `path` must name a file: `.`, `..`, absolute, backslash and drive paths
+(`C:/x`) are rejected. `invoice_entry(...)` builds one from the bytes and the record;
 `write_manifest` / `read_manifest` handle `manifest.jsonl` (UTF-8, LF, one object per line).
 
-Output: the full set goes to `datasets/generated/` (gitignored, reproducible from the
-seed); the committed manifest and a few examples go to `datasets/` later.
-
-The CLI (integration step) gives each rendered file its own number with `with_number`
-before rendering, so the XML, PDF and image of one record are not duplicates of each other.
+The full set goes to `datasets/generated/` (gitignored, reproducible from the seed).
+`datasets/examples/` (3 records x 3 forms, about 1.6 MB, with its own manifest) is
+committed for the seed data and end-to-end tests, which use it as it is rather than
+regenerating it.
