@@ -94,5 +94,11 @@ export function DialogContent({
 
 /** The row of buttons at the bottom of a dialog: primary action last (rightmost). */
 export function DialogActions({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('mt-6 flex flex-wrap justify-end gap-3', className)}>{children}</div>;
+  // Below 640 px the buttons stack at full width, in reading order: the confirming action
+  // last, nearest the thumb (as in the decision bar of the document view).
+  return (
+    <div className={cn('mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-end [&>*]:max-sm:w-full', className)}>
+      {children}
+    </div>
+  );
 }
