@@ -100,7 +100,8 @@ to the page; the application-level ping exists because a page cannot see protoco
 | 1001 | server shutting down or restarting | reconnect with backoff |
 | 1006 | no close frame: network loss, or handshake refused (Origin) | reconnect with backoff |
 | 1011 | unexpected server error | reconnect with backoff |
-| 1013 | server cannot subscribe to events now (broker down) | reconnect with backoff |
+| 1012 | server restarting (sent by the ASGI server before the application shuts down; same meaning as 1001) | reconnect with backoff |
+| 1013 | server cannot subscribe to events now (broker down), or the client fell behind: its send queue (256 events) overflowed or a send took over 10 s | reconnect with backoff (the next `hello` refetches everything) |
 | 4400 | invalid client message | reconnect with backoff (a panel bug; log it) |
 | 4401 | not signed in, the session expired, or the user was deleted | do not reconnect; clear the user and show the login screen |
 | 4408 | heartbeat timeout | reconnect with backoff |
