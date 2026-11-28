@@ -214,13 +214,13 @@ test('keyboard only: login, inbox, a document, approve', async ({ page }) => {
   await expect(approve).toBeVisible();
   await tabTo(page, approve);
   await page.keyboard.press('Enter');
+  // A failed rule or unconfirmed fields always ask first: the dialog holds focus and Enter
+  // on its button confirms.
   const dialog = page.getByRole('dialog');
-  if (await dialog.isVisible().catch(() => false)) {
-    // Remaining findings ask for confirmation: the dialog holds focus and Enter on its button confirms.
-    await expect(dialog.locator(':focus')).toHaveCount(1);
-    await tabTo(page, dialog.getByRole('button', { name: /Zatwierdź/ }).last());
-    await page.keyboard.press('Enter');
-  }
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(':focus')).toHaveCount(1);
+  await tabTo(page, dialog.getByRole('button', { name: /Zatwierdź/ }).last());
+  await page.keyboard.press('Enter');
   const toast = page.getByText('Zatwierdzono dokument').first();
   await expect(toast).toBeVisible();
   // The success is in a live region, so a screen reader hears it.
