@@ -7,6 +7,9 @@
 //                                               nav counts, status counts
 //   ['documents', 'detail', id]                 one document; data = the GraphQL result
 //                                               `{ document: { version, ... } | null }`
+//   ['documents', 'file', id]                   a document's original file as text (the
+//                                               raw XML); immutable, so outside `detail`:
+//                                               live events never refetch it
 //   ['failedDocuments', ...]                    the Errors view
 //   ['stats', ...]                              the Statistics view
 
@@ -25,6 +28,8 @@ export const queryKeys = {
     /** Prefix of every detail query. */
     details: ['documents', 'detail'] as const,
     detail: (id: string) => ['documents', 'detail', id] as const,
+    /** The original file as text (raw KSeF XML). Never invalidated: the file does not change. */
+    file: (id: string) => ['documents', 'file', id] as const,
   },
 
   failed: {

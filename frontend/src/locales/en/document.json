@@ -45,6 +45,9 @@
     "corrected_many": "{{count}} fields corrected: {{fields}}.",
     "corrected_other": "{{count}} fields corrected: {{fields}}.",
     "notCorrected": "The data was approved without corrections.",
+    "stuckTitle": "Processing is stuck",
+    "stuckBody": "The status “{{status}}” has not changed since {{at}}.",
+    "stuckNext": "Retry to queue the “{{stage}}” stage again. The document keeps its status until the stage finishes.",
     "processingTitle": "The document is being processed",
     "processingBody": "Current status: {{status}}. This view refreshes on its own when the document moves on."
   },
@@ -82,6 +85,7 @@
     "rejected": "Document rejected",
     "retried": "Processing resumed",
     "resumedAt": "The document went back to the “{{stage}}” stage.",
+    "requeued": "The “{{stage}}” stage was queued again.",
     "reclassified": "Document type changed",
     "reclassifiedBody": "The data will be read again for the new type.",
     "failed": "The action could not be completed"
@@ -217,6 +221,8 @@
   },
   "approve": {
     "title": "Approve despite the findings?",
+    "uncertainTitle": "Approve unconfirmed data?",
+    "uncertainNote": "Compare them with the document preview before you approve.",
     "description": "The data will be approved as it was read and go on to export.",
     "correctionsTitle": "Approve with corrections?",
     "correctionsDescription": "The data in the form will be saved as approved and go on to export.",

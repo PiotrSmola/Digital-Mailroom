@@ -8,7 +8,7 @@ import { cn } from '../../components/ui/cn';
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TableScroller } from '../../components/ui/Table';
 import { TONE_TEXT, type Tone } from '../../components/ui/tones';
 import { useEnumLabel } from '../../lib/codes';
-import { formatDateTime, formatDuration, formatTime } from '../../lib/format';
+import { formatDateTime, formatDuration, formatTime, warsawDay } from '../../lib/format';
 import { currentLanguage } from '../../lib/i18n';
 import type { DetailDocument } from './fieldStates';
 import { SectionHeading } from './SectionHeading';
@@ -55,7 +55,9 @@ export function StageHistory({ document }: { document: DetailDocument }) {
   const language = currentLanguage();
   const runs = document.stageRuns;
   const headingId = 'stage-history-heading';
-  const sameDay = (run: Run) => run.startedAt.slice(0, 10) === document.receivedAt.slice(0, 10);
+  // Compared in Europe/Warsaw, the zone the times are shown in: near midnight the UTC date differs.
+  const receivedDay = warsawDay(document.receivedAt);
+  const sameDay = (run: Run) => warsawDay(run.startedAt) === receivedDay;
   const when = (run: Run) => (sameDay(run) ? formatTime(run.startedAt, language) : formatDateTime(run.startedAt, language));
 
   return (

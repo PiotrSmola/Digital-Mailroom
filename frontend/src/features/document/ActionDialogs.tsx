@@ -3,7 +3,7 @@
 // type. Each sends the version the person saw; useDocumentAction handles conflicts.
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowRight, Ban, Check, PencilLine, Tags } from 'lucide-react';
-import { useId } from 'react';
+import { useId, type RefObject } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { DEPARTMENT_OF_TYPE, KNOWN_DOC_TYPES, REJECTION_REASONS, type KnownDocType, type RejectionReason } from '../../api/enums';
 import { isApiError } from '../../api/errors';
 import { isStaleDocumentError } from '../../api/useDocumentAction';
-import type { User } from '../../api/types';
+import type { RuleFieldState, User } from '../../api/types';
 import { Button } from '../../components/ui/Button';
 import { cn } from '../../components/ui/cn';
 import { DialogActions, DialogClose, DialogContent } from '../../components/ui/Dialog';
@@ -20,6 +20,7 @@ import { Notice } from '../../components/ui/Notice';
 import { enumLabel, errorMessage, findingMessage, useEnumLabel } from '../../lib/codes';
 import { currentLanguage } from '../../lib/i18n';
 import type { DetailFindingFragment } from './documentDetail.generated';
+import { FieldStateTag } from './FieldParts';
 import { formatFieldValue, kindOfPath } from './fields';
 import type { FieldChange } from './invoiceModel';
 import { usePathLabel } from './usePathLabel';
@@ -45,6 +46,8 @@ interface ApproveDialogProps {
   validated: boolean;
   /** Rules that hold for the corrected data (when `validated`). */
   passedCount: number;
+  /** The field states `POST /validate` gives for the corrected data (shown at the changed fields). */
+  fieldStates?: readonly RuleFieldState[];
   /** Fields still `uncertain` that the person did not change. */
   uncertainLeft: number;
   /** Whether the document had extracted data (otherwise everything is typed in). */
@@ -52,7 +55,8 @@ interface ApproveDialogProps {
   pending: boolean;
   error: unknown;
   onConfirm: () => void;
-  onCloseAutoFocus?: (event: Event) => void;
+  /** Where focus goes when the dialog closes, when not back to its opener (see `DialogContent`). */
+  returnFocusTo?: RefObject<HTMLElement | null>;
 }
 
 /** Whether a finding points at a changed field (or at a section containing one). */
@@ -62,7 +66,20 @@ function touchedByChanges(finding: DetailFindingFragment, changes: readonly Fiel
   return changes.some((change) => change.path === field || change.path.startsWith(`${field}.`) || change.path.startsWith(`${field}[`));
 }
 
-export function ApproveDialog({ mode, changes, findings, validated, passedCount, uncertainLeft, hasExtracted, pending, error, onConfirm, onCloseAutoFocus }: ApproveDialogProps) {
+export function ApproveDialog({
+  mode,
+  changes,
+  findings,
+  validated,
+  passedCount,
+  fieldStates = [],
+  uncertainLeft,
+  hasExtracted,
+  pending,
+  error,
+  onConfirm,
+  returnFocusTo,
+}: ApproveDialogProps) {
   const { t } = useTranslation('document');
   const pathLabel = usePathLabel();
   const language = currentLanguage();
@@ -72,13 +89,16 @@ export function ApproveDialog({ mode, changes, findings, validated, passedCount,
   const show = (path: string, value: unknown) => formatFieldValue(kindOfPath(path), value, language, labels) ?? t('form.empty');
   const message = dialogError(error);
   const corrections = mode === 'corrections';
+  // A plain approval with no failed rule asks only because fields are still unconfirmed.
+  const onlyUncertain = !corrections && findings.length === 0;
+  const stateOf = new Map(fieldStates.map((entry) => [entry.path, entry.state]));
 
   return (
     <DialogContent
-      title={corrections ? t('approve.correctionsTitle') : t('approve.title')}
+      title={corrections ? t('approve.correctionsTitle') : onlyUncertain ? t('approve.uncertainTitle') : t('approve.title')}
       description={corrections ? t('approve.correctionsDescription') : t('approve.description')}
       className="max-w-xl"
-      onCloseAutoFocus={onCloseAutoFocus}
+      returnFocusTo={returnFocusTo}
     >
       <div className="mt-5 flex flex-col gap-5">
         {corrections && hasExtracted ? (
@@ -88,17 +108,24 @@ export function ApproveDialog({ mode, changes, findings, validated, passedCount,
                 {t('approve.changes', { count: changes.length })}
               </h3>
               <ul className="flex max-h-60 flex-col divide-y divide-border overflow-y-auto rounded-md border border-border">
-                {changes.map((change) => (
-                  <li key={change.path} className="flex flex-col gap-0.5 px-3 py-2 text-sm">
-                    <span className="font-medium text-fg">{pathLabel(change.path)}</span>
-                    <span className="flex flex-wrap items-center gap-x-2 text-fg-muted">
-                      <span className="break-all">{show(change.path, change.before)}</span>
-                      <ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="sr-only">{t('approve.changedTo')}</span>
-                      <span className="font-medium break-all text-fg">{show(change.path, change.after)}</span>
-                    </span>
-                  </li>
-                ))}
+                {changes.map((change) => {
+                  const state = stateOf.get(change.path);
+                  return (
+                    <li key={change.path} className="flex flex-col gap-0.5 px-3 py-2 text-sm">
+                      <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+                        <span className="font-medium text-fg">{pathLabel(change.path)}</span>
+                        {/* What the rules say about the new value (from the check of the corrected data). */}
+                        {state ? <FieldStateTag state={state} /> : null}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-x-2 text-fg-muted">
+                        <span className="break-all">{show(change.path, change.before)}</span>
+                        <ArrowRight aria-hidden="true" className="size-3.5 shrink-0" />
+                        <span className="sr-only">{t('approve.changedTo')}</span>
+                        <span className="font-medium break-all text-fg">{show(change.path, change.after)}</span>
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ) : (
@@ -140,7 +167,15 @@ export function ApproveDialog({ mode, changes, findings, validated, passedCount,
           </section>
         ) : null}
 
-        {uncertainLeft > 0 ? <p className="text-sm text-fg-muted">{t('approve.uncertainLeft', { count: uncertainLeft })}</p> : null}
+        {uncertainLeft > 0 ? (
+          onlyUncertain ? (
+            <Notice tone="warning">
+              {t('approve.uncertainLeft', { count: uncertainLeft })} {t('approve.uncertainNote')}
+            </Notice>
+          ) : (
+            <p className="text-sm text-fg-muted">{t('approve.uncertainLeft', { count: uncertainLeft })}</p>
+          )
+        ) : null}
 
         <div role="alert" className="empty:hidden">
           {message ? <Notice tone="danger">{message}</Notice> : null}
@@ -180,10 +215,10 @@ interface RejectDialogProps {
   pending: boolean;
   error: unknown;
   onConfirm: (reason: RejectionReason, note: string | undefined) => void;
-  onCloseAutoFocus?: (event: Event) => void;
+  returnFocusTo?: RefObject<HTMLElement | null>;
 }
 
-export function RejectDialog({ pending, error, onConfirm, onCloseAutoFocus }: RejectDialogProps) {
+export function RejectDialog({ pending, error, onConfirm, returnFocusTo }: RejectDialogProps) {
   const { t } = useTranslation('document');
   const label = useEnumLabel();
   const {
@@ -198,7 +233,7 @@ export function RejectDialog({ pending, error, onConfirm, onCloseAutoFocus }: Re
   const fieldMessage = (key: string | undefined) => (key ? t(key as RejectKey, { max: NOTE_MAX }) : undefined);
 
   return (
-    <DialogContent title={t('reject.title')} description={t('reject.description')} onCloseAutoFocus={onCloseAutoFocus}>
+    <DialogContent title={t('reject.title')} description={t('reject.description')} returnFocusTo={returnFocusTo}>
       <form
         noValidate
         className="mt-5 flex flex-col gap-4"
@@ -249,7 +284,7 @@ interface ReclassifyDialogProps {
   pending: boolean;
   error: unknown;
   onConfirm: (docType: KnownDocType) => void;
-  onCloseAutoFocus?: (event: Event) => void;
+  returnFocusTo?: RefObject<HTMLElement | null>;
 }
 
 const reclassifySchema = z.object({
@@ -259,7 +294,7 @@ const reclassifySchema = z.object({
 type ReclassifyInput = z.input<typeof reclassifySchema>;
 type ReclassifyValues = z.output<typeof reclassifySchema>;
 
-export function ReclassifyDialog({ current, user, pending, error, onConfirm, onCloseAutoFocus }: ReclassifyDialogProps) {
+export function ReclassifyDialog({ current, user, pending, error, onConfirm, returnFocusTo }: ReclassifyDialogProps) {
   const { t } = useTranslation('document');
   const label = useEnumLabel();
   const legendId = useId();
@@ -275,7 +310,7 @@ export function ReclassifyDialog({ current, user, pending, error, onConfirm, onC
   const message = dialogError(error);
 
   return (
-    <DialogContent title={t('reclassify.title')} description={t('reclassify.description')} onCloseAutoFocus={onCloseAutoFocus}>
+    <DialogContent title={t('reclassify.title')} description={t('reclassify.description')} returnFocusTo={returnFocusTo}>
       <form
         noValidate
         className="mt-5 flex flex-col gap-4"

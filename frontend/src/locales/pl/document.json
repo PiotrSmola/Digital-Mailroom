@@ -45,6 +45,9 @@
     "corrected_many": "Poprawiono {{count}} pól: {{fields}}.",
     "corrected_other": "Poprawiono {{count}} pola: {{fields}}.",
     "notCorrected": "Dane zatwierdzono bez poprawek.",
+    "stuckTitle": "Przetwarzanie stoi w miejscu",
+    "stuckBody": "Status „{{status}}” nie zmienił się od {{at}}.",
+    "stuckNext": "Ponów, aby zlecić etap „{{stage}}” jeszcze raz. Status dokumentu się nie zmieni, dopóki etap się nie zakończy.",
     "processingTitle": "Dokument jest w trakcie przetwarzania",
     "processingBody": "Obecny status: {{status}}. Widok odświeży się sam, gdy dokument przejdzie dalej."
   },
@@ -82,6 +85,7 @@
     "rejected": "Odrzucono dokument",
     "retried": "Wznowiono przetwarzanie",
     "resumedAt": "Dokument wrócił do etapu „{{stage}}”.",
+    "requeued": "Etap „{{stage}}” zlecono jeszcze raz.",
     "reclassified": "Zmieniono typ dokumentu",
     "reclassifiedBody": "Dane zostaną odczytane ponownie, zgodnie z nowym typem.",
     "failed": "Nie udało się wykonać operacji"
@@ -217,6 +221,8 @@
   },
   "approve": {
     "title": "Zatwierdzić mimo uwag?",
+    "uncertainTitle": "Zatwierdzić niepotwierdzone dane?",
+    "uncertainNote": "Porównaj je z podglądem dokumentu, zanim zatwierdzisz.",
     "description": "Dane zostaną zatwierdzone tak, jak je odczytano, i przejdą do eksportu.",
     "correctionsTitle": "Zatwierdzić z poprawkami?",
     "correctionsDescription": "Dane z formularza zostaną zapisane jako zatwierdzone i przejdą do eksportu.",

@@ -1,10 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { markDocumentRemoved } from '../../api/liveUpdates';
 import { queryKeys } from '../../api/queryKeys';
-import { ACCOUNTING_REVIEWER, findPageHeading, renderApp } from '../../test/render';
+import { ACCOUNTING_REVIEWER, ADMIN, findPageHeading, renderApp } from '../../test/render';
 import { mockDb, server } from '../../test/server';
 
 const IDS = {
@@ -15,7 +15,30 @@ const IDS = {
   failedScan: '7b929e10-06ee-5210-a735-6bea687998e3',
   correctionXml: 'bfeb2176-de27-5eb3-bef3-dfc9f02c68aa',
   unknown: 'd8af4877-7fed-5590-bc22-8229935d8a32',
+  extractedXml: 'b8443dbf-8dfc-5252-ae74-b357d30d5f00',
+  classifiedScan: '7b504792-f0a2-5bbd-a6e1-ceee14789cea',
 };
+
+function record(id: string) {
+  const found = mockDb.find(id);
+  if (!found) throw new Error(`no fixture ${id}`);
+  return found;
+}
+
+/** The bodies the panel sends to `POST /api/documents/{id}/<action>` during the test. */
+function captureBodies(action: string): unknown[] {
+  const bodies: unknown[] = [];
+  const listener = ({ request }: { request: Request }) => {
+    if (new RegExp(`/api/documents/[^/]+/${action}$`).test(request.url)) {
+      void request.clone().json().then((body: unknown) => bodies.push(body));
+    }
+  };
+  server.events.on('request:start', listener);
+  onTestFinished(() => {
+    server.events.removeListener('request:start', listener);
+  });
+  return bodies;
+}
 
 let wideLayout: { mockRestore: () => void } | undefined;
 
@@ -122,12 +145,56 @@ describe('DocumentPage', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('approves as read without a confirmation when no rule failed', async () => {
+  it('asks before approving fields that are still unconfirmed, and says how many', async () => {
+    const uncertain = record(IDS.uncertainPdf).fieldStates.filter((entry) => entry.state === 'uncertain').length;
+    expect(uncertain).toBeGreaterThan(20);
+    const { user } = renderApp(`/documents/${IDS.uncertainPdf}`);
+    await findPageHeading('invoice-pdf-0000.pdf');
+    await user.click(screen.getByRole('button', { name: 'Zatwierdź' }));
+
+    // No rule failed, so the question is only about the unconfirmed fields.
+    const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić niepotwierdzone dane?' });
+    expect(within(dialog).getByText(new RegExp(`^${String(uncertain)} (pól|pola) odczytan.+ niepotwierdzon`))).toBeInTheDocument();
+    expect(record(IDS.uncertainPdf).status).toBe('NEEDS_REVIEW');
+    await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź' }));
+    expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();
+    expect(record(IDS.uncertainPdf).review?.correctedFields).toEqual([]);
+  });
+
+  it('approves at once, without a question, when the checks confirmed every field', async () => {
+    for (const entry of record(IDS.uncertainPdf).fieldStates) entry.state = 'confirmed';
     const { user } = renderApp(`/documents/${IDS.uncertainPdf}`);
     await findPageHeading('invoice-pdf-0000.pdf');
     await user.click(screen.getByRole('button', { name: 'Zatwierdź' }));
     expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();
-    expect(mockDb.find(IDS.uncertainPdf)?.review?.correctedFields).toEqual([]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(record(IDS.uncertainPdf).status).toBe('APPROVED');
+  });
+
+  it('approves a document of a type without a data schema with no data at all', async () => {
+    // A customer e-mail (no data schema until stage 6): only the version is sent.
+    const unknown = record(IDS.unknown);
+    mockDb.reclassify(ADMIN, IDS.unknown, { version: unknown.version, docType: 'customer_email' });
+    mockDb.settle();
+    expect(record(IDS.unknown)).toMatchObject({ status: 'NEEDS_REVIEW', docType: 'customer_email' });
+    const bodies = captureBodies('approve');
+
+    const { user } = renderApp(`/documents/${IDS.unknown}`);
+    await findPageHeading('zdjecie-dokumentu.jpg');
+    await user.click(screen.getByRole('tab', { name: /Dane/ }));
+    expect(screen.getByText(/Dla tego typu dokumentu panel nie pokazuje jeszcze danych/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Popraw i zatwierdź' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Zatwierdź' }));
+    // The finding "no data reading for this type" is a reason to ask.
+    const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić mimo uwag?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź mimo uwag' }));
+    expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(bodies).toHaveLength(1);
+    });
+    expect(bodies[0]).toEqual({ version: record(IDS.unknown).version - 1 });
+    expect(record(IDS.unknown)).toMatchObject({ status: 'APPROVED', final: null });
   });
 
   it('lets a person type in an invoice nothing was read from', async () => {
@@ -244,7 +311,12 @@ describe('DocumentPage', () => {
     const { user } = renderApp(`/documents/${IDS.uncertainPdf}`);
     await findPageHeading('invoice-pdf-0000.pdf');
     await user.click(screen.getByRole('button', { name: 'Zatwierdź' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić niepotwierdzone dane?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź' }));
     expect((await screen.findAllByText(/Dokument zmienił się w międzyczasie/)).length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 
   it('maps field problems the server reports onto the form', async () => {
@@ -281,5 +353,222 @@ describe('DocumentPage', () => {
     markDocumentRemoved(IDS.uncertainPdf);
     renderApp(`/documents/${IDS.uncertainPdf}`, { user: ACCOUNTING_REVIEWER });
     expect(await findPageHeading('Dokument nie jest już dostępny')).toBeInTheDocument();
+  });
+});
+
+describe('DocumentPage: stuck documents', () => {
+  it.each([
+    ['EXTRACTED KSeF XML', IDS.extractedXml, 'invoice-ksef_xml-0002.xml', 'Dane odczytane', 'Kontrola reguł'],
+    ['CLASSIFIED scan', IDS.classifiedScan, 'invoice-image-0000-scan.jpg', 'Typ rozpoznany', 'Odczyt danych'],
+  ])('tells an admin that the %s is stuck and queues its stage again', async (_name, id, filename, status, stage) => {
+    // The fixtures are untouched since 23 Nov before 11:00 UTC: at 11:30 they count as stuck.
+    const originalNow = mockDb.options.now;
+    mockDb.options.now = () => new Date('2026-11-23T11:30:00Z');
+    onTestFinished(() => {
+      mockDb.options.now = originalNow;
+    });
+    const before = record(id);
+    const { status: statusBefore, version: versionBefore } = before;
+    const { user } = renderApp(`/documents/${id}`, { user: ADMIN });
+    await findPageHeading(filename);
+
+    expect(screen.getByText('Przetwarzanie stoi w miejscu')).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`^Status „${status}” nie zmienił się od 23 lis 2026`))).toBeInTheDocument();
+    expect(
+      screen.getByText(`Ponów, aby zlecić etap „${stage}” jeszcze raz. Status dokumentu się nie zmieni, dopóki etap się nie zakończy.`),
+    ).toBeInTheDocument();
+    // Not the plain "being processed" notice.
+    expect(screen.queryByText('Dokument jest w trakcie przetwarzania')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Ponów' }));
+    expect(await screen.findByText('Wznowiono przetwarzanie')).toBeInTheDocument();
+    expect(screen.getByText(`Etap „${stage}” zlecono jeszcze raz.`)).toBeInTheDocument();
+    // Same status, a new version: the stage was queued again, nothing was resumed.
+    expect(record(id)).toMatchObject({ status: statusBefore, version: versionBefore + 1 });
+  });
+
+  it('shows a reviewer only that the document is being processed', async () => {
+    renderApp(`/documents/${IDS.extractedXml}`, { user: ACCOUNTING_REVIEWER });
+    await findPageHeading('invoice-ksef_xml-0002.xml');
+    expect(screen.getByText('Dokument jest w trakcie przetwarzania')).toBeInTheDocument();
+    expect(screen.queryByText('Przetwarzanie stoi w miejscu')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ponów' })).not.toBeInTheDocument();
+  });
+});
+
+describe('DocumentPage: field states and findings at their fields', () => {
+  it('shows the state the check gives each changed field in the approval dialog', async () => {
+    const { user } = renderApp(`/documents/${IDS.ruleFailedPdf}`);
+    await findPageHeading('invoice-pdf-0002.pdf');
+    await user.click(screen.getByRole('tab', { name: /Dane/ }));
+    const gross = screen.getByLabelText('Razem brutto');
+    const changeOf = (dialog: HTMLElement, label: string) => {
+      const item = within(dialog).getByText(label).closest('li');
+      if (!item) throw new Error(`no change for ${label}`);
+      return item;
+    };
+
+    // The right total: the check confirms the new value.
+    await user.clear(gross);
+    await user.type(gross, '3221,25');
+    await user.click(screen.getByRole('button', { name: 'Popraw i zatwierdź' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
+    expect(within(changeOf(dialog, 'Razem brutto')).getByText('Potwierdzone')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Anuluj' }));
+
+    // A wrong one: the rule still fails for it.
+    await user.clear(gross);
+    await user.type(gross, '3300,00');
+    await user.click(screen.getByRole('button', { name: 'Popraw i zatwierdź' }));
+    dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
+    expect(within(changeOf(dialog, 'Razem brutto')).getByText('Niezgodne z regułą')).toBeInTheDocument();
+    expect(within(changeOf(dialog, 'Razem brutto')).queryByText('Potwierdzone')).not.toBeInTheDocument();
+  });
+
+  it('puts a finding about an absent value at its empty field, and "go to field" lands there', async () => {
+    // `bank_account`/`missing` points at a null leaf, which has no field-state row.
+    const document = record(IDS.ruleFailedPdf);
+    if (!document.extracted) throw new Error('no data');
+    document.extracted.payment.bankAccount = null;
+    document.fieldStates = document.fieldStates.filter((entry) => entry.path !== 'payment.bankAccount');
+    document.findings = [
+      ...document.findings.filter((finding) => finding.code !== 'bank_account'),
+      { code: 'bank_account', kind: 'missing', field: 'payment.bankAccount', passed: false, params: {}, stage: 'validate' },
+    ];
+    const { user } = renderApp(`/documents/${IDS.ruleFailedPdf}`);
+    await findPageHeading('invoice-pdf-0002.pdf');
+    await user.click(screen.getByRole('tab', { name: 'Dane, 2 uwagi' }));
+
+    const account = screen.getByLabelText(/^Numer rachunku/);
+    expect(account).toHaveValue('');
+    expect(account).toHaveAccessibleDescription(/Brak numeru rachunku do przelewu\./);
+    // There is no state to show for a value that is not there.
+    expect(account).not.toHaveAccessibleDescription(/Potwierdzone|Niepotwierdzone|Niezgodne z regułą/);
+
+    const summary = screen.getByRole('heading', { name: 'Wynik sprawdzenia' }).closest('section');
+    if (!summary) throw new Error('no summary');
+    await user.click(within(summary).getByRole('button', { name: 'Przejdź do pola: Numer rachunku' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^Numer rachunku/)).toHaveFocus();
+    });
+  });
+
+  it('puts a finding about an absent value at its field in the read-only view too', async () => {
+    useWideLayout();
+    const document = record(IDS.approvedCorrected);
+    if (!document.final) throw new Error('no data');
+    document.final.payment.paymentDate = null;
+    document.final.payment.paid = true;
+    document.finalFieldStates = document.finalFieldStates.filter((entry) => entry.path !== 'payment.paymentDate');
+    document.finalFindings = [
+      ...document.finalFindings.filter((finding) => finding.code !== 'payment'),
+      { code: 'payment', kind: 'paid_without_date', field: 'payment.paymentDate', passed: false, params: {}, stage: 'validate' },
+    ];
+    renderApp(`/documents/${IDS.approvedCorrected}`);
+    await findPageHeading(/\.pdf$/);
+
+    const term = screen.getAllByText('Data zapłaty').find((element) => element.closest('dt'));
+    const value = term?.closest('div')?.querySelector('dd > span');
+    if (!(value instanceof HTMLElement)) throw new Error('no value for the payment date');
+    expect(value).toHaveTextContent('brak');
+    expect(value).toHaveAccessibleDescription('Faktura jest oznaczona jako zapłacona, ale nie ma daty zapłaty.');
+  });
+
+  it('says what a confirmed state rests on: a passed check, the document text', async () => {
+    const document = record(IDS.ruleFailedPdf);
+    const number = document.fieldStates.find((entry) => entry.path === 'number');
+    if (!number) throw new Error('no state for number');
+    Object.assign(number, { state: 'confirmed', basis: 'source_text', start: 120, end: 131, rule: null });
+    const { user } = renderApp(`/documents/${IDS.ruleFailedPdf}`);
+    await findPageHeading('invoice-pdf-0002.pdf');
+    await user.click(screen.getByRole('tab', { name: /Dane/ }));
+
+    // The NIPs are confirmed by their checksum rules (fixture: basis `rule`).
+    expect(screen.getAllByLabelText('NIP')[0]).toHaveAccessibleDescription(
+      /^Potwierdzone\. Wartość potwierdzona przez kontrolę „NIP sprzedawcy”\./,
+    );
+    expect(screen.getByLabelText('Numer faktury')).toHaveAccessibleDescription(/^Potwierdzone\. Wartość znaleziona w treści dokumentu\./);
+    // An unconfirmed field has nothing to rest on.
+    expect(screen.getByLabelText(/^Data sprzedaży/)).toHaveAccessibleDescription(/^Niepotwierdzone$/);
+    // The same sentence is the hint of the tag for a pointer.
+    const tag = screen.getAllByText('Potwierdzone')[0]?.closest('[title]');
+    expect(tag).toHaveAttribute('title', expect.stringMatching(/^Wartość/));
+  });
+
+  it('shows the state of the currency, which cannot be edited', async () => {
+    const { user } = renderApp(`/documents/${IDS.uncertainPdf}`);
+    await findPageHeading('invoice-pdf-0000.pdf');
+    await user.click(screen.getByRole('tab', { name: /Dane/ }));
+    const currency = screen.getByLabelText('Waluta');
+    expect(currency).toHaveTextContent('PLN');
+    expect(currency.tagName).toBe('OUTPUT');
+    expect(currency).toHaveAccessibleDescription(/^Niepotwierdzone/);
+  });
+});
+
+describe('DocumentPage: decisions', () => {
+  it('counts on the data tab the findings of what the tab shows: the approved data', async () => {
+    // Fixture 05: extraction failed a rule, the corrected data passed every check.
+    renderApp(`/documents/${IDS.approvedCorrected}`);
+    await findPageHeading(/\.pdf$/);
+    expect(screen.getByRole('tab', { name: 'Dane' })).toBeInTheDocument();
+  });
+
+  it('does not say the edits were lost after the person rejected the document themselves', async () => {
+    const { user } = renderApp(`/documents/${IDS.ruleFailedPdf}`);
+    await findPageHeading('invoice-pdf-0002.pdf');
+    await user.click(screen.getByRole('tab', { name: /Dane/ }));
+    await user.clear(screen.getByLabelText('Razem brutto'));
+    await user.type(screen.getByLabelText('Razem brutto'), '3221.25');
+
+    await user.click(screen.getByRole('button', { name: 'Odrzuć' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Odrzucić dokument?' });
+    await user.selectOptions(within(dialog).getByLabelText('Powód'), 'duplicate');
+    await user.click(within(dialog).getByRole('button', { name: 'Odrzuć dokument' }));
+    expect(await screen.findByText('Odrzucono dokument')).toBeInTheDocument();
+    expect(await screen.findByText('Odrzucony: Duplikat')).toBeInTheDocument();
+    expect(screen.queryByText('Dokumentu nie można już poprawiać')).not.toBeInTheDocument();
+  });
+
+  it('opens no approval dialog when the check says the document can no longer be approved', async () => {
+    server.use(
+      http.post(
+        '*/api/documents/:id/validate',
+        () => HttpResponse.json({ code: 'document_not_reviewable', details: { status: 'APPROVED' } }, { status: 409 }),
+        { once: true },
+      ),
+    );
+    const { user } = renderApp(`/documents/${IDS.ruleFailedPdf}`);
+    await findPageHeading('invoice-pdf-0002.pdf');
+    await user.click(screen.getByRole('tab', { name: /Dane/ }));
+    await user.clear(screen.getByLabelText('Razem brutto'));
+    await user.type(screen.getByLabelText('Razem brutto'), '3221.25');
+    await user.click(screen.getByRole('button', { name: 'Popraw i zatwierdź' }));
+
+    expect((await screen.findAllByText('Dokument zmienił się w międzyczasie')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // The typed correction is still there.
+    expect(screen.getByLabelText('Razem brutto')).toHaveValue('3221.25');
+  });
+
+  it('rejects with the version the person saw when the dialog opened', async () => {
+    const { user, queryClient } = renderApp(`/documents/${IDS.unknown}`);
+    await findPageHeading('zdjecie-dokumentu.jpg');
+    await user.click(screen.getByRole('button', { name: 'Odrzuć' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Odrzucić dokument?' });
+
+    // Behind the dialog the document changes and the view refetches it.
+    const newer = record(IDS.unknown).version + 1;
+    record(IDS.unknown).version = newer;
+    await queryClient.invalidateQueries({ queryKey: queryKeys.documents.detail(IDS.unknown) });
+    await waitFor(() => {
+      expect(within(screen.getByLabelText('Informacje o dokumencie')).getByText(String(newer))).toBeInTheDocument();
+    });
+
+    await user.selectOptions(within(dialog).getByLabelText('Powód'), 'duplicate');
+    await user.click(within(dialog).getByRole('button', { name: 'Odrzuć dokument' }));
+    // The change is caught as a conflict instead of being rejected unseen.
+    expect((await screen.findAllByText('Dokument zmienił się w międzyczasie')).length).toBeGreaterThan(0);
+    expect(record(IDS.unknown).status).toBe('NEEDS_REVIEW');
   });
 });

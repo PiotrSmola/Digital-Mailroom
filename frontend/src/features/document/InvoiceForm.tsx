@@ -406,10 +406,14 @@ export function InvoiceForm({ index, extracted }: InvoiceFormProps) {
           {INVOICE_FIELDS.map((spec) => (
             <FormFieldControl key={spec.key} {...context} spec={spec} name={spec.key} path={spec.key} />
           ))}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-fg">{t('fields.currency')}</span>
-            <span className="flex min-h-11 items-center text-fg">PLN</span>
-          </div>
+          {/* Fixed by the contract (PLN only), so not editable; its state still shows how it was read. */}
+          <InvoiceField label={t('fields.currency')} info={index.field('currency')} required>
+            {({ id, 'aria-describedby': describedBy }) => (
+              <output id={id} aria-describedby={describedBy} className="flex min-h-11 items-center text-fg">
+                PLN
+              </output>
+            )}
+          </InvoiceField>
         </div>
       </Section>
 

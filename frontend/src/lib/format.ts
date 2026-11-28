@@ -109,6 +109,16 @@ export function formatDateTime(value: string, language: Language): string {
   }).format(date);
 }
 
+/**
+ * The calendar day of an instant in Europe/Warsaw (`YYYY-MM-DD`), for "same day as"
+ * comparisons that must agree with what formatDateTime shows (not the UTC date).
+ */
+export function warsawDay(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
 /** Only the time of an instant (Europe/Warsaw), e.g. for today's entries. */
 export function formatTime(value: string, language: Language): string {
   const date = new Date(value);

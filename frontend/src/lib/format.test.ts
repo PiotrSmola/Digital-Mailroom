@@ -8,6 +8,7 @@ import {
   formatDecimal,
   formatDuration,
   formatRatio,
+  warsawDay,
 } from './format';
 
 // Intl separates groups with a no-break space (U+00A0) or a narrow one (U+202F) in Polish.
@@ -54,6 +55,13 @@ describe('dates and times', () => {
   it('shows instants in Europe/Warsaw', () => {
     // 23:30 UTC on 30 Nov is already 1 Dec in Warsaw (UTC+1).
     expect(normalise(formatDateTime('2026-11-30T23:30:00.000Z', 'pl'))).toBe('1 gru 2026, 00:30');
+  });
+
+  it('gives the Warsaw calendar day of an instant', () => {
+    expect(warsawDay('2026-11-30T23:30:00.000Z')).toBe('2026-12-01');
+    expect(warsawDay('2026-11-30T22:59:59.000Z')).toBe('2026-11-30');
+    // Summer time (UTC+2).
+    expect(warsawDay('2026-06-30T22:30:00.000Z')).toBe('2026-07-01');
   });
 
   it('returns invalid input unchanged', () => {

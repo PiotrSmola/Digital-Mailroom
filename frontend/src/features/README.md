@@ -155,7 +155,16 @@ action.mutate({ action: 'approve', id, request: { version: document.version } })
   field states of the answer. Approval is allowed anyway. Approving the same `data` stores
   exactly that answer as `Document.finalFindings` / `finalFieldStates`: select them to show
   an approved document's checks (empty when `final` equals `extracted`). A
-  `422 invalid_document_data` from validate carries field errors like approve does.
+  `422 invalid_document_data` from validate carries field errors like approve does; a
+  stale answer (`409 document_not_reviewable`, `document_type_required`, ...) goes
+  through `reportStaleDocument` (refetch and a notification) instead of opening the dialog.
+- A plain "approve" asks first while a rule failed **or fields are still `uncertain`**, and
+  goes straight through only when the checks confirmed everything.
+- Field states and findings: a finding's `field` may point at an absent optional value
+  (`payment.bankAccount` with `bank_account`/`missing`), which has no field-state row:
+  show it at that field anyway (`FindingIndex.field` gives `state: null` with the
+  findings). Since contract 1.2 a state says what it rests on (`basis` `xml` /
+  `source_text` / `rule`, `start`/`end`, `rule`); select those fields with `path` and `state`.
 
 ### Preview of the original file
 
@@ -165,6 +174,8 @@ action.mutate({ action: 'approve', id, request: { version: document.version } })
   (`api/documents.ts`, inside a query) and render the text in a `<pre>` (wrapping,
   scrollable), with a download link to `file.downloadUrl`. E-mails: a download link only.
 - Files are cached `private, no-cache` with an ETag: the browser revalidates by itself.
+  Keep the text under `queryKeys.documents.file(id)`, outside `detail(id)`: live events
+  refetch the detail prefix, and the file never changes.
 
 ### 5. States
 

@@ -39,6 +39,10 @@ query DocumentDetail($id: ID!) {
     fieldStates {
       path
       state
+      basis
+      start
+      end
+      rule
       findings {
         ...DetailFinding
       }
@@ -49,6 +53,10 @@ query DocumentDetail($id: ID!) {
     finalFieldStates {
       path
       state
+      basis
+      start
+      end
+      rule
       findings {
         ...DetailFinding
       }

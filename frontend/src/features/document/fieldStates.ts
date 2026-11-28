@@ -1,19 +1,31 @@
 // Where each finding and field state is shown: at a leaf field (`totalGross`), at a section
 // or row (`lines`, `rateTotals[1]`), or for the whole document (no field). See
 // docs/api/README.md, "Findings and field states".
-import type { FieldState } from '../../api/enums';
+import type { FieldState, FieldStateBasis, FindingCode } from '../../api/enums';
 import type { DetailFindingFragment, DocumentDetailQuery } from './documentDetail.generated';
 
 export type DetailDocument = NonNullable<DocumentDetailQuery['document']>;
 
 export interface FieldInfo {
-  state: FieldState;
+  /**
+   * The state of the value; null when the leaf has no state row (an absent optional
+   * value: the contract gives those none) but a failed finding points at it, e.g.
+   * `bank_account`/`missing` at `payment.bankAccount`.
+   */
+  state: FieldState | null;
   /** Failed findings pointing at this exact path. */
   findings: DetailFindingFragment[];
+  /** What the state rests on (contract 1.2): XML, the source text or a rule. */
+  basis: FieldStateBasis | null;
+  /** With basis `rule`: the rule that vouched for (or failed) the value. */
+  rule: FindingCode | null;
 }
 
 export interface FindingIndex {
-  /** State of each leaf path (`lines[0].netValue`). */
+  /**
+   * What is known about a leaf path (`lines[0].netValue`): its state with the failed
+   * findings at it, or only the findings when the value is absent. Undefined when neither.
+   */
   field: (path: string) => FieldInfo | undefined;
   /** Failed findings whose `field` is exactly `path` (leaves and containers alike). */
   at: (path: string) => DetailFindingFragment[];
@@ -40,8 +52,9 @@ export function indexFindings(document: Pick<DetailDocument, 'findings' | 'field
   return {
     field: (path) => {
       const entry = states.get(path);
-      if (!entry) return undefined;
-      return { state: entry.state, findings: byField.get(path) ?? entry.findings };
+      const findings = byField.get(path);
+      if (!entry) return findings ? { state: null, findings, basis: null, rule: null } : undefined;
+      return { state: entry.state, findings: findings ?? entry.findings, basis: entry.basis ?? null, rule: entry.rule ?? null };
     },
     at: (path) => byField.get(path) ?? [],
     document: failed.filter((finding) => !finding.field),

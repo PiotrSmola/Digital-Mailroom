@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { PROCESSING_STATUSES } from '../../api/enums';
+import { PROCESSING_STATUSES, type DocumentStatus, type Stage } from '../../api/enums';
 import { StatusBadge } from '../../components/ui/Badge';
 import { cn } from '../../components/ui/cn';
 import { Notice } from '../../components/ui/Notice';
@@ -31,9 +31,9 @@ export function DocumentFacts({ document }: { document: DetailDocument }) {
       aria-label={t('meta.label')}
       className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-lg border border-border bg-surface px-4 py-3 sm:grid-cols-3 xl:flex xl:flex-wrap xl:gap-x-8"
     >
-      {/* The status gets the whole row on a phone, so a long name is not cut. */}
-      <Fact term={t('meta.status')} className="max-sm:col-span-2">
-        <StatusBadge status={document.status} />
+      <Fact term={t('meta.status')}>
+        {/* `wrap`: a long translated status is never cut off in its column. */}
+        <StatusBadge status={document.status} wrap />
       </Fact>
       <Fact term={t('meta.type')}>
         {document.docType ? label('DocType', document.docType) : <span className="text-fg-muted">{t('meta.notClassified')}</span>}
@@ -53,6 +53,19 @@ export function DocumentFacts({ document }: { document: DetailDocument }) {
       </Fact>
     </dl>
   );
+}
+
+/** The stage that takes a processing status as its input: what a stuck retry queues again. */
+const STAGE_OF_PROCESSING_STATUS: Partial<Record<DocumentStatus, Stage>> = {
+  RECEIVED: 'text',
+  TEXT_READY: 'classify',
+  CLASSIFIED: 'extract',
+  EXTRACTED: 'validate',
+};
+
+/** Whether `retry` on this document queues its stage again (stuck) rather than resuming a failure. */
+export function isStuckRetry(document: Pick<DetailDocument, 'status' | 'availableActions'>): boolean {
+  return (PROCESSING_STATUSES as readonly string[]).includes(document.status) && document.availableActions.includes('retry');
 }
 
 /** Where the document stands, when that is not "waiting for review". */
@@ -118,6 +131,21 @@ export function DocumentStatusNotice({ document }: { document: DetailDocument })
               })
             : t('status.notCorrected')}
         </p>
+      </Notice>
+    );
+  }
+  if (isStuckRetry(document)) {
+    // Only an admin gets `retry` here: the status has not changed for over 15 minutes.
+    const stage = STAGE_OF_PROCESSING_STATUS[status];
+    return (
+      <Notice tone="warning" title={t('status.stuckTitle')}>
+        <p>
+          {t('status.stuckBody', {
+            status: label('DocumentStatus', status),
+            at: formatDateTime(document.updatedAt, language),
+          })}
+        </p>
+        {stage ? <p className="mt-1">{t('status.stuckNext', { stage: label('Stage', stage) })}</p> : null}
       </Notice>
     );
   }
