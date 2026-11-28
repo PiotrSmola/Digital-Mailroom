@@ -28,7 +28,7 @@ invoice data; findings and field states come from the backend's validate-stage f
 | `03-ksef-0002-extracted` | EXTRACTED | KSeF XML waiting for validation (`extracted` set, no findings yet); untouched for over an hour, so stuck: `retry` for the admin |
 | `04-pdf-0000-needs-review-uncertain` | NEEDS_REVIEW | PDF, every rule passes, but fields are `uncertain` (no grounding before stage 3); only NIPs and the bank account `confirmed` |
 | `05-pdf-0001-approved-corrected` | APPROVED | PDF; the model read the due date day/month swapped (`due_date` rule failed), the reviewer corrected it (`review.correctedFields`); the rules re-ran on the corrected data and all passed (`finalFindings`, `finalFieldStates` all `confirmed`) |
-| `06-pdf-0002-needs-review-rule-failed` | NEEDS_REVIEW | PDF; gross total misread (`totals`/`gross_mismatch`, `totalGross` `rule_failed`) plus uncertain fields |
+| `06-pdf-0002-needs-review-rule-failed` | NEEDS_REVIEW | PDF; gross total misread (`totals`/`gross_mismatch`, `totalGross` `rule_failed`) plus uncertain fields; the invoice number is found in the text layer (`confirmed`, basis `source_text` with offsets 8..17) |
 | `07-scan-0000-classified` | CLASSIFIED | scan classified by a model, extraction queued an hour ago and never ran: stuck, `retry` for the admin |
 | `08-phone-0001-failed-classify` | FAILED | phone photo; the model server never answered: 3 retries (5 s, 30 s, 120 s), then failed; no department (admin only) |
 | `09-scan-0002-failed-extract` | FAILED | scan; extraction timed out, then the model server went away; accounting |
@@ -77,7 +77,12 @@ fields (enums, nullability, scalars, and no missing or extra keys), validates RE
 WebSocket fixtures against their OpenAPI schemas, validates every fixture invoice as a
 REST `InvoiceInput`, and checks invariants a schema cannot express (failure iff FAILED,
 review vs status, durations, field-state findings, summary, actions per status, final
-findings only for approved data with one field state per leaf).
+findings only for approved data with one field state per leaf), and the grounding
+evidence of every field state (contract 1.2): offsets only with `source_text`, `rule`
+exactly with basis `rule` (a rule that passed for a `confirmed` leaf, one of its own
+findings for a `rule_failed` one), `xml` only for KSeF XML, no basis for `uncertain` and
+`model_judgement`, and none for a `confirmed` leaf of corrected data. GraphQL
+`FieldStateEntry` and REST `RuleFieldState` must have the same fields and nullability.
 
 ## Regenerating
 
