@@ -575,6 +575,13 @@ runs = [
 ]
 findings, states, ok = validate(p2_read, reference=date(2026, 11, 23), from_xml=False)
 assert any(not f["passed"] and f["code"] == "totals" for f in findings)
+# The invoice number is grounded in the PDF's text layer (the page opens with "Faktura
+# <number>"), so it is confirmed with the evidence's offsets (contract 1.2); the other
+# values stay uncertain.
+number_state = next(entry for entry in states if entry["path"] == "number")
+number_state.update(
+    state="confirmed", basis="source_text", start=8, end=8 + len(p2_read["number"]), rule=None
+)
 docs.append(
     (
         "pdf-0002-needs-review-rule-failed",
