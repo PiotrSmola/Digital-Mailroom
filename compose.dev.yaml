@@ -99,5 +99,24 @@ services:
       - ./frontend:/workspace/app
       - web_node_modules:/workspace/node_modules
 
+  # Accounting mock: code bind-mounted, PHP picks up a change on the next request.
+  # vendor/ is the named volume `accounting_vendor`, outside the mount; the entrypoint
+  # runs `composer install` when composer.lock changed.
+  accounting-mock:
+    image: ${COMPOSE_PROJECT_NAME}-accounting-mock-dev
+    build:
+      context: ./accounting-mock
+      target: dev
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      DB_DATABASE: /var/lib/accounting-mock/accounting.sqlite
+    volumes:
+      - ./accounting-mock:/app
+      - accounting_vendor:/app/vendor
+      - accounting_data:/var/lib/accounting-mock
+
 volumes:
   web_node_modules:
+  accounting_vendor:

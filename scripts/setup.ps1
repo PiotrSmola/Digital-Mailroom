@@ -178,6 +178,7 @@ function Test-ContainerReach {
 function Show-Summary {
     $webPort = Get-EnvValue 'WEB_PORT' '8080'
     $rabbitPort = Get-EnvValue 'RABBITMQ_MANAGEMENT_PORT' '15672'
+    $accountingPort = Get-EnvValue 'ACCOUNTING_PORT' '8081'
     $rabbitUser = Get-EnvValue 'RABBITMQ_USER' 'mailroom'
     $demoPassword = Get-EnvValue 'DEMO_USER_PASSWORD'
 
@@ -189,6 +190,7 @@ function Show-Summary {
     Write-Info "  API docs:     http://127.0.0.1:$webPort/docs"
     Write-Info "  Health:       http://127.0.0.1:$webPort/health"
     Write-Info "  RabbitMQ UI:  http://127.0.0.1:$rabbitPort/  (user '$rabbitUser', password: RABBITMQ_PASSWORD in .env)"
+    Write-Info "  Accounting:   http://127.0.0.1:$accountingPort/  (invoices received over the webhook)"
     Write-Info ''
     Write-Info "Demo logins (password for all: $demoPassword; the sign-in screen arrives in a later stage):"
     & docker compose exec -T api python -m digital_mailroom.tools.seed --list
