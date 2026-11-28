@@ -85,7 +85,7 @@ $projectPorts = ''
 if ($daemonUp) {
     $projectPorts = (& docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Ports}}' 2> $null) -join ' '
 }
-foreach ($spec in @(@('WEB_PORT', '8080'), @('RABBITMQ_MANAGEMENT_PORT', '15672'))) {
+foreach ($spec in @(@('WEB_PORT', '8080'), @('RABBITMQ_MANAGEMENT_PORT', '15672'), @('ACCOUNTING_PORT', '8081'))) {
     $key = $spec[0]
     $port = Get-EnvValue $key $spec[1]
     if (-not (Test-PortInUse ([int]$port))) {

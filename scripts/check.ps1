@@ -1,6 +1,7 @@
 # Run the whole quality gate in containers (compose.test.yaml):
 #   backend:  ruff check, ruff format --check, mypy (src, tests, alembic), alembic upgrade + check, pytest
 #   frontend: eslint, tsc (app, tests, node configs), vitest run
+#   accounting mock: composer validate, pint --test, phpunit
 # The throwaway test stack is always removed afterwards (down -v), pass or fail.
 # Exit code: 0 when everything passed, 1 otherwise.
 #
@@ -40,6 +41,11 @@ function Invoke-QualityGate {
     Write-Info 'Frontend checks'
     & docker @ComposeTest run --rm web-tests
     if ($LASTEXITCODE -ne 0) { $failures += 'frontend' }
+
+    Write-Info ''
+    Write-Info 'Accounting mock checks'
+    & docker @ComposeTest run --rm php-tests
+    if ($LASTEXITCODE -ne 0) { $failures += 'accounting-mock' }
 
     Write-Info ''
     if ($failures.Count -gt 0) {

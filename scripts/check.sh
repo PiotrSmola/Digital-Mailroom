@@ -2,6 +2,7 @@
 # Run the whole quality gate in containers (compose.test.yaml):
 #   backend:  ruff check, ruff format --check, mypy (src, tests, alembic), alembic upgrade + check, pytest
 #   frontend: eslint, tsc (app, tests, node configs), vitest run
+#   accounting mock: composer validate, pint --test, phpunit
 # The throwaway test stack is always removed afterwards (`down -v`), pass or fail.
 # Exit code: 0 when everything passed, 1 otherwise.
 #
@@ -51,6 +52,12 @@ info ""
 info "Frontend checks"
 if ! "${compose_test[@]}" run --rm web-tests; then
     failures+=("frontend")
+fi
+
+info ""
+info "Accounting mock checks"
+if ! "${compose_test[@]}" run --rm php-tests; then
+    failures+=("accounting-mock")
 fi
 
 info ""

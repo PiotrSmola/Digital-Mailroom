@@ -161,9 +161,10 @@ check_container_reach() {
 }
 
 print_summary() {
-    local web_port rabbit_port rabbit_user demo_password
+    local web_port rabbit_port accounting_port rabbit_user demo_password
     web_port=$(env_value WEB_PORT 8080)
     rabbit_port=$(env_value RABBITMQ_MANAGEMENT_PORT 15672)
+    accounting_port=$(env_value ACCOUNTING_PORT 8081)
     rabbit_user=$(env_value RABBITMQ_USER mailroom)
     demo_password=$(env_value DEMO_USER_PASSWORD)
 
@@ -175,6 +176,7 @@ print_summary() {
     info "  API docs:     http://127.0.0.1:${web_port}/docs"
     info "  Health:       http://127.0.0.1:${web_port}/health"
     info "  RabbitMQ UI:  http://127.0.0.1:${rabbit_port}/  (user '${rabbit_user}', password: RABBITMQ_PASSWORD in .env)"
+    info "  Accounting:   http://127.0.0.1:${accounting_port}/  (invoices received over the webhook)"
     info ""
     info "Demo logins (password for all: ${demo_password}; the sign-in screen arrives in a later stage):"
     docker compose exec -T api python -m digital_mailroom.tools.seed --list
