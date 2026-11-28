@@ -115,7 +115,8 @@ export function ApproveDialog({
                       <span className="flex flex-wrap items-baseline justify-between gap-x-3">
                         <span className="font-medium text-fg">{pathLabel(change.path)}</span>
                         {/* What the rules say about the new value (from the check of the corrected data). */}
-                        {state ? <FieldStateTag state={state} /> : null}
+                        {/* Amber, like the remaining findings below: the same problem in one tone. */}
+                        {state ? <FieldStateTag state={state} tone={state === 'rule_failed' ? 'warning' : undefined} /> : null}
                       </span>
                       <span className="flex flex-wrap items-center gap-x-2 text-fg-muted">
                         <span className="break-all">{show(change.path, change.before)}</span>
