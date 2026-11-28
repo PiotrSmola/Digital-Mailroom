@@ -83,14 +83,20 @@ export function ThroughputSection({ stats, headingId }: { stats: StatsData; head
   );
 }
 
-/** A touch or a pen: no hover, so what it points at is picked (any other pointer previews). */
-const hoverless = (event: PointerEvent) => event.pointerType === 'touch' || event.pointerType === 'pen';
+/**
+ * A finger, or a pen touching the screen: it has no hover, so the day it lifts on is
+ * picked. A mouse, and a pen hovering above the screen, only preview.
+ */
+const inContact = (event: PointerEvent) =>
+  event.pointerType === 'touch' || (event.pointerType === 'pen' && event.buttons !== 0);
 
 function ThroughputChart({ days, language }: { days: readonly Day[]; language: Language }) {
   const { t } = useTranslation('stats');
   const [frameRef, width] = useWidth<HTMLDivElement>(640);
   const [hovered, setHovered] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  // A touch (or pen press) in progress on the plot: it picks its day when it lifts.
+  const pressed = useRef(false);
 
   const count = days.length;
   const last = count - 1;
@@ -147,18 +153,29 @@ function ThroughputChart({ days, language }: { days: readonly Day[]; language: L
     pick(target);
   };
 
-  // A mouse previews the day under it and lets go when it leaves. A touch or a pen has no
-  // hover: the day it taps (or drags to) is picked and stays, like an arrow key move,
-  // because `pointerleave` follows right after the finger lifts.
-  const onPointer = (event: PointerEvent<SVGSVGElement>) => {
+  // A mouse previews the day under it and lets go when it leaves. A touch previews while
+  // the finger is down and picks the day it lifts on, which then stays like an arrow key
+  // move; a touch the browser takes over for scrolling (`pointercancel`) picks nothing.
+  const dayAt = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
-    const index = Math.max(0, Math.min(last, Math.floor((event.clientX - box.left - LEFT) / band)));
-    if (hoverless(event)) {
-      setHovered(null);
-      pick(index);
-    } else {
-      setHovered(index);
-    }
+    return Math.max(0, Math.min(last, Math.floor((event.clientX - box.left - LEFT) / band)));
+  };
+  const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
+    pressed.current = inContact(event);
+    setHovered(dayAt(event));
+  };
+  const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
+    setHovered(dayAt(event));
+  };
+  const onPointerUp = (event: PointerEvent<SVGSVGElement>) => {
+    if (!pressed.current) return;
+    pressed.current = false;
+    setHovered(null);
+    pick(dayAt(event));
+  };
+  const onPointerCancel = () => {
+    pressed.current = false;
+    setHovered(null);
   };
 
   return (
@@ -191,10 +208,12 @@ function ThroughputChart({ days, language }: { days: readonly Day[]; language: L
           width={width}
           height={height}
           className="block touch-pan-y overflow-visible select-none"
-          onPointerMove={onPointer}
-          onPointerDown={onPointer}
-          onPointerLeave={(event) => {
-            if (!hoverless(event)) setHovered(null);
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onPointerLeave={() => {
+            if (!pressed.current) setHovered(null);
           }}
         >
           {/* Horizontal hairlines at clean values; the zero line is the baseline. */}
