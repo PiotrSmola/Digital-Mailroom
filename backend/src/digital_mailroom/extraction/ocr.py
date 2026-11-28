@@ -1,12 +1,13 @@
-"""OCR of photos and scanned pages with Tesseract (`-l pol`), the grounding source of
-images (`extraction.grounding`).
+"""OCR of photos and scanned pages with Tesseract (`-l pol` by default; `OCR_LANGUAGE`), the
+grounding source of images (`extraction.grounding`).
 
 Tesseract runs as its command-line program (TSV output: words with boxes and
 confidences), never as a library in the worker. The functions here are blocking and meant
 for a child process (`pipeline.isolation.run_isolated`): `ocr_image(data)` and
 `ocr_pdf_pages(data)` return their expected failures as values, and every `tesseract`
 call has its own timeout and dies with the child (Linux `PR_SET_PDEATHSIG`), so a killed
-child leaves nothing behind.
+child leaves nothing behind. Given a `budget`, a job shares it across its pages and
+`tesseract` calls, so it reports its own timeout before the caller has to kill it.
 
 Reading a page (`ocr_page`) takes two readings, joined by a blank line:
 
@@ -45,14 +46,16 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterable
 from typing import Final, Literal
 
 import pypdfium2
 from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageOps
 
-# Tesseract: Polish model; `pol` also reads the ASCII parts of an invoice.
-LANGUAGE: Final = "pol"
+# Tesseract language model when the caller names none (the pipeline passes OCR_LANGUAGE,
+# `config.Settings.ocr_language`); `pol` also reads the ASCII parts of an invoice.
+DEFAULT_LANGUAGE: Final = "pol"
 TESSERACT: Final = "tesseract"
 # Page modes: automatic layout for the page, a uniform block for a table.
 PSM_PAGE: Final = 3
@@ -66,12 +69,14 @@ MAX_IMAGE_PIXELS: Final = 60_000_000
 MIN_IMAGE_SIDE: Final = 32
 # The longest side a page is scaled to (memory and time stay bounded).
 MAX_PAGE_SIDE: Final = 4200
-# Pages of a scanned PDF that are read (an invoice has one or two).
-MAX_PDF_PAGES: Final = 3
+# Pages of a scanned PDF that are read when the caller names no limit (the pipeline
+# passes OCR_MAX_PDF_PAGES, `config.Settings.ocr_max_pdf_pages`).
+DEFAULT_MAX_PDF_PAGES: Final = 3
 # Skew search: +/- this many degrees, coarse then fine steps.
 MAX_SKEW_DEGREES: Final = 5.0
-# Seconds one `tesseract` call may take (a page reading takes one to three seconds).
-# The whole job is bounded by the `run_isolated` time limit of its caller.
+# Seconds one `tesseract` call may take (a page reading takes one to three seconds), or
+# less when the job's `budget` has less left. The whole job is also bounded by the
+# `run_isolated` time limit of its caller.
 TESSERACT_TIMEOUT_SECONDS: Final = 30.0
 # Ink: darker than this on the evened page (0 = black, 255 = paper).
 INK_THRESHOLD: Final = 170
@@ -155,15 +160,16 @@ def run_tesseract(
     pass_number: int = 0,
     page: int = 1,
     reading: int = 1,
+    language: str = DEFAULT_LANGUAGE,
 ) -> list[_Line]:
-    """Read `image` with Tesseract (`psm` page mode), as lines with their words; boxes
-    shifted by `offset`. Raises `_Timeout` after `timeout` seconds."""
+    """Read `image` with Tesseract (`psm` page mode, `language` models), as lines with
+    their words; boxes shifted by `offset`. Raises `_Timeout` after `timeout` seconds."""
     command = [
         TESSERACT,
         "stdin",
         "stdout",
         "-l",
-        LANGUAGE,
+        language,
         "--psm",
         str(psm),
         "--dpi",
@@ -462,20 +468,65 @@ def prepare_page(image: Image.Image) -> PreparedPage:
 # --------------------------------------------------------------------------- reading
 
 
-def ocr_page(image: Image.Image, *, page: int = 1) -> OcrResult:
+def _deadline_for(budget: float | None) -> float | None:
+    """The `time.monotonic()` moment a job with `budget` seconds must end (None: none)."""
+    return None if budget is None else time.monotonic() + budget
+
+
+def _call_timeout(deadline: float | None) -> float:
+    """Seconds the next `tesseract` call may take: `TESSERACT_TIMEOUT_SECONDS`, or what is
+    left before `deadline`. Raises `_Timeout` when nothing is left."""
+    if deadline is None:
+        return TESSERACT_TIMEOUT_SECONDS
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise _Timeout("the OCR time budget ran out")
+    return min(TESSERACT_TIMEOUT_SECONDS, left)
+
+
+def ocr_page(
+    image: Image.Image,
+    *,
+    page: int = 1,
+    language: str = DEFAULT_LANGUAGE,
+    deadline: float | None = None,
+) -> OcrResult:
     """Read one page: the prepared reading (see the module documentation), then the
     second, plain reading of the page as it came (`PSM_TABLE` on the grey original),
-    appended after a blank line."""
+    appended after a blank line. Every `tesseract` call ends by `deadline`
+    (`time.monotonic()`), or `_Timeout` is raised."""
     prepared = prepare_page(image)
     lines: list[_Line] = []
     rest = prepared.image.copy()
     for number, box in enumerate(prepared.tables, start=1):
         rest.paste(255, box)
         crop = prepared.image.crop(box)
-        lines += run_tesseract(crop, psm=PSM_TABLE, offset=box[:2], pass_number=number, page=page)
-    lines += run_tesseract(rest, psm=PSM_PAGE, pass_number=0, page=page)
+        lines += run_tesseract(
+            crop,
+            psm=PSM_TABLE,
+            timeout=_call_timeout(deadline),
+            offset=box[:2],
+            pass_number=number,
+            page=page,
+            language=language,
+        )
+    lines += run_tesseract(
+        rest,
+        psm=PSM_PAGE,
+        timeout=_call_timeout(deadline),
+        pass_number=0,
+        page=page,
+        language=language,
+    )
     original = ImageOps.exif_transpose(image).convert("L")
-    plain = run_tesseract(original, psm=PSM_TABLE, page=page, reading=2)
+    plain = run_tesseract(
+        original,
+        psm=PSM_TABLE,
+        timeout=_call_timeout(deadline),
+        page=page,
+        reading=2,
+        language=language,
+    )
     words = tuple(word for line in (*lines, *plain) for word in line.words)
     text = "\n\n".join(part for part in (lines_to_text(lines), lines_to_text(plain)) if part)
     return OcrResult(text=text, words=words, pages=1)
@@ -504,20 +555,36 @@ def _join_pages(results: list[OcrResult]) -> OcrResult:
     )
 
 
-def ocr_image(data: bytes) -> OcrOutcome:
-    """OCR of a JPEG or PNG (see `OcrOutcome`). For `run_isolated`."""
+def ocr_image(
+    data: bytes, language: str = DEFAULT_LANGUAGE, budget: float | None = None
+) -> OcrOutcome:
+    """OCR of a JPEG or PNG (see `OcrOutcome`) with the `language` models, within
+    `budget` seconds (`timeout` when it runs out). For `run_isolated`."""
+    deadline = _deadline_for(budget)
     image = _open_image(data)
     if not isinstance(image, Image.Image):
         return image
     try:
-        return "ok", ocr_page(image)
+        return "ok", ocr_page(image, language=language, deadline=deadline)
     except _Timeout as error:
         return "timeout", str(error)
 
 
-def ocr_pdf_pages(data: bytes, max_pages: int = MAX_PDF_PAGES) -> OcrOutcome:
-    """OCR of the first `max_pages` pages of a PDF without a text layer, each rendered
-    at `TARGET_DPI` by pdfium. For `run_isolated`."""
+def ocr_pdf_pages(
+    data: bytes,
+    max_pages: int = DEFAULT_MAX_PDF_PAGES,
+    language: str = DEFAULT_LANGUAGE,
+    budget: float | None = None,
+) -> OcrOutcome:
+    """OCR of the first `max_pages` pages of a PDF without a usable text layer, each
+    rendered at `TARGET_DPI` by pdfium and read with the `language` models. For
+    `run_isolated`.
+
+    `budget` (seconds) is shared by all pages: when it runs out after at least one page
+    was read, the result has the pages read so far (`OcrResult.pages`; the values of
+    the rest are not in the text, so they stay `uncertain`); on the first page it is
+    `timeout`."""
+    deadline = _deadline_for(budget)
     try:
         document = pypdfium2.PdfDocument(data)
     except pypdfium2.PdfiumError as error:
@@ -525,6 +592,8 @@ def ocr_pdf_pages(data: bytes, max_pages: int = MAX_PDF_PAGES) -> OcrOutcome:
     results: list[OcrResult] = []
     try:
         for index in range(min(len(document), max_pages)):
+            if results and deadline is not None and time.monotonic() >= deadline:
+                break
             page = document[index]
             try:
                 width, height = page.get_size()
@@ -538,11 +607,12 @@ def ocr_pdf_pages(data: bytes, max_pages: int = MAX_PDF_PAGES) -> OcrOutcome:
                     bitmap.close()
             finally:
                 page.close()
-            results.append(ocr_page(image, page=index + 1))
+            results.append(ocr_page(image, page=index + 1, language=language, deadline=deadline))
     except pypdfium2.PdfiumError as error:
         return "corrupt", f"PDF page {len(results) + 1} cannot be rendered: {error}"
     except _Timeout as error:
-        return "timeout", str(error)
+        if not results:
+            return "timeout", str(error)
     finally:
         document.close()
     return "ok", _join_pages(results)

@@ -342,12 +342,17 @@ async def test_committed_example_with_the_fake_provider(
         assert validate.status is DocumentStatus.APPROVED
         assert set(states.values()) == {FieldState.CONFIRMED}
         return
-    # Images: Tesseract may misread a value (example 0002: `g/m²` as `g/m?` in a line
-    # name), which is then uncertain; never a rule failure.
+    # Images: Tesseract may misread a line name (example 0002: `g/m²` as `g/m?`), which
+    # is then uncertain, and so are the short values of its row (quantity, rate), which
+    # only a grounded row vouches for; never a rule failure, never another field.
     assert document.content_kind is ContentKind.IMAGE
     assert set(states.values()) <= {FieldState.CONFIRMED, FieldState.UNCERTAIN}
     uncertain = [path for path, state in states.items() if state is FieldState.UNCERTAIN]
-    assert len(uncertain) <= 2, uncertain
+    rows = {path.split(".", 1)[0] for path in uncertain}
+    assert len(rows) <= 1, uncertain
+    for row in rows:
+        assert row.startswith("lines["), uncertain
+        assert states[f"{row}.name"] is FieldState.UNCERTAIN, uncertain
     assert validate.status is (
         DocumentStatus.NEEDS_REVIEW if uncertain else DocumentStatus.APPROVED
     )
