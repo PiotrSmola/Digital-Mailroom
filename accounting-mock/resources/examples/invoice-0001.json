@@ -1,0 +1,66 @@
+{
+    "event": "invoice.approved",
+    "documentId": "5b2e9f40-1c7d-4e36-8a55-93d0c4b7e2f1",
+    "receivedAt": "2026-09-30T10:05:44Z",
+    "approvedAt": "2026-09-30T11:18:02Z",
+    "approvedBy": "accounting@wektra.example",
+    "invoice": {
+        "number": "096/09/26",
+        "issueDate": "2026-09-16",
+        "saleDate": "2026-09-16",
+        "placeOfIssue": "Wałcz",
+        "currency": "PLN",
+        "seller": {
+            "name": "Bistro Kluczyk i Sadowy sp. z o.o.",
+            "nip": "7897881342",
+            "addressLine1": "pl. Kosynierów 01",
+            "addressLine2": "85-714 Wałcz",
+            "countryCode": "PL"
+        },
+        "buyer": {
+            "name": "Centrum Szkoleń Zawodowych Wektra",
+            "nip": "5832741092",
+            "addressLine1": "ul. Wektorowa 12",
+            "addressLine2": "90-361 Łódź",
+            "countryCode": "PL"
+        },
+        "lines": [
+            {
+                "position": 1,
+                "name": "Usługa cateringowa – szkolenie stacjonarne",
+                "unit": "usł.",
+                "quantity": "1",
+                "unitNetPrice": "710.00",
+                "netValue": "710.00",
+                "vatRate": "8"
+            },
+            {
+                "position": 2,
+                "name": "Serwis kawowy (kawa, herbata, ciastka)",
+                "unit": "os.",
+                "quantity": "29",
+                "unitNetPrice": "17.00",
+                "netValue": "493.00",
+                "vatRate": "8"
+            }
+        ],
+        "rateTotals": [
+            {
+                "rate": "8",
+                "net": "1203.00",
+                "vat": "96.24"
+            }
+        ],
+        "totalNet": "1203.00",
+        "totalVat": "96.24",
+        "totalGross": "1299.24",
+        "payment": {
+            "dueDate": "2026-10-07",
+            "form": "6",
+            "bankAccount": "02277029866615655736513897",
+            "paid": false,
+            "paymentDate": null
+        },
+        "exemptionBasis": null
+    }
+}
