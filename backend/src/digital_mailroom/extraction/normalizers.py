@@ -13,12 +13,15 @@ The patterns are whitespace-insensitive where a layout may break or space a valu
 (text, identifiers, NIP, NRB) and exact about digit groups where it matters: an amount
 may have a thousands separator only between its groups of three digits, so `12.00` never
 matches the quantity `1` followed by the price `2,00`. OCR adds spellings Tesseract
-produces: an amount without its decimal separator (`1025400` for `10254.00`).
+produces: an amount without its decimal separator (`1025400` for `10254.00`), and a text
+value as its words in order with some noise between them (`words_in_order_spans`, a
+linear scan rather than a pattern).
 
 `normalize` keeps, for every character of the normalised text, the index of the
 original character it came from, so a match can be shown in the original text.
 """
 
+import bisect
 import dataclasses
 import functools
 import re
@@ -192,22 +195,74 @@ def text_pattern(value: str, *, folded: bool = False, boundary: str = r"\w") -> 
     return start + body + end
 
 
-# OCR: the words of a text value in order, each whole, with only punctuation and
-# whitespace between them, or at most this many characters of something else (a table
-# cell read into the middle of a wrapped name, a mark Tesseract misread).
+# OCR: the words of a text value in order, each whole, with at most this many characters
+# between two of them (a table cell read into the middle of a wrapped name, a mark
+# Tesseract misread). A word of up to `OCR_TIGHT_WORD` characters (`z`, `i`, `A4`) would
+# be found by chance in that much noise, so it must follow its predecessor directly,
+# with nothing but punctuation and whitespace between them.
 OCR_WORD_GAP: Final = 60
+OCR_TIGHT_WORD: Final = 2
 _WORD: Final = re.compile(r"\w+")
+_WORD_CHAR: Final = re.compile(r"\w")
 
 
-def words_in_order_pattern(value: str, *, folded: bool = True) -> str | None:
-    """Regex of a text value as OCR gives it: its words (letters and digits) in order,
-    punctuation ignored, and up to `OCR_WORD_GAP` characters of noise between two
-    words. None for a value without words."""
-    words = _WORD.findall(normal(value, folded=folded))
+def ocr_words(value: str, *, folded: bool = True) -> tuple[str, ...]:
+    """The words (letters and digits) of a value, normalised, punctuation dropped."""
+    return tuple(_WORD.findall(normal(value, folded=folded)))
+
+
+@functools.lru_cache(maxsize=4096)
+def _whole_word(word: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\w){re.escape(word)}(?!\w)")
+
+
+def words_in_order_spans(
+    words: tuple[str, ...], text: str, *, gap: int = OCR_WORD_GAP
+) -> tuple[tuple[int, int], ...]:
+    """Spans of `text` (normalised) where `words` occur in order, each a whole word, at
+    most `gap` characters apart (a short word: directly after its predecessor, see
+    `OCR_TIGHT_WORD`); non-overlapping, left to right.
+
+    A linear scan instead of one regular expression: a regex with a bounded gap between
+    many words backtracks exponentially on noisy OCR text full of one-letter tokens. Per
+    word, every whole occurrence is linked to the predecessor occurrences that end at
+    most `gap` characters before it (at most a few dozen: whole words do not overlap);
+    an occurrence keeps the latest start of a chain that reaches it, so the span is the
+    shortest one ending there."""
     if not words:
-        return None
-    gap = rf"(?:\W+|\W(?s:.){{0,{OCR_WORD_GAP}}}?\W)"
-    return r"(?<!\w)" + gap.join(re.escape(word) for word in words) + r"(?!\w)"
+        return ()
+    # (start of the chain, end of this word's occurrence), ascending by end.
+    chains = [match.span() for match in _whole_word(words[0]).finditer(text)]
+    for word in words[1:]:
+        if not chains:
+            return ()
+        ends = [end for _, end in chains]
+        tight = len(word) <= OCR_TIGHT_WORD
+        linked: list[tuple[int, int]] = []
+        for match in _whole_word(word).finditer(text):
+            start = match.start()
+            index = bisect.bisect_left(ends, start) - 1
+            best: int | None = None
+            if tight:
+                # Only the nearest predecessor can have no word character before it.
+                if (
+                    index >= 0
+                    and start - ends[index] <= gap
+                    and not _WORD_CHAR.search(text, ends[index], start)
+                ):
+                    best = chains[index][0]
+            else:
+                while index >= 0 and start - ends[index] <= gap:
+                    best = chains[index][0] if best is None else max(best, chains[index][0])
+                    index -= 1
+            if best is not None:
+                linked.append((best, match.end()))
+        chains = linked
+    spans: list[tuple[int, int]] = []
+    for start, end in sorted(chains):
+        if not spans or start >= spans[-1][1]:
+            spans.append((start, end))
+    return tuple(spans)
 
 
 def identifier_pattern(value: str, *, folded: bool = False) -> str | None:
@@ -251,21 +306,49 @@ def _grouped(whole: str, separator: str) -> str:
     return separator.join(groups)
 
 
-def amount_pattern(value: str, *, ocr: bool = False, min_places: int = 2) -> str | None:
-    """An amount (`1234.50`) as printed: `1 234,50`, `1.234,50`, `1234,50`, `1234.50`,
-    `1,234.50`, with a minus sign when negative; with `ocr` also without the decimal
-    separator (`123450`) and with a stray space in it. The integer part may have a
-    separator only between its groups of three digits."""
+def _amount_parts(value: str, min_places: int) -> tuple[Decimal, str, str] | None:
     number = _decimal(value)
     if number is None:
         return None
-    text = format(abs(number), "f")
-    whole, _, fraction = text.partition(".")
-    fraction = fraction.ljust(min_places, "0")
-    whole = whole.lstrip("0") or "0"
+    whole, _, fraction = format(abs(number), "f").partition(".")
+    return number, whole.lstrip("0") or "0", fraction.ljust(min_places, "0")
+
+
+def amount_digits(value: str, *, min_places: int = 2) -> int:
+    """How many digits an amount is printed with (`1234.5` -> 6, `0.00` -> 3); 0 when
+    `value` is not a number."""
+    parts = _amount_parts(value, min_places)
+    return 0 if parts is None else len(parts[1]) + len(parts[2])
+
+
+def amount_pattern(
+    value: str,
+    *,
+    ocr: bool = False,
+    min_places: int = 2,
+    joined: bool | None = None,
+    spaced: bool = False,
+) -> str | None:
+    """An amount (`1234.50`) as printed: `1 234,50`, `1.234,50`, `1234,50`, `1234.50`,
+    `1,234.50`, with a minus sign when negative; with `ocr` also with stray spaces around
+    the separators. `joined` (default: `ocr`) also accepts the decimal separator lost or
+    read as a space (`123450`, `1234 50`), as Tesseract gives it; `spaced` only the
+    space (`1234 50`). Such forms of a short amount are common chance matches (`20.26`
+    in `2026`, `1.00` in `100 szt`): the grounding accepts the lost separator only for
+    long amounts, and the space only near a label or in the value's row. The integer
+    part may have a separator only between its groups of three digits."""
+    parts = _amount_parts(value, min_places)
+    if parts is None:
+        return None
+    number, whole, fraction = parts
     group = r"(?:[ .',]|\s)?" if not ocr else r"(?:\s?[ .',]\s?|\s)?"
     integer = _grouped(whole, group) if len(whole) > 3 else whole
-    decimal_separator = r"\s?[,.]\s?" if not ocr else r"(?:\s?[,.]\s?|\s?)"
+    if ocr if joined is None else joined:
+        decimal_separator = r"(?:\s?[,.]\s?|\s?)"
+    elif spaced:
+        decimal_separator = r"(?:\s?[,.]\s?|\s)"
+    else:
+        decimal_separator = r"\s?[,.]\s?"
     sign = r"-\s?" if number < 0 else ""
     return rf"{_NUMBER_START}{sign}{integer}{decimal_separator}{fraction}{_NUMBER_END}"
 
