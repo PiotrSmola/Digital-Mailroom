@@ -18,8 +18,12 @@ Findings, in this order:
      A rule can still confirm an ungrounded field: an identifier whose checksum passed
      (`RULE_CONFIRMED_FIELDS`), and a short value (a quantity `1`, a rate `23`, `0,00`)
      that a passed arithmetic rule ties to grounded values of the same row or sum
-     (`_ARITHMETIC_GROUPS`). Without source text nothing is grounded: such a document
-     (an image Tesseract could not read) always goes to a person.
+     (`_arithmetic_groups`; a line's value only when the line's name was found, and
+     never a `zw` / `0 KR` rate, which the VAT arithmetic cannot tell apart). No rule
+     vouches for a `contradicted` value: one printed in another role's place (the
+     buyer's NIP read as the seller's, another row's quantity). Without source text
+     nothing is grounded: such a document (an image Tesseract could not read) always
+     goes to a person.
 
    The `params` of a field-state row say why: `basis` = `xml`, `source_text` (with
    `start` and `end`, the evidence's character offsets in the source text) or `rule`
@@ -30,6 +34,7 @@ copy of `extracted`. Otherwise NEEDS_REVIEW.
 """
 
 import asyncio
+import re
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import date
@@ -42,7 +47,7 @@ from digital_mailroom.domain.document import ContentKind, DocType, FieldState
 from digital_mailroom.domain.rules.consistency import ConsistencyCheck, consistency_problems
 from digital_mailroom.domain.rules.invoice import InvoiceRule, invoice_rule_problems
 from digital_mailroom.domain.status import DocumentStatus
-from digital_mailroom.domain.types.invoice import Invoice
+from digital_mailroom.domain.types.invoice import Invoice, VatRate
 from digital_mailroom.extraction.grounding import Grounding, ground_fields, leaf_values
 from digital_mailroom.pipeline.contracts import (
     FIELD_STATE,
@@ -71,12 +76,24 @@ RULE_CODES: Final = (
     *(check.value for check in ConsistencyCheck),
     *(rule.value for rule in InvoiceRule),
 )
+_LINE_PREFIX: Final = re.compile(r"lines\[\d+\]")
 
 
 def leaf_paths(value: Any, prefix: str = "") -> Iterator[str]:
     """Paths of the non-null leaves of JSON data: `number`, `seller.nip`, `lines[0].name`."""
     for path, _ in leaf_values(value, prefix):
         yield path
+
+
+def _computed_rate(code: Any) -> bool:
+    """A rate the VAT arithmetic depends on: a percentage above 0. For `zw` and `0 KR`
+    the VAT is 0 either way, so the rate-totals rule cannot tell one from the other (an
+    exempt invoice read as `0 KR`): such a rate is confirmed only by its own printing."""
+    try:
+        percent = VatRate(code).percent
+    except ValueError:
+        return False
+    return percent is not None and percent > 0
 
 
 def _arithmetic_groups(extracted: Mapping[str, Any]) -> Iterator[tuple[str, str | None, list[str]]]:
@@ -94,10 +111,14 @@ def _arithmetic_groups(extracted: Mapping[str, Any]) -> Iterator[tuple[str, str 
             )
     for index, row in enumerate(extracted.get("rate_totals") or []):
         prefix = f"rate_totals[{index}]"
-        members = [f"{prefix}.rate", f"{prefix}.net", f"{prefix}.vat"]
+        computed = _computed_rate(row.get("rate"))
+        members = [f"{prefix}.rate"] if computed else []
+        members += [f"{prefix}.net", f"{prefix}.vat"]
         for number, line in enumerate(lines):
             if line.get("vat_rate") == row.get("rate"):
-                members += [f"lines[{number}].vat_rate", f"lines[{number}].net_value"]
+                if computed:
+                    members.append(f"lines[{number}].vat_rate")
+                members.append(f"lines[{number}].net_value")
         yield ConsistencyCheck.RATE_TOTALS.value, None, members
     yield ConsistencyCheck.TOTALS.value, None, ["total_net", "total_vat", "total_gross"]
     yield (
@@ -172,8 +193,20 @@ def field_state_findings(
             states[path], params[path] = FieldState.UNCERTAIN, {}
 
     def vouch(path: str, code: str) -> None:
+        grounding = groundings.get(path)
+        if grounding is not None and grounding.contradicted:
+            return  # printed, but in another role's place: a passed rule does not fix that
         if states.get(path) is FieldState.UNCERTAIN:
             states[path], params[path] = FieldState.CONFIRMED, {"basis": "rule", "rule": code}
+
+    def in_its_row(path: str) -> bool:
+        """A line's value is tied to the line only when the line's name was found:
+        otherwise the arithmetic may hold for another row's values."""
+        row = _LINE_PREFIX.match(path)
+        if row is None or path.endswith(".position"):
+            return True  # positions: the positions rule checks their sequence alone
+        name = groundings.get(f"{row.group()}.name")
+        return name is not None and name.grounded
 
     passed = {finding.code for finding in rules if finding.passed}
     failed_fields = {(f.code, f.field) for f in rules if not f.passed}
@@ -192,7 +225,8 @@ def field_state_findings(
                 long or code == ConsistencyCheck.LINE_POSITIONS.value
             ):
                 for path in short:
-                    vouch(path, code)
+                    if in_its_row(path):
+                        vouch(path, code)
     for finding in rules:
         target = finding.field
         if not finding.passed and target is not None and target in states:

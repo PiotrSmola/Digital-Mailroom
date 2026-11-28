@@ -2,6 +2,7 @@
 confirmed, not grounded -> uncertain, a passed rule confirms checksummed identifiers and
 short values tied to grounded ones, a failed rule wins, XML is always confirmed."""
 
+import copy
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -153,24 +154,57 @@ def positions() -> set[str]:
     return {f"lines[{index}].position" for index in range(len(INVOICE["lines"]))}
 
 
-def test_short_values_out_of_their_row_are_vouched_for_by_arithmetic() -> None:
-    # Columns read apart (OCR of a table as separate blocks): the quantities and rates
-    # are nowhere near their rows, but the line and VAT arithmetic ties them to
-    # grounded amounts.
-    rows = (
-        "1 Papier ksero A4 ryza 100 23,90 2 390,00 23%\n"
-        "2 Segregator A4 75 mm szt. 1 10,90 10,90 23%"
-    )
+ROW_0 = "1 Papier ksero A4 ryza 100 23,90 2 390,00 23%"
+
+
+def test_a_short_value_missing_from_its_row_is_vouched_for_by_arithmetic() -> None:
+    # OCR lost the quantity and the rate of row 0: the line and VAT arithmetic ties
+    # them to the price and net value grounded in the row of the line's name.
+    assert ROW_0 in TEXT
+    result = states(TEXT.replace(ROW_0, "1 Papier ksero A4 ryza 23,90 2 390,00"))
+    assert result["lines[0].quantity"] is FieldState.CONFIRMED
+    assert result["lines[0].vat_rate"] is FieldState.CONFIRMED
+
+
+def test_no_vouching_for_a_row_whose_name_was_not_found() -> None:
+    # Without the line's name the arithmetic may hold for another row's values: the
+    # amounts are still printed, but nothing ties them to line 0.
+    text = TEXT.replace(ROW_0, "1 Pozycja nieczytelna ryza 23,90 2 390,00")
+    result = states(text)
+    assert result["lines[0].name"] is FieldState.UNCERTAIN
+    assert result["lines[0].quantity"] is FieldState.UNCERTAIN
+    assert result["lines[0].vat_rate"] is FieldState.UNCERTAIN
+    assert result["lines[0].position"] is FieldState.CONFIRMED  # positions are 1, 2
+
+
+def test_values_read_apart_from_their_rows_are_not_confirmed() -> None:
+    """Columns read apart (OCR of a table as separate blocks): the amounts are printed,
+    but not in the row of the line's name, so arithmetic does not vouch for that row
+    (it would also hold for rows read in the wrong order). Intentional since the
+    row-integrity fix; the column-split text goes to a person."""
+    rows = f"{ROW_0}\n2 Segregator A4 75 mm szt. 1 10,90 10,90 23%"
     columns = (
         "Papier ksero A4 ryza\nSegregator A4 75 mm szt.\n\n"
         "100 23,90 2 390,00\n1 10,90 10,90\n\n23%\n23%"
     )
     assert rows in TEXT
-    text = TEXT.replace(rows, columns)
-    result = states(text)
-    assert result["lines[1].quantity"] is FieldState.CONFIRMED
-    assert result["lines[0].vat_rate"] is FieldState.CONFIRMED
+    result = states(TEXT.replace(rows, columns))
+    for field in ("unit_net_price", "net_value", "quantity", "vat_rate"):
+        assert result[f"lines[0].{field}"] is FieldState.UNCERTAIN, field
     assert result["lines[0].position"] is FieldState.CONFIRMED  # positions are 1, 2
+
+
+def test_another_rows_values_are_not_confirmed() -> None:
+    """Names (and units) swapped between two rows: every amount is printed and the
+    arithmetic holds, but each row's values lie in the other name's row."""
+    data = copy.deepcopy(INVOICE)
+    first, second = data["lines"]
+    first["name"], second["name"] = second["name"], first["name"]
+    first["unit"], second["unit"] = second["unit"], first["unit"]
+    result = states(TEXT, data)
+    assert result["lines[0].name"] is FieldState.CONFIRMED
+    assert result["lines[0].net_value"] is FieldState.UNCERTAIN
+    assert result["lines[1].unit_net_price"] is FieldState.UNCERTAIN
 
 
 def test_a_short_value_is_not_vouched_for_when_its_partners_are_not_grounded() -> None:

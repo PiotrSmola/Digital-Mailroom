@@ -7,8 +7,8 @@ text layer (exactly what the `text` stage stores as `source_text`) is the source
 * A perturbed value (amount +-0.01 / +-1, a digit of a NIP / NRB / number changed, a date
   +-1 day, a letter of a name changed) must NOT be grounded, unless the perturbed value
   happens to be printed somewhere else in the document (checked by an oracle of its own:
-  the renderer's formatter and plain regular expressions, not the grounding code). That
-  is the documented exception for values printed elsewhere (dates of the same invoice).
+  the renderer's formatter and plain regular expressions, not the grounding code). A date
+  printed under another date's label is not grounded either (`contradicted`).
 * The OCR tolerances (folded diacritics, an amount without its decimal separator) never
   apply to a PDF text layer (`ocr=False`).
 """
@@ -204,13 +204,20 @@ def test_a_date_moved_by_a_day_is_not_grounded_unless_printed_elsewhere(
     assert checked >= 5
 
 
-def test_a_date_printed_elsewhere_is_grounded_by_design(corpus: list[Rendered]) -> None:
-    """Documented limit: grounding asks whether the date is in the text, not under which
-    label. An issue date moved onto the printed due date is still `grounded`."""
-    doc = corpus[0]
-    due = doc.extracted["payment"]["due_date"]
-    moved = with_value(doc.extracted, "issue_date", due)
-    assert ground(doc, moved)["issue_date"].grounded
+def test_a_date_printed_under_another_label_is_contradicted(corpus: list[Rendered]) -> None:
+    """A date is grounded under its own label only: an issue date moved onto the printed
+    due date (and the other way round) is in the text, but in another date's place."""
+    checked = 0
+    for doc in corpus:
+        issue, due = doc.extracted["issue_date"], doc.extracted["payment"]["due_date"]
+        if issue == due:
+            continue
+        checked += 1
+        for path, value in (("issue_date", due), ("payment.due_date", issue)):
+            result = ground(doc, with_value(doc.extracted, path, value))[path]
+            assert not result.grounded, (doc.label, path, value)
+            assert result.contradicted, (doc.label, path, value)
+    assert checked >= 10
 
 
 def _mutable_name_paths(data: dict[str, Any]) -> list[str]:
