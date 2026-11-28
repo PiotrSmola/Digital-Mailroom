@@ -64,12 +64,16 @@ OCR_INTRO: Final = (
 )
 IMAGES_INTRO: Final = "The document's pages are attached as images ({count})."
 PDF_IMAGES_INTRO: Final = (
-    "The document's pages are attached as images ({count}); they show the layout (which "
-    "value is in which column)."
+    "The document's pages are attached as images ({count}). Read every value from these "
+    "images: what is printed there, in which row and column."
 )
+# A PDF's text layer is not an independent source: it is whatever the PDF's producer
+# embedded, and it may differ from the printed page (a hidden or stale text, a font
+# with a wrong character map, cells out of order). The images are what a person sees.
 TEXT_LAYER_INTRO: Final = (
-    "The document's text layer, with the exact characters (take the spelling of names, "
-    "numbers and amounts from here):"
+    "The PDF's embedded text layer follows. Use it only as a hint for finding and reading "
+    "values; it may be out of order, incomplete or differ from the page. Where it "
+    "disagrees with the images, the images are right."
 )
 TRUNCATED_MARK: Final = "\n[... the rest of the document is cut off ...]"
 

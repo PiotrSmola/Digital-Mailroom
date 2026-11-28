@@ -23,6 +23,11 @@ JPEG_QUALITY: Final = 90
 # Rendering resolution cap for PDF pages: 200 dpi reads small print well.
 MAX_RENDER_DPI: Final = 200
 POINTS_PER_INCH: Final = 72
+# Largest photo or scan decoded (as `extraction.ocr.MAX_IMAGE_PIXELS`; repeated here so
+# the child process does not import the OCR module): an A4 page at 600 dpi is about 35
+# million pixels. Pillow's own bomb check (about 89 million pixels) only warns up to
+# twice that, and would still decode such an image.
+MAX_IMAGE_PIXELS: Final = 60_000_000
 
 type PageImages = tuple[Literal["ok"], list[bytes]] | tuple[Literal["unreadable"], str]
 
@@ -65,6 +70,14 @@ def _pdf_pages(data: bytes, max_pages: int, max_side: int) -> PageImages:
 def _picture(data: bytes, max_side: int) -> PageImages:
     try:
         with Image.open(io.BytesIO(data)) as opened:
+            # `open` reads only the header; the size is checked before anything decodes
+            # the pixels (`exif_transpose` does), so a huge image costs no memory.
+            width, height = opened.size
+            if width * height > MAX_IMAGE_PIXELS:
+                return "unreadable", (
+                    f"image too large: {width} x {height} pixels "
+                    f"(at most {MAX_IMAGE_PIXELS:,} pixels)"
+                )
             image = ImageOps.exif_transpose(opened)  # phone photos: apply the rotation
             image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
             return "ok", [_jpeg(image)]
