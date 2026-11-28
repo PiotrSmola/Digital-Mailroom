@@ -51,8 +51,9 @@ export function useRetry({ onRetried }: { onRetried?: (document: FailedDocumentR
           onRetried?.(document);
         })
         .catch((error: unknown) => {
-          // A stale answer (changed meanwhile, no longer FAILED) is announced by
-          // useDocumentAction and refetched; the row shows the fresh state.
+          // A stale answer (changed meanwhile; no longer FAILED: `document_not_retryable`,
+          // or already restarted elsewhere and processing: `document_not_stuck`) is
+          // announced by useDocumentAction and refetched; the row shows the fresh state.
           if (isStaleDocumentError(error)) return;
           setErrors((current) => new Map(current).set(id, error));
         })

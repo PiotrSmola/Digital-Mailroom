@@ -49,7 +49,7 @@ for (const theme of ['light', 'dark'] satisfies Theme[]) {
       await shoot(page, 'failed', theme);
 
       await page.getByRole('button', { name: `Ponów: ${SCAN}` }).click();
-      await expect(page.getByText('Ponowiono przetwarzanie').first()).toBeVisible();
+      await expect(page.getByText('Wznowiono przetwarzanie').first()).toBeVisible();
       await expect(page.getByRole('link', { name: SCAN })).toHaveCount(0);
       await expect(page.getByRole('heading', { level: 2, name: '1 dokument z błędem' })).toBeVisible();
       // Focus stays in the list after the row with the focused button went away.

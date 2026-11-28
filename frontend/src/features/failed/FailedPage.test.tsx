@@ -75,7 +75,7 @@ describe('FailedPage', () => {
 
     await user.click(button);
 
-    expect(await screen.findByText('Ponowiono przetwarzanie')).toBeInTheDocument();
+    expect(await screen.findByText('Wznowiono przetwarzanie')).toBeInTheDocument();
     expect(screen.getByText(`${SCAN} wraca do etapu „Odczyt danych”.`)).toBeInTheDocument();
     expect(sent).toEqual({ version: 7 });
     expect(mockDb.find(SCAN_ID)?.status).toBe('CLASSIFIED');
@@ -105,6 +105,31 @@ describe('FailedPage', () => {
     expect(await screen.findByText('Dokument zmienił się w międzyczasie')).toBeInTheDocument();
     // Handled by the notification: no inline error next to the button.
     expect(screen.queryByText('Nie udało się ponowić.')).not.toBeInTheDocument();
+  });
+
+  it('treats "not stuck" as a stale answer: someone else already restarted the document', async () => {
+    // Retried elsewhere a moment ago: CLASSIFIED and fresh, so a second retry is refused.
+    server.use(
+      http.post(
+        '*/api/documents/:id/retry',
+        () => {
+          retryDirectly(SCAN_ID);
+          return HttpResponse.json({ code: 'document_not_stuck', details: { status: 'CLASSIFIED' } }, { status: 409 });
+        },
+        { once: true },
+      ),
+    );
+    const { user } = renderApp('/failed', { user: ADMIN });
+    const table = await findTable();
+
+    await user.click(table.getByRole('button', { name: `Ponów: ${SCAN}` }));
+
+    expect(await screen.findByText('Dokument zmienił się w międzyczasie')).toBeInTheDocument();
+    expect(screen.getByText('Tego dokumentu nie można teraz ponowić: przetwarzanie trwa albo zmieniło się niedawno.')).toBeInTheDocument();
+    // No inline error; the refetched list no longer has the row.
+    expect(screen.queryByText(/Nie udało się ponowić/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: '1 dokument z błędem' })).toBeInTheDocument();
+    expect((await findTable()).queryByRole('link', { name: SCAN })).not.toBeInTheDocument();
   });
 
   it('shows other failures next to the button and keeps the row', async () => {

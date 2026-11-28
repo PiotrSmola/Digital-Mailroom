@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ACCOUNTING_REVIEWER, renderApp } from '../../../test/render';
+import { ACCOUNTING_REVIEWER, ADMIN, renderApp } from '../../../test/render';
 import { mockDb, server } from '../../../test/server';
 import { FetchXhr } from './fetchXhr.test-helper';
 import { MAX_UPLOAD_BYTES } from './uploadFile';
@@ -75,6 +75,31 @@ describe('uploading from the inbox', () => {
     );
   });
 
+  it('links a duplicate also when the document with the same bytes was rejected', async () => {
+    const { user, dialog, input } = await openDialog();
+    await user.upload(input, pdf('odrzucony.pdf', 'rejected bytes'));
+    await waitFor(() => {
+      expect(item(dialog, 'odrzucony.pdf')).toHaveTextContent('Przesłano');
+    });
+    const first = mockDb.all().find((document) => document.file.filename === 'odrzucony.pdf');
+    if (!first) throw new Error('not uploaded');
+    // The pipeline stops it for a person, who rejects it.
+    mockDb.settle();
+    const settled = mockDb.find(first.id);
+    if (!settled) throw new Error('gone');
+    mockDb.reject(ADMIN, first.id, { version: settled.version, reason: 'illegible' });
+    expect(mockDb.find(first.id)?.status).toBe('REJECTED');
+
+    await user.upload(input, pdf('jeszcze-raz.pdf', 'rejected bytes'));
+    await waitFor(() => {
+      expect(item(dialog, 'jeszcze-raz.pdf')).toHaveTextContent('Ten plik jest już w systemie.');
+    });
+    expect(within(item(dialog, 'jeszcze-raz.pdf')).getByRole('link', { name: 'Otwórz istniejący dokument' })).toHaveAttribute(
+      'href',
+      `/documents/${first.id}`,
+    );
+  });
+
   it('refuses empty, too large and unsupported files before sending them', async () => {
     const requests = vi.fn();
     server.events.on('request:start', ({ request }) => {
@@ -137,6 +162,13 @@ describe('uploading from the inbox', () => {
     });
     // A reviewer's own upload stays visible to them until it is classified.
     expect(mockDb.all().find((document) => document.file.filename === 'upuszczony.pdf')?.uploadedBy?.id).toBe(ACCOUNTING_REVIEWER.id);
+
+    // Nothing opened the dialog but the drop: focus goes to the header's upload button.
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Prześlij dokumenty' })).toHaveFocus();
   });
 
   it('ignores drags that carry no files', async () => {
