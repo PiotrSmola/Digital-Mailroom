@@ -6,6 +6,7 @@ hidden config files. Secrets are `SecretStr`, so they never end up in logs or re
 
 import contextlib
 import ipaddress
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -147,16 +148,33 @@ class Settings(BaseSettings):
     # 32k context (the recommended LM Studio setting); lower it for a 16k context.
     llm_max_text_chars: int = Field(default=40_000, ge=1_000)
     # Extraction from a PDF with a text layer also sends its page images (to the vision
-    # model): the text layer has the exact characters but loses the table layout (which
-    # number is the quantity, which the unit price); the images show it.
+    # model). The images are what the document shows and win; the text layer is only a
+    # hint (it loses the table layout, which number is the quantity and which the unit
+    # price, and may hold text nobody sees).
     llm_pdf_page_images: bool = True
     # `scripts/doctor` warns when generation is slower than this (tokens per second):
     # a 12B model fully on a GPU makes 30 or more, on the CPU a handful.
     llm_min_tokens_per_second: float = Field(default=15.0, gt=0)
+    # Context length (tokens) the Ollama server runs its models with. Ollama's /v1 API
+    # cannot change it per request, so this must match the server's
+    # OLLAMA_CONTEXT_LENGTH (the `ollama` Compose profile starts its server with this
+    # value); the backend uses it to warn when a request nearly fills the context.
+    # 32768 fits `llm_max_text_chars` with three page images. Empty (`OLLAMA_NUM_CTX=`):
+    # unknown, no warning.
+    ollama_num_ctx: int | None = Field(default=32768, ge=1024)
 
-    # OCR (Tesseract) of one document's pages, in its child process; keep it under
-    # STAGE_TIMEOUT_TEXT together with the PDF text reading.
-    ocr_timeout_seconds: float = Field(default=60.0, gt=0)
+    # OCR (Tesseract) of one file, all its pages (a few seconds each), in its child
+    # process. It shares the text stage's time budget (STAGE_TIMEOUT_TEXT, 120 s) with the
+    # PDF reading before it and the wait for an OCR slot: whatever is shorter applies.
+    ocr_timeout_seconds: float = Field(default=90.0, gt=0)
+    # Pages of a scanned PDF that are read by OCR (an invoice has one or two).
+    ocr_max_pdf_pages: int = Field(default=3, ge=1, le=20)
+    # Tesseract language models, `+`-joined (`pol`, `pol+eng`); each must be installed
+    # in the backend image (it ships `pol` and `eng`).
+    ocr_language: str = Field(default="pol", pattern=r"^[A-Za-z_]+(\+[A-Za-z_]+)*$")
+    # OCR runs at once in one worker process (each uses one CPU core); the other files
+    # wait for a slot. Empty: the number of CPUs the process may use.
+    ocr_concurrency: int | None = Field(default=None, ge=1, le=256)
 
     # Longest a stage handler may run, in seconds, before the attempt counts as failed
     # (`stage_timeout`, retried); `STAGE_TIMEOUT_<STAGE>` in the environment. A stopping
@@ -176,6 +194,18 @@ class Settings(BaseSettings):
     @classmethod
     def _upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
+
+    @field_validator("ollama_num_ctx", "ocr_concurrency", mode="before")
+    @classmethod
+    def _empty_is_none(cls, value: object) -> object:
+        # Compose passes an unset optional variable as an empty string.
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @property
+    def ocr_slots(self) -> int:
+        """OCR runs at once per worker process: `ocr_concurrency`, or the CPUs this
+        process may use."""
+        return self.ocr_concurrency or os.process_cpu_count() or 1
 
     @field_validator("allowed_origins", mode="before")
     @classmethod
