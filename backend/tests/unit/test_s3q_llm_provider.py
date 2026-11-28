@@ -17,7 +17,8 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from PIL import Image
@@ -832,10 +833,101 @@ async def test_reasoning_effort_and_the_token_budget_per_server(
     assert classify["max_tokens"] == 64 + BUDGET[effort]
     assert extract["max_tokens"] == 1000 + BUDGET[effort]
     for request in (classify, extract):
-        if server == "lmstudio" or effort != "none":
-            assert request["reasoning_effort"] == effort
-        else:
-            assert "reasoning_effort" not in request  # Ollama refuses it for plain models
+        # Both servers get it, "none" included (Ollama: `think: false`).
+        assert request["reasoning_effort"] == effort
+        assert "options" not in request  # Ollama's /v1 ignores it: num_ctx is server-side
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        '"s3q/text-model" does not support thinking',  # Ollama, effort for a plain model
+        'invalid reasoning value: "none" (must be "low", "medium" or "high")',
+        "invalid think value",  # older Ollama
+    ],
+)
+async def test_a_refused_reasoning_effort_is_dropped_for_that_model(
+    make_rig: Any, stub: Stub, events: Events, message: str
+) -> None:
+    rig: Rig = make_rig(stub.url, llm_provider="ollama", llm_reasoning_effort="low")
+    stub.queue(Reply(status=400, error=message), INVOICE_ANSWER, VALID_JSON)
+    first = await rig.run_classify(rig.snapshot())
+    second = await rig.run_extract(rig.snapshot(doc_type=DocType.INVOICE))
+
+    assert isinstance(first, Advance) and isinstance(second, Advance)
+    refused, retried, extract = stub.requests
+    assert refused["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in retried and "reasoning_effort" not in extract
+    assert "response_format" in retried  # only the refused detail is switched off
+    assert events.names.count("llm_reasoning_effort_unsupported") == 1
+
+
+async def test_reasoning_and_schema_refusals_are_both_handled(
+    make_rig: Any, stub: Stub, events: Events
+) -> None:
+    rig: Rig = make_rig(stub.url, llm_provider="ollama")
+    stub.queue(
+        Reply(status=400, error="invalid reasoning value"),
+        Reply(status=400, error="response_format json_schema is not supported"),
+        INVOICE_ANSWER,
+    )
+    result = await rig.run_classify(rig.snapshot())
+
+    assert isinstance(result, Advance)
+    last = stub.requests[-1]
+    assert "reasoning_effort" not in last and "response_format" not in last
+    assert len(stub.requests) == 3
+
+
+async def test_a_400_about_reasoning_after_dropping_it_is_a_rejection(
+    make_rig: Any, stub: Stub
+) -> None:
+    rig: Rig = make_rig(stub.url, llm_provider="ollama")
+    stub.queue(Reply(status=400, error="reasoning broke"), Reply(status=400, error="reasoning"))
+    result = await rig.run_classify(rig.snapshot())
+
+    assert isinstance(result, Fail) and result.error_code == LLM_REQUEST_REJECTED
+    assert len(stub.requests) == 2  # no loop
+
+
+def _with_num_ctx(settings: Settings, num_ctx: int | None) -> Settings:
+    """Settings as `ollama_num_ctx` arrives in config (read with getattr until then)."""
+    values = {name: getattr(settings, name) for name in type(settings).model_fields}
+    values["ollama_num_ctx"] = num_ctx
+    return cast(Settings, SimpleNamespace(**values))
+
+
+@pytest.mark.parametrize("server", ["lmstudio", "ollama"])
+def test_the_ollama_context_length_is_read_from_the_settings(tmp_path: Path, server: str) -> None:
+    settings = _with_num_ctx(make_settings(tmp_path, "http://x/v1", llm_provider=server), 8192)
+    config = openai_compatible.ProviderConfig.from_settings(settings)
+    assert config.context_length == (8192 if server == "ollama" else None)
+    plain = make_settings(tmp_path, "http://x/v1", llm_provider="ollama")
+    if not hasattr(plain, "ollama_num_ctx"):  # before config has the setting
+        assert openai_compatible.ProviderConfig.from_settings(plain).context_length is None
+
+
+@pytest.mark.parametrize(("context", "warned"), [(20, True), (32768, False), (None, False)])
+async def test_a_prompt_that_fills_the_ollama_context_is_logged(
+    tmp_path: Path, stub: Stub, events: Events, context: int | None, warned: bool
+) -> None:
+    settings = _with_num_ctx(make_settings(tmp_path, stub.url, llm_provider="ollama"), context)
+    provider = OpenAICompatibleProvider.from_settings(settings)
+    try:
+        stub.queue(INVOICE_ANSWER)  # the stub reports 10 prompt tokens; 64 are asked for
+        rig = Rig(
+            make_settings(tmp_path, stub.url), provider, ClassifyStage(lambda: provider),
+            ExtractStage(lambda: provider), tmp_path,
+        )  # fmt: skip
+        result = await rig.run_classify(rig.snapshot())
+    finally:
+        await provider.aclose()
+
+    assert isinstance(result, Advance)
+    assert ("llm_context_nearly_full" in events.names) is warned
+    (request,) = stub.requests
+    # The context length is never sent: Ollama's /v1 has no field for it.
+    assert "options" not in request and "num_ctx" not in request
 
 
 # ---------------------------------------------------------------- models on the results

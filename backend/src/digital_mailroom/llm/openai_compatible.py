@@ -15,8 +15,18 @@ What a request looks like:
   `llm_answer_not_plain_json`);
 - `max_tokens` = `LLM_MAX_TOKENS` plus the reasoning budget of `LLM_REASONING_EFFORT`
   (a thinking model's hidden tokens count against it too); `reasoning_effort` is sent in
-  the body (LM Studio always, so "none" switches thinking off; Ollama only when it is not
-  "none", because Ollama refuses it for models that cannot think).
+  the body to both servers, "none" included: it switches thinking off. Ollama (since
+  0.13) maps "none" to `think: false`, which every model accepts, while a thinking model
+  that gets no `reasoning_effort` thinks by default. A server that refuses the parameter
+  (HTTP 400 about thinking or reasoning: an older Ollama, or an effort other than "none"
+  for a model that cannot think) is asked again without it, for that model from then on
+  (logged as `llm_reasoning_effort_unsupported`).
+- Context length: Ollama's `/v1/chat/completions` has no field for `num_ctx` (it builds
+  the model options from the OpenAI fields only and ignores unknown ones), so the
+  context is set on the Ollama server (`OLLAMA_CONTEXT_LENGTH`, or `num_ctx` in a
+  Modelfile). Ollama cuts a longer prompt silently, so with `OLLAMA_NUM_CTX` set a
+  request whose prompt leaves no room for the answer is logged as
+  `llm_context_nearly_full`.
 
 Input: a document with usable text (a PDF's text layer, an e-mail) goes to the text
 model as text. An image, or a PDF without text, goes to the vision model as page images
@@ -106,13 +116,16 @@ _MISSING_MODEL: Final = re.compile(
 )
 # A refusal of the structured-output request itself.
 _SCHEMA_REFUSED: Final = re.compile(r"response_format|json_schema|schema|grammar", re.IGNORECASE)
+# A refusal of `reasoning_effort` (Ollama: `"<model>" does not support thinking`,
+# `invalid reasoning value: ...`, older versions `invalid think value`).
+_REASONING_REFUSED: Final = re.compile(r"\bthink|reasoning", re.IGNORECASE)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ProviderConfig:
     kind: ServerKind
     base_url: str
-    api_key: str
+    api_key: str = dataclasses.field(repr=False)  # never in a log line or a traceback
     text_model: str
     vision_model: str
     request_timeout: float = 240.0
@@ -124,15 +137,21 @@ class ProviderConfig:
     image_max_side: int = 1600
     max_text_chars: int = 40_000
     pdf_page_images: bool = True
+    # The context length the server was started with, when known (Ollama:
+    # `OLLAMA_NUM_CTX`, which must match the server's `OLLAMA_CONTEXT_LENGTH`). It is not
+    # sent (see the module documentation); it only warns about a full context.
+    context_length: int | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "ProviderConfig":
+        context_length: int | None = None
         if settings.llm_provider == "lmstudio":
             kind: ServerKind = "lmstudio"
             base_url = settings.lmstudio_base_url
         elif settings.llm_provider == "ollama":
             kind = "ollama"
             base_url = settings.ollama_base_url
+            context_length = getattr(settings, "ollama_num_ctx", None)
         else:
             raise ProviderNotConfigured(
                 f"LLM_PROVIDER={settings.llm_provider} is not an OpenAI-compatible server"
@@ -152,6 +171,7 @@ class ProviderConfig:
             image_max_side=settings.llm_image_max_side,
             max_text_chars=settings.llm_max_text_chars,
             pdf_page_images=settings.llm_pdf_page_images,
+            context_length=context_length,
         )
 
 
@@ -195,6 +215,8 @@ class OpenAICompatibleProvider:
         )
         # Models whose server refused `response_format: json_schema`.
         self._schemaless: set[str] = set()
+        # Models whose server refused `reasoning_effort`.
+        self._no_reasoning: set[str] = set()
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "OpenAICompatibleProvider":
@@ -321,7 +343,8 @@ class OpenAICompatibleProvider:
         pdf_images: bool = False,
     ) -> tuple[str, list[ChatCompletionContentPartParam]]:
         """The model to ask and the user message: text; page images plus OCR text; or,
-        with `pdf_images`, a PDF's text layer plus its page images (the layout)."""
+        with `pdf_images`, a PDF's page images (the source to read) plus its text layer
+        (only a hint: it need not match what is printed)."""
         text = (document.source_text or "").strip()
         if text and document.content_kind is not ContentKind.IMAGE:
             if pdf_images and document.content_kind is ContentKind.TEXT:
@@ -387,23 +410,29 @@ class OpenAICompatibleProvider:
         purpose: str,
         attempt: int,
     ) -> _Answer:
-        structured = model not in self._schemaless
-        try:
-            return await self._request(
-                model, conversation, schema, schema_name, max_tokens, deadline, structured
-            )
-        except _SchemaRefused as refused:
-            self._schemaless.add(model)
-            logger.warning(
-                "llm_structured_output_unsupported",
-                model=model,
-                detail=str(refused),
-                purpose=purpose,
-                attempt=attempt,
-            )
-            return await self._request(
-                model, conversation, schema, schema_name, max_tokens, deadline, False
-            )
+        # Each refusal switches one request detail off for this model, so this asks at
+        # most three times.
+        while True:
+            try:
+                return await self._request(
+                    model,
+                    conversation,
+                    schema,
+                    schema_name,
+                    max_tokens,
+                    deadline,
+                    structured=model not in self._schemaless,
+                    reasoning=model not in self._no_reasoning,
+                )
+            except _SchemaRefused as refused:
+                self._schemaless.add(model)
+                event = "llm_structured_output_unsupported"
+                detail = str(refused)
+            except _ReasoningRefused as refused:
+                self._no_reasoning.add(model)
+                event = "llm_reasoning_effort_unsupported"
+                detail = str(refused)
+            logger.warning(event, model=model, detail=detail, purpose=purpose, attempt=attempt)
 
     async def _request(
         self,
@@ -413,7 +442,9 @@ class OpenAICompatibleProvider:
         schema_name: str,
         max_tokens: int,
         deadline: float | None,
+        *,
         structured: bool,
+        reasoning: bool,
     ) -> _Answer:
         config = self._config
         response_format: ResponseFormatJSONSchema | openai.Omit = openai.omit
@@ -423,8 +454,9 @@ class OpenAICompatibleProvider:
                 "json_schema": {"name": schema_name, "schema": schema, "strict": True},
             }
         extra_body: dict[str, object] = {}
-        if config.kind == "lmstudio" or config.reasoning_effort != "none":
+        if reasoning:
             extra_body["reasoning_effort"] = config.reasoning_effort
+        requested_tokens = max_tokens + REASONING_BUDGET.get(config.reasoning_effort, 0)
         timeout = self._timeout(deadline, model)
         loop = asyncio.get_running_loop()
         started = loop.time()  # a duration, not a date: the event loop's monotonic clock
@@ -434,7 +466,7 @@ class OpenAICompatibleProvider:
                 messages=conversation.messages(None if structured else schema),
                 temperature=0,
                 seed=config.seed,
-                max_tokens=max_tokens + REASONING_BUDGET.get(config.reasoning_effort, 0),
+                max_tokens=requested_tokens,
                 response_format=response_format,
                 extra_body=extra_body or None,
                 timeout=timeout,
@@ -452,7 +484,7 @@ class OpenAICompatibleProvider:
                 model=model,
             ) from None
         except openai.APIStatusError as error:
-            raise self._status_error(error, model, structured) from None
+            raise self._status_error(error, model, structured, reasoning) from None
         except openai.OpenAIError as error:
             raise ProviderUnavailable(
                 f"{config.kind}: {type(error).__name__}: {error}", model=model
@@ -464,8 +496,8 @@ class OpenAICompatibleProvider:
         # Thinking models return their reasoning beside the answer (LM Studio, Ollama:
         # `reasoning_content` / `reasoning`); only its length is logged.
         extra = (choice.message.model_extra or {}) if choice else {}
-        reasoning = extra.get("reasoning_content") or extra.get("reasoning") or ""
-        reasoning_chars = len(reasoning) if isinstance(reasoning, str) else 0
+        thoughts = extra.get("reasoning_content") or extra.get("reasoning") or ""
+        reasoning_chars = len(thoughts) if isinstance(thoughts, str) else 0
         usage = completion.usage
         logger.info(
             "llm_request",
@@ -477,11 +509,22 @@ class OpenAICompatibleProvider:
             reasoning_chars=reasoning_chars,
             finish_reason=finish_reason,
         )
+        context = config.context_length
+        if context and usage and usage.prompt_tokens + requested_tokens > context:
+            # Ollama drops what does not fit without an error: earlier messages, the
+            # start of the prompt, or the end of the answer.
+            logger.warning(
+                "llm_context_nearly_full",
+                model=model,
+                prompt_tokens=usage.prompt_tokens,
+                max_tokens=requested_tokens,
+                context_length=context,
+            )
         conversation.last_seconds = seconds
         return _Answer(text, finish_reason, seconds, reasoning_chars)
 
     def _status_error(
-        self, error: openai.APIStatusError, model: str, structured: bool
+        self, error: openai.APIStatusError, model: str, structured: bool, reasoning: bool
     ) -> Exception:
         config = self._config
         status = error.status_code
@@ -500,6 +543,8 @@ class OpenAICompatibleProvider:
             )
         if status in (408, 409, 425, 429) or status >= 500:
             return ProviderUnavailable(f"{where}: HTTP {status}: {detail}", model=model)
+        if reasoning and _REASONING_REFUSED.search(detail):
+            return _ReasoningRefused(f"HTTP {status}: {detail}", model=model)
         if structured and _SCHEMA_REFUSED.search(detail):
             return _SchemaRefused(f"HTTP {status}: {detail}", model=model)
         return RequestRejected(
@@ -515,6 +560,10 @@ def image_part(jpeg: bytes) -> ChatCompletionContentPartImageParam:
 
 class _SchemaRefused(LlmError):
     """The server refused `response_format: json_schema` (handled inside the provider)."""
+
+
+class _ReasoningRefused(LlmError):
+    """The server refused `reasoning_effort` (handled inside the provider)."""
 
 
 class _Conversation:

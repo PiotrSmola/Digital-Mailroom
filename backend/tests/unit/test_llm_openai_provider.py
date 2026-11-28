@@ -36,6 +36,7 @@ from digital_mailroom.llm import (
     OpenAICompatibleProvider,
     build_provider,
     openai_compatible,
+    prompts,
 )
 from digital_mailroom.llm.schema import classification_schema, response_schema
 from digital_mailroom.pipeline.contracts import (
@@ -748,15 +749,16 @@ async def test_reasoning_effort_adds_its_budget_to_max_tokens(
     assert request["reasoning_effort"] == "medium"
 
 
-async def test_ollama_gets_no_reasoning_effort_when_it_is_none(
+async def test_ollama_gets_reasoning_effort_none_to_switch_thinking_off(
     make_stages: Any, stub: Stub, tmp_path: Path
 ) -> None:
+    # Ollama maps "none" to `think: false`; without it a thinking model thinks.
     stages: Stages = make_stages(make_settings(tmp_path, stub.url, llm_provider="ollama"))
     stub.queue('{"doc_type": "invoice"}')
     await stages.run_classify(text_pdf(stages.settings))
 
     (request,) = stub.requests
-    assert "reasoning_effort" not in request
+    assert request["reasoning_effort"] == "none"
 
 
 async def test_a_text_pdf_also_sends_its_page_images(
@@ -783,7 +785,11 @@ async def test_a_text_pdf_also_sends_its_page_images(
     assert extract_request["model"] == VISION_MODEL
     assert len(images_of(extract_request)) == 1
     assert INVOICE_TEXT in texts_of(extract_request)
-    assert "exact characters" in texts_of(extract_request)
+    sent = texts_of(extract_request)
+    # The images are the source; the text layer is only a hint (it need not match them).
+    assert prompts.TEXT_LAYER_INTRO in sent
+    assert "exact characters" not in sent
+    assert "only as a hint" in sent and "the images are right" in sent
 
 
 async def test_long_text_is_cut(make_stages: Any, stub: Stub, tmp_path: Path) -> None:
