@@ -3,6 +3,7 @@
 import { CircleAlert, RotateCw, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cn } from '../../components/ui/cn';
 import {
@@ -15,7 +16,6 @@ import {
   TableScroller,
 } from '../../components/ui/Table';
 import { TextLink } from '../../components/ui/TextLink';
-import { TONE_CLASSES } from '../../components/ui/tones';
 import { enumLabel, errorMessage } from '../../lib/codes';
 import { formatCount, formatDateTime } from '../../lib/format';
 import { currentLanguage } from '../../lib/i18n';
@@ -148,16 +148,10 @@ function Reason({ document }: { document: FailedDocumentRow }) {
   const technical = technicalMessage(document);
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">
-      {/* Not the kit's Badge: that one truncates, and a reason must never be cut off. */}
-      <span
-        className={cn(
-          'inline-flex max-w-full items-start gap-1.5 rounded-md border px-2 py-0.5 text-[0.8125rem] leading-5 font-medium',
-          TONE_CLASSES.danger,
-        )}
-      >
-        <TriangleAlert aria-hidden="true" className="mt-[3px] size-3.5 shrink-0" />
-        <span>{enumLabel('StageErrorCode', failure.errorCode)}</span>
-      </span>
+      {/* `wrap`: a reason must never be cut off. */}
+      <Badge tone="danger" icon={TriangleAlert} wrap>
+        {enumLabel('StageErrorCode', failure.errorCode)}
+      </Badge>
       {hint ? <p className="text-sm text-fg-muted">{hint}</p> : null}
       {technical ? (
         <p className="w-full rounded-md bg-surface-muted px-2 py-1.5 text-xs text-fg-muted">

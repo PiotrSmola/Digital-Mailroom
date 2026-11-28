@@ -34,7 +34,7 @@
   "technicalMessage": "Komunikat techniczny",
   "retry": "Ponów",
   "retryFor": "Ponów: {{filename}}",
-  "retried": "Ponowiono przetwarzanie",
+  "retried": "Wznowiono przetwarzanie",
   "retriedBody": "{{filename}} wraca do etapu „{{stage}}”.",
   "retryFailed": "Nie udało się ponowić",
   "noActions": "Brak działań",

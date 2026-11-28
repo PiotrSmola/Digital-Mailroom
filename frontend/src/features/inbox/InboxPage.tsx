@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { FileUp, SearchX } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { queryKeys } from '../../api/queryKeys';
@@ -54,6 +54,12 @@ export function InboxPage() {
     openerRef.current = opener;
     setUploadOpen(true);
   };
+  // Read by the dialog when it closes, so a gone opener falls back to the header's button.
+  const [returnFocusTo] = useState<RefObject<HTMLElement | null>>(() => ({
+    get current() {
+      return openerRef.current?.isConnected ? openerRef.current : headerUploadRef.current;
+    },
+  }));
   const [queue] = useState(
     () =>
       new UploadQueue(({ id }) => {
@@ -193,7 +199,7 @@ export function InboxPage() {
         onOpenChange={setUploadOpen}
         queue={queue}
         dragging={dragging}
-        returnFocus={() => (openerRef.current?.isConnected ? openerRef.current : headerUploadRef.current)}
+        returnFocusTo={returnFocusTo}
       />
       {dragging && !uploadOpen ? <DropOverlay /> : null}
     </Page>

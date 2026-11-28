@@ -2,7 +2,7 @@
 // the overlay shown while files are dragged over the inbox, and the window-wide drop
 // handling behind both.
 import { Ban, CircleAlert, CircleCheck, Clock, FileUp, Info, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../../../components/ui/Button';
@@ -195,13 +195,14 @@ interface UploadDialogProps {
   /** Files are being dragged over the window (the zone shows it). */
   dragging: boolean;
   /**
-   * The element focus returns to on close. The dialog is opened from several places
-   * (and by a drop), not by a Radix trigger, so it is told where to go back.
+   * Where focus returns on close (the kit's `returnFocusTo`). The dialog is opened from
+   * several places and by a drop, not by a Radix trigger, and its opener may be gone by
+   * the time it closes (the empty state's button once the list has rows).
    */
-  returnFocus: () => HTMLElement | null;
+  returnFocusTo: RefObject<HTMLElement | null>;
 }
 
-export function UploadDialog({ open, onOpenChange, queue, dragging, returnFocus }: UploadDialogProps) {
+export function UploadDialog({ open, onOpenChange, queue, dragging, returnFocusTo }: UploadDialogProps) {
   const { t } = useTranslation('inbox');
   const inputRef = useRef<HTMLInputElement>(null);
   const { items, lastFinished } = useUploadSnapshot(queue);
@@ -219,10 +220,7 @@ export function UploadDialog({ open, onOpenChange, queue, dragging, returnFocus 
         title={t('upload.title')}
         description={t('upload.description')}
         className="sm:max-w-xl"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          returnFocus()?.focus();
-        }}
+        returnFocusTo={returnFocusTo}
       >
         <div
           className={cn(

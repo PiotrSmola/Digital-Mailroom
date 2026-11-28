@@ -34,7 +34,7 @@
   "technicalMessage": "Technical message",
   "retry": "Retry",
   "retryFor": "Retry: {{filename}}",
-  "retried": "Processing restarted",
+  "retried": "Processing resumed",
   "retriedBody": "{{filename}} goes back to the “{{stage}}” stage.",
   "retryFailed": "The retry did not work",
   "noActions": "No actions",
