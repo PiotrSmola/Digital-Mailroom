@@ -162,6 +162,18 @@ def api_finding(f, stage):
     }
 
 
+def evidence(params) -> dict:
+    """The grounding evidence of a field-state row (contract 1.2, `FieldStateEntry`):
+    `basis` (`xml`, `source_text`, `rule`), the evidence's offsets in the source text and
+    the rule that vouched for (or failed) the value, from the row's `params`."""
+    return {
+        "basis": params.get("basis"),
+        "start": int(params["start"]) if "start" in params else None,
+        "end": int(params["end"]) if "end" in params else None,
+        "rule": params.get("rule"),
+    }
+
+
 def validate(extracted_snake: dict, *, reference: date, from_xml: bool):
     invoice = Invoice.model_validate(extracted_snake)
     rules = rule_findings(invoice, reference_date=reference, duplicates=())
@@ -175,6 +187,7 @@ def validate(extracted_snake: dict, *, reference: date, from_xml: bool):
         {
             "path": camel_path(f.field),
             "state": f.field_state.value,
+            **evidence(f.params),
             "findings": failed_by_field.get(camel_path(f.field), []),
         }
         for f in fields
@@ -198,7 +211,16 @@ def validate_final(final_snake: dict, *, reference: date):
         api_path = camel_path(path)
         failed = failed_by_field.get(api_path, [])
         states.append(
-            {"path": api_path, "state": "rule_failed" if failed else "confirmed", "findings": failed}
+            {
+                "path": api_path,
+                "state": "rule_failed" if failed else "confirmed",
+                # A person typed or checked every value: only a failed rule is evidence.
+                "basis": "rule" if failed else None,
+                "start": None,
+                "end": None,
+                "rule": failed[0]["code"] if failed else None,
+                "findings": failed,
+            }
         )
     return findings, states
 

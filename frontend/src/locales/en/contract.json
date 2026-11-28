@@ -47,6 +47,11 @@
       "rule_failed": "Failed a check",
       "model_judgement": "Automatic assessment"
     },
+    "FieldStateBasis": {
+      "xml": "KSeF XML file",
+      "source_text": "Document text",
+      "rule": "Check rule"
+    },
     "UserRole": {
       "admin": "Administrator",
       "reviewer": "Reviewer"
@@ -161,6 +166,11 @@
     "uncertain": "Read automatically, but the value was not found in the document. Check it.",
     "rule_failed": "A check marks this value as wrong.",
     "model_judgement": "An assessment read automatically; by nature it does not appear in the document as such."
+  },
+  "fieldStateBasisHint": {
+    "xml": "The value comes straight from the KSeF XML file.",
+    "source_text": "The value was found in the document text.",
+    "rule": "Confirmed by the “{{rule}}” check."
   },
   "vatRate": {
     "23": "23%",

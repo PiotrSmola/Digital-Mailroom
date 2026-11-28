@@ -72,6 +72,10 @@ describe.each(LANGUAGES)('translations (%s)', (language) => {
     expect(SCHEMA_ENUMS.FieldState.filter((state) => !has(`fieldStateHint.${state}`))).toEqual([]);
   });
 
+  it('every basis of a field state has a hint (contract 1.2)', () => {
+    expect(SCHEMA_ENUMS.FieldStateBasis.filter((basis) => !has(`fieldStateBasisHint.${basis}`))).toEqual([]);
+  });
+
   it('labels are not the raw codes (except proper names)', () => {
     expect(t('enums.DocumentStatus.NEEDS_REVIEW')).not.toBe('NEEDS_REVIEW');
     expect(t('enums.DocType.invoice')).not.toBe('invoice');

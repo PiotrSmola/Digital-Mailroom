@@ -298,12 +298,50 @@ export type FieldState =
   /** It could be grounded, but was not. */
   | 'uncertain';
 
+/**
+ * What a field state rests on (`FieldStateEntry.basis`; the `basis` of a field-state row
+ * in the backend, `pipeline/stages/validate.py`). Contract 1.2.
+ */
+export type FieldStateBasis =
+  /**
+   * A rule decided: a passed rule vouched for the value (a checksum, or arithmetic that
+   * ties a short value to grounded ones) for `confirmed`, or a rule failed for it for
+   * `rule_failed`. `rule` names it.
+   */
+  | 'rule'
+  /**
+   * Found in the source text (the PDF text layer, the e-mail body, the OCR text of an
+   * image); `start` and `end` locate the evidence when known.
+   */
+  | 'source_text'
+  /** KSeF XML: the value is the document itself. */
+  | 'xml';
+
 export type FieldStateEntry = {
   __typename?: 'FieldStateEntry';
+  /**
+   * The grounding evidence (contract 1.2): what the state rests on. Null when nothing
+   * vouched for the value (`uncertain`, `model_judgement`) and in `finalFieldStates` for a
+   * `confirmed` leaf (a person entered or checked it).
+   */
+  basis?: Maybe<FieldStateBasis>;
+  /** With `source_text`: where the evidence ends (exclusive offset, greater than `start`). Null with `start`. */
+  end?: Maybe<Scalars['Int']['output']>;
   /** The failed findings whose `field` is this path (empty unless `rule_failed`). */
   findings: Array<Finding>;
   /** Leaf path, e.g. `seller.nip`, `lines[2].unitNetPrice`. */
   path: Scalars['String']['output'];
+  /**
+   * With `rule`: the rule that vouched for a `confirmed` value (`seller_nip`, `buyer_nip`,
+   * `bank_account`, `buyer_organization`, or an arithmetic rule) or that failed for a
+   * `rule_failed` one (one of `findings`). Null for every other basis.
+   */
+  rule?: Maybe<FindingCode>;
+  /**
+   * With `source_text`: where the evidence starts in the document's source text, as a
+   * 0-based character offset (inclusive). Null otherwise, or when not known.
+   */
+  start?: Maybe<Scalars['Int']['output']>;
   state: FieldState;
 };
 

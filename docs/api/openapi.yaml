@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Digital Mailroom API
-  version: 1.1.0
+  version: 1.2.0
   license:
     name: MIT
     identifier: MIT
@@ -1088,6 +1088,10 @@ components:
         stage:
           type: string
           const: validate
+    FieldStateBasis:
+      description: The values of GraphQL `FieldStateBasis` (what a field state rests on; contract 1.2).
+      type: string
+      enum: [xml, source_text, rule]
     RuleFieldState:
       description: |
         The state of one leaf of corrected data, shaped like GraphQL `FieldStateEntry`. A
@@ -1102,6 +1106,27 @@ components:
         state:
           type: string
           enum: [confirmed, rule_failed]
+        basis:
+          description: |
+            The grounding evidence, as in `FieldStateEntry` (contract 1.2). For corrected
+            data: `rule` for a `rule_failed` leaf, null for a `confirmed` one (a person
+            typed or checked it). Optional: absent means null.
+          oneOf:
+            - $ref: '#/components/schemas/FieldStateBasis'
+            - type: 'null'
+        start:
+          description: With basis `source_text`, the 0-based start offset of the evidence in the source text; null otherwise (always null for corrected data).
+          type: ['integer', 'null']
+          minimum: 0
+        end:
+          description: With basis `source_text`, the exclusive end offset of the evidence; null otherwise (always null for corrected data).
+          type: ['integer', 'null']
+          minimum: 1
+        rule:
+          description: With basis `rule`, the rule code (here, one of the failed `findings`); null otherwise.
+          oneOf:
+            - $ref: '#/components/schemas/RuleCode'
+            - type: 'null'
         findings:
           description: The failed findings whose `field` is this path (empty unless `rule_failed`).
           type: array

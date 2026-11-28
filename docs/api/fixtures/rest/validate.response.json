@@ -123,166 +123,298 @@
     {
       "path": "number",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "issueDate",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "saleDate",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "placeOfIssue",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "currency",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.name",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.nip",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.addressLine1",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.addressLine2",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.countryCode",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.name",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.nip",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.addressLine1",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.addressLine2",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.countryCode",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].position",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].name",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].unit",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].quantity",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].unitNetPrice",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].netValue",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].vatRate",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].position",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].name",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].unit",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].quantity",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].unitNetPrice",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].netValue",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].vatRate",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "rateTotals[0].rate",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "rateTotals[0].net",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "rateTotals[0].vat",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "totalNet",
       "state": "rule_failed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "totals",
       "findings": [
         {
           "code": "totals",
@@ -300,11 +432,19 @@
     {
       "path": "totalVat",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "totalGross",
       "state": "rule_failed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "totals",
       "findings": [
         {
           "code": "totals",
@@ -322,21 +462,37 @@
     {
       "path": "payment.dueDate",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "payment.form",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "payment.bankAccount",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "payment.paid",
       "state": "confirmed",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     }
   ]

@@ -10,6 +10,7 @@ import type {
   DocumentOrder,
   DocumentStatus,
   FieldState,
+  FieldStateBasis,
   FindingCode,
   FindingKind,
   RejectionReason,
@@ -28,6 +29,7 @@ export type {
   DocumentOrder,
   DocumentStatus,
   FieldState,
+  FieldStateBasis,
   FindingCode,
   FindingKind,
   RejectionReason,
@@ -102,6 +104,9 @@ export const FIELD_STATES = [
   'rule_failed',
   'model_judgement',
 ] as const satisfies readonly FieldState[];
+
+/** What a field state rests on (contract 1.2, `FieldStateEntry.basis`). */
+export const FIELD_STATE_BASES = ['xml', 'source_text', 'rule'] as const satisfies readonly FieldStateBasis[];
 
 export const USER_ROLES = ['admin', 'reviewer'] as const satisfies readonly UserRole[];
 
@@ -227,6 +232,7 @@ export const SCHEMA_ENUMS = {
   Department: DEPARTMENTS,
   ContentKind: CONTENT_KINDS,
   FieldState: FIELD_STATES,
+  FieldStateBasis: FIELD_STATE_BASES,
   UserRole: USER_ROLES,
   FindingCode: FINDING_CODES,
   FindingKind: FINDING_KINDS,

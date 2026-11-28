@@ -155,6 +155,22 @@ filled from `params`. A finding's `field` is a leaf (shown at that field), a con
 for the whole document). For every rule that held there is one finding with
 `passed: true`, no kind, no field and empty params ("13 checks passed").
 
+**Grounding evidence** (contract 1.2). Each `FieldStateEntry` also says what its state
+rests on, from the `params` of the backend's field-state row (`basis`, `start`, `end`,
+`rule`), typed:
+
+| `state` | `basis` | `start`, `end` | `rule` |
+|---|---|---|---|
+| `confirmed` (KSeF XML) | `xml` | null | null |
+| `confirmed` (found in the source text) | `source_text` | character offsets of the evidence in the source text (0-based, `end` exclusive), or null when not known | null |
+| `confirmed` (vouched for by a passed rule: a NIP or account checksum, or arithmetic tying a short value to grounded ones) | `rule` | null | that rule's code |
+| `rule_failed` | `rule` | null | the code of one of its `findings` |
+| `uncertain`, `model_judgement` | null | null | null |
+
+In `finalFieldStates` and the `POST /validate` answer a person typed or checked every
+value: `confirmed` leaves have no basis, `rule_failed` ones `rule` as above. The fields are
+nullable and additive; a client that does not read them loses nothing.
+
 `params` are passed verbatim from the backend: snake_case keys, string values (amounts
 as decimal strings, dates `YYYY-MM-DD`, lists comma-separated). The panel formats them
 with `Intl` before interpolating.
