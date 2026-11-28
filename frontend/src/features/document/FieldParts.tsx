@@ -4,7 +4,7 @@ import { CircleAlert, CircleX, PencilLine } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { FieldState } from '../../api/enums';
+import type { FieldState, FieldStateBasis, FindingCode } from '../../api/enums';
 import { cn } from '../../components/ui/cn';
 import type { FieldControlProps } from '../../components/ui/Field';
 import { FIELD_STATE_STYLE, TONE_CLASSES, TONE_TEXT } from '../../components/ui/tones';
@@ -13,18 +13,37 @@ import { currentLanguage } from '../../lib/i18n';
 import type { DetailFindingFragment } from './documentDetail.generated';
 import type { FieldInfo } from './fieldStates';
 
+interface FieldStateTagProps {
+  state: FieldState;
+  /** What a confirmed state rests on (contract 1.2): said in the hint, not on screen. */
+  basis?: FieldStateBasis | null;
+  rule?: FindingCode | null;
+  id?: string;
+  className?: string;
+}
+
 /**
  * The state of a field as an icon and a word. Confirmed fields stay quiet (muted text):
- * attention goes to the fields that need a person.
+ * attention goes to the fields that need a person. Where a confirmed value was found (the
+ * XML, the document text, a check) is the tag's hint and is read with it, so the form
+ * does not grow a line per field.
  */
-export function FieldStateTag({ state, id, className }: { state: FieldState; id?: string; className?: string }) {
+export function FieldStateTag({ state, basis = null, rule = null, id, className }: FieldStateTagProps) {
   const { t } = useTranslation('contract');
   const { tone, icon: Icon } = FIELD_STATE_STYLE[state];
   const quiet = state === 'confirmed';
+  const evidence =
+    state !== 'confirmed' || basis === null
+      ? null
+      : basis === 'rule'
+        ? rule
+          ? t('fieldStateBasisHint.rule', { rule: enumLabel('FindingCode', rule) })
+          : null
+        : t(`fieldStateBasisHint.${basis}`);
   return (
     <span
       id={id}
-      title={t(`fieldStateHint.${state}`)}
+      title={evidence ?? t(`fieldStateHint.${state}`)}
       className={cn(
         'inline-flex items-center gap-1 text-[0.8125rem] leading-5 font-medium whitespace-nowrap',
         quiet ? 'text-fg-muted' : TONE_TEXT[tone],
@@ -33,6 +52,7 @@ export function FieldStateTag({ state, id, className }: { state: FieldState; id?
     >
       <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', TONE_TEXT[tone])} />
       {enumLabel('FieldState', state)}
+      {evidence ? <span className="sr-only">. {evidence}</span> : null}
     </span>
   );
 }
@@ -72,7 +92,7 @@ export function InvoiceField({ label, info, error, hint, changedFrom, required, 
   const { t } = useTranslation('document');
   const id = `field-${useId()}`;
   const ids = {
-    state: info ? `${id}-state` : undefined,
+    state: info?.state ? `${id}-state` : undefined,
     findings: info?.findings.map((_, index) => `${id}-finding-${String(index)}`) ?? [],
     changed: changedFrom !== undefined ? `${id}-changed` : undefined,
     hint: hint ? `${id}-hint` : undefined,
@@ -86,7 +106,7 @@ export function InvoiceField({ label, info, error, hint, changedFrom, required, 
           {label}
           {required ? null : <span className="font-normal text-fg-muted"> {t('form.optional')}</span>}
         </label>
-        {info ? <FieldStateTag state={info.state} id={ids.state} /> : null}
+        {info?.state ? <FieldStateTag state={info.state} basis={info.basis} rule={info.rule} id={ids.state} /> : null}
       </div>
       {children({
         id,
@@ -138,21 +158,31 @@ interface ViewFieldProps {
   numeric?: boolean;
 }
 
-/** A read-only field: a term and its value in a description list. */
+/**
+ * A read-only field: a term and its value in a description list. The state and the rule
+ * sentences describe the value (`aria-describedby`), as in the form.
+ */
 export function ViewField({ label, value, info, correctedFrom, wide, numeric }: ViewFieldProps) {
   const { t } = useTranslation('document');
+  const id = `view-${useId()}`;
+  const stateId = info?.state ? `${id}-state` : undefined;
+  const findingIds = info?.findings.map((_, index) => `${id}-finding-${String(index)}`) ?? [];
+  const describedBy = [stateId, ...findingIds].filter(Boolean).join(' ') || undefined;
   return (
     <div className={cn('flex min-w-0 flex-col gap-1', wide && '@lg:col-span-2')}>
       <dt className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm text-fg-muted">
         <span>{label}</span>
-        {info ? <FieldStateTag state={info.state} /> : null}
+        {info?.state ? <FieldStateTag state={info.state} basis={info.basis} rule={info.rule} id={stateId} /> : null}
       </dt>
       <dd className="flex flex-col gap-1.5">
-        <span className={cn('break-words text-fg', numeric && 'tabular-nums', value === null && 'text-fg-muted')}>
+        <span
+          aria-describedby={describedBy}
+          className={cn('break-words text-fg', numeric && 'tabular-nums', value === null && 'text-fg-muted')}
+        >
           {value ?? t('form.empty')}
         </span>
-        {info?.findings.map((finding) => (
-          <FindingMessage key={`${finding.code}-${finding.kind ?? ''}`} finding={finding} />
+        {info?.findings.map((finding, index) => (
+          <FindingMessage key={`${finding.code}-${finding.kind ?? ''}`} finding={finding} id={findingIds[index]} />
         ))}
         {correctedFrom !== undefined ? <ChangedNote from={correctedFrom} approved /> : null}
       </dd>

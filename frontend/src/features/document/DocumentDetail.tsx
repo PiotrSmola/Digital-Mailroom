@@ -7,6 +7,7 @@
 // keeps them and is told the document changed (approving then gets a version conflict,
 // which useDocumentAction turns into a notification and a refetch).
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
 import { Check, PencilLine, RotateCcw, RotateCw, Tags, Ban } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
@@ -15,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { validateDocumentData } from '../../api/documents';
 import type { InvoiceInput, ValidationResult } from '../../api/types';
 import { isApiError, type ApiError } from '../../api/errors';
-import { isStaleDocumentError, useDocumentAction } from '../../api/useDocumentAction';
+import { isStaleDocumentError, reportStaleDocument, useDocumentAction } from '../../api/useDocumentAction';
 import { KNOWN_DOC_TYPES, type KnownDocType } from '../../api/enums';
 import { useCurrentUser } from '../../auth/session';
 import { Button } from '../../components/ui/Button';
@@ -26,7 +27,7 @@ import { toast } from '../../components/ui/toast-store';
 import { enumLabel, errorMessage } from '../../lib/codes';
 import { ApproveDialog, ReclassifyDialog, RejectDialog } from './ActionDialogs';
 import { DocumentPreview } from './DocumentPreview';
-import { DocumentFacts, DocumentStatusNotice } from './DocumentStatusParts';
+import { DocumentFacts, DocumentStatusNotice, isStuckRetry } from './DocumentStatusParts';
 import { FindingsSummary } from './FindingsSummary';
 import { indexFindings, pathSegments, type DetailDocument } from './fieldStates';
 import { InvoiceForm } from './InvoiceForm';
@@ -37,6 +38,8 @@ import { StageHistory } from './StageHistory';
 import { useMediaQuery, WIDE_LAYOUT } from './useMediaQuery';
 
 
+// Each dialog keeps the version the person decided on when it opened: a live refetch
+// behind the modal then shows up as a version conflict instead of being sent along.
 type DialogState =
   | null
   | { kind: 'approve'; mode: 'plain' }
@@ -48,8 +51,8 @@ type DialogState =
       /** What the rules say about the corrected data; null when the check was not available. */
       validation: ValidationResult | null;
     }
-  | { kind: 'reject' }
-  | { kind: 'reclassify' };
+  | { kind: 'reject'; version: number }
+  | { kind: 'reclassify'; version: number };
 
 type TabValue = 'document' | 'data';
 
@@ -66,14 +69,19 @@ function focusFirstInvalid(): void {
 export function DocumentDetail({ document }: { document: DetailDocument }) {
   const { t } = useTranslation('document');
   const user = useCurrentUser();
+  const queryClient = useQueryClient();
   const wide = useMediaQuery(WIDE_LAYOUT);
   const roomy = useMediaQuery('(min-width: 640px)');
   const [tab, setTab] = useState<TabValue>('document');
   const [dialog, setDialog] = useState<DialogState>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  // Set when an action succeeded: the dialog then hands focus to the page heading. A ref,
-  // because the dialog closes in the same render that would pass a new prop.
-  const focusHeadingAfterDialog = useRef(false);
+  // Where a dialog sends the focus when it closes: by default (null) back to the button that
+  // opened it (the kit's Dialog does that). After a successful action that button may be
+  // gone with the actions, so it is the page heading. A ref, because the dialog closes in
+  // the same render that would pass a new prop.
+  const focusAfterDialog = useRef<HTMLElement | null>(null);
+  // Whether the retry the person started was a stuck one (status kept, stage queued again).
+  const retryWasStuck = useRef(false);
   const [checking, setChecking] = useState(false);
 
   // The version the form (and the approval) is based on.
@@ -105,16 +113,20 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
     : liveIndex;
   const formIndex = indexFindings(snapshot);
   const shownData = document.final ?? document.extracted;
-  const failedCount = liveIndex.failed.length;
+  // The findings of what the data tab shows (the form, or the approved data with its checks).
+  const failedCount = (editable ? formIndex : viewIndex).failed.length;
 
   const action = useDocumentAction({
     onSuccess: (result, input) => {
+      focusAfterDialog.current = window.document.getElementById(HEADING_ID);
       setDialog(null);
-      focusHeadingAfterDialog.current = true;
+      // The person decided: edits are saved (approve) or deliberately left behind (reject,
+      // reclassify), so the form is no longer "dirty" and follows the document. Otherwise
+      // the view would say the edits were lost to someone else's change.
+      form.reset(form.getValues());
+      setFormError(null);
       switch (input.action) {
         case 'approve':
-          // The edits are saved: the form is no longer "dirty", so it follows the document.
-          form.reset(form.getValues());
           toast({ tone: 'success', title: t('toast.approved') });
           break;
         case 'reject':
@@ -124,7 +136,9 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
           toast({
             tone: 'success',
             title: t('toast.retried'),
-            description: result.resumedStage ? t('toast.resumedAt', { stage: enumLabel('Stage', result.resumedStage) }) : undefined,
+            description: result.resumedStage
+              ? t(retryWasStuck.current ? 'toast.requeued' : 'toast.resumedAt', { stage: enumLabel('Stage', result.resumedStage) })
+              : undefined,
           });
           break;
         case 'reclassify':
@@ -162,12 +176,21 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
 
   const open = (next: DialogState) => {
     action.reset();
-    focusHeadingAfterDialog.current = false;
+    focusAfterDialog.current = null;
     setDialog(next);
   };
 
+  /** Fields still `uncertain` that the person did not change. */
+  const uncertainLeft = (changes: readonly FieldChange[]) => {
+    const changed = new Set(changes.map((change) => change.path));
+    return snapshot.fieldStates.filter((entry) => entry.state === 'uncertain' && !changed.has(entry.path)).length;
+  };
+
+  // Approving sends the document to export and cannot be undone: it asks first while a
+  // rule failed or fields are still unconfirmed, and goes straight through only for data
+  // the checks fully confirmed.
   const approvePlain = () => {
-    if (liveIndex.failed.length > 0) {
+    if (liveIndex.failed.length > 0 || uncertainLeft([]) > 0) {
       open({ kind: 'approve', mode: 'plain' });
     } else {
       action.mutate({ action: 'approve', id: document.id, request: { version: snapshot.version } });
@@ -188,6 +211,12 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
         } catch (error) {
           if (isApiError(error, 'invalid_document_data')) {
             showServerFieldErrors(error);
+            return;
+          }
+          if (isStaleDocumentError(error) || isApiError(error, 'document_type_required')) {
+            // Someone else acted (or changed the type): approving would fail too. Show the
+            // current document instead of a confirmation that cannot succeed.
+            reportStaleDocument(queryClient, document.id, error);
             return;
           }
           // Without the check the dialog lists the findings of the automatic reading.
@@ -230,18 +259,6 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
     requestAnimationFrame(() => {
       form.setFocus(name as never, { shouldSelect: false });
     });
-  };
-
-  const uncertainLeft = (changes: readonly FieldChange[]) => {
-    const changed = new Set(changes.map((change) => change.path));
-    return snapshot.fieldStates.filter((entry) => entry.state === 'uncertain' && !changed.has(entry.path)).length;
-  };
-
-  // After an action the buttons that opened the dialog may be gone: focus the page heading.
-  const onCloseAutoFocus = (event: Event) => {
-    if (!focusHeadingAfterDialog.current) return;
-    event.preventDefault();
-    window.document.getElementById(HEADING_ID)?.focus();
   };
 
   // ------------------------------------------------------------------ the parts
@@ -401,12 +418,12 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
             {/* Below 640 px: two equal columns, secondary actions above the approval. */}
             <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-end [&>*]:max-sm:w-full [&>*]:max-sm:px-2 [&>*:last-child:nth-child(odd)]:max-sm:col-span-2">
               {actions.includes('reclassify') ? (
-                <Button icon={Tags} onClick={() => { open({ kind: 'reclassify' }); }}>
+                <Button icon={Tags} onClick={() => { open({ kind: 'reclassify', version: document.version }); }}>
                   {t('actions.reclassify')}
                 </Button>
               ) : null}
               {actions.includes('reject') ? (
-                <Button variant="dangerSubtle" icon={Ban} onClick={() => { open({ kind: 'reject' }); }}>
+                <Button variant="dangerSubtle" icon={Ban} onClick={() => { open({ kind: 'reject', version: document.version }); }}>
                   {t('actions.reject')}
                 </Button>
               ) : null}
@@ -421,6 +438,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
                   icon={RotateCw}
                   loading={action.isPending && action.variables.action === 'retry'}
                   onClick={() => {
+                    retryWasStuck.current = isStuckRetry(document);
                     action.mutate({ action: 'retry', id: document.id, request: { version: document.version } });
                   }}
                 >
@@ -474,33 +492,34 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
             }
             validated={dialog.mode === 'corrections' && dialog.validation !== null}
             passedCount={dialog.mode === 'corrections' && dialog.validation ? dialog.validation.findings.filter((finding) => finding.passed).length : 0}
+            fieldStates={dialog.mode === 'corrections' && dialog.validation ? dialog.validation.fieldStates : []}
             uncertainLeft={dialog.mode === 'corrections' && dialog.validation ? 0 : uncertainLeft(dialog.mode === 'corrections' ? dialog.changes : [])}
             hasExtracted={Boolean(snapshot.extracted)}
             pending={action.isPending}
             error={action.error}
             onConfirm={confirmApprove}
-            onCloseAutoFocus={onCloseAutoFocus}
+            returnFocusTo={focusAfterDialog}
           />
         ) : null}
         {dialog?.kind === 'reject' ? (
           <RejectDialog
-            onCloseAutoFocus={onCloseAutoFocus}
+            returnFocusTo={focusAfterDialog}
             pending={action.isPending}
             error={action.error}
             onConfirm={(reason, note) => {
-              action.mutate({ action: 'reject', id: document.id, request: { version: document.version, reason, ...(note ? { note } : {}) } });
+              action.mutate({ action: 'reject', id: document.id, request: { version: dialog.version, reason, ...(note ? { note } : {}) } });
             }}
           />
         ) : null}
         {dialog?.kind === 'reclassify' ? (
           <ReclassifyDialog
-            onCloseAutoFocus={onCloseAutoFocus}
+            returnFocusTo={focusAfterDialog}
             current={(KNOWN_DOC_TYPES as readonly string[]).includes(document.docType ?? '') ? (document.docType as KnownDocType) : null}
             user={user}
             pending={action.isPending}
             error={action.error}
             onConfirm={(docType) => {
-              action.mutate({ action: 'reclassify', id: document.id, request: { version: document.version, docType } });
+              action.mutate({ action: 'reclassify', id: document.id, request: { version: dialog.version, docType } });
             }}
           />
         ) : null}

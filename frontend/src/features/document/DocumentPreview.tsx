@@ -141,7 +141,7 @@ function RawXml({ document, open: initiallyOpen }: { document: DetailDocument; o
   const { t } = useTranslation('document');
   const [open, setOpen] = useState(initiallyOpen);
   const query = useQuery({
-    queryKey: [...queryKeys.documents.detail(document.id), 'file'],
+    queryKey: queryKeys.documents.file(document.id),
     queryFn: ({ signal }) => {
       return fetchDocumentText(document.file.url, signal);
     },

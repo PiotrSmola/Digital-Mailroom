@@ -63,6 +63,16 @@ function refreshDocument(queryClient: QueryClient, id: string): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.failed.all });
 }
 
+/**
+ * "What you saw is out of date" for document `id`: refetch it (and the lists) and say so
+ * in a notification. Also for calls outside this hook that meet a stale answer (`POST
+ * /validate` before the approval dialog).
+ */
+export function reportStaleDocument(queryClient: QueryClient, id: string, error: ApiError): void {
+  refreshDocument(queryClient, id);
+  toast({ tone: 'warning', title: i18n.t('document.changed'), description: errorMessage(error) });
+}
+
 interface UseDocumentActionOptions {
   onSuccess?: (result: ActionResult, input: DocumentActionInput) => void;
   /** Called for every failure, after the stale-document handling below. */
@@ -96,10 +106,7 @@ export function useDocumentAction({ onSuccess, onError }: UseDocumentActionOptio
       onSuccess?.(result, input);
     },
     onError: (error, input) => {
-      if (isStaleDocumentError(error)) {
-        refreshDocument(queryClient, input.id);
-        toast({ tone: 'warning', title: i18n.t('document.changed'), description: errorMessage(error) });
-      }
+      if (isStaleDocumentError(error)) reportStaleDocument(queryClient, input.id, error);
       onError?.(error, input);
     },
   });
