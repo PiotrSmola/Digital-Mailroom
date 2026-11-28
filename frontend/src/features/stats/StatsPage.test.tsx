@@ -86,7 +86,7 @@ describe('StatsPage', () => {
     expect(table.getByRole('row', { name: /^Razem 348 298 13 3$/ })).toBeInTheDocument();
   });
 
-  it('keeps the day a touch picked after the finger lifts, and a mouse only previews', async () => {
+  it('picks the day a touch lifts on, not a cancelled one, and a mouse or hovering pen only previews', async () => {
     renderApp(FIXTURE);
     await screen.findByText('Przyjęte dokumenty', { selector: 'dt' });
     const chart = screen.getByRole('slider', { name: /Wykres przepustowości dziennej/ });
@@ -95,16 +95,33 @@ describe('StatsPage', () => {
     // jsdom has no layout: the box is at 0, so x maps onto the plot (LEFT 36, RIGHT 7, 640 wide: 30 days of 19.9 px).
     const dayX = (day: number) => 36 + 19.9 * (day - 1) + 5;
 
-    // A tap: pointerdown, then pointerleave right away when the finger lifts.
-    fireEvent.pointerDown(svg, { pointerType: 'touch', clientX: dayX(5), pointerId: 2 });
+    // A tap: down, up, and pointerleave right away when the finger lifts.
+    fireEvent.pointerDown(svg, { pointerType: 'touch', clientX: dayX(5), pointerId: 2, buttons: 1 });
+    fireEvent.pointerUp(svg, { pointerType: 'touch', clientX: dayX(5), pointerId: 2 });
     fireEvent.pointerLeave(svg, { pointerType: 'touch', pointerId: 2 });
     expect(chart).toHaveAttribute('aria-valuenow', '5');
 
-    // A mouse over day 12 previews it, and leaving goes back to the tapped day.
+    // A touch the browser takes over for scrolling picks nothing.
+    fireEvent.pointerDown(svg, { pointerType: 'touch', clientX: dayX(20), pointerId: 3, buttons: 1 });
+    fireEvent.pointerCancel(svg, { pointerType: 'touch', pointerId: 3 });
+    fireEvent.pointerLeave(svg, { pointerType: 'touch', pointerId: 3 });
+    expect(chart).toHaveAttribute('aria-valuenow', '5');
+
+    // A pen hovering above the screen previews like a mouse; pressed, it picks.
+    fireEvent.pointerMove(svg, { pointerType: 'pen', clientX: dayX(8), pointerId: 4, buttons: 0 });
+    expect(chart).toHaveAttribute('aria-valuenow', '8');
+    fireEvent.pointerLeave(svg, { pointerType: 'pen', pointerId: 4 });
+    expect(chart).toHaveAttribute('aria-valuenow', '5');
+    fireEvent.pointerDown(svg, { pointerType: 'pen', clientX: dayX(9), pointerId: 4, buttons: 1 });
+    fireEvent.pointerUp(svg, { pointerType: 'pen', clientX: dayX(9), pointerId: 4, buttons: 0 });
+    fireEvent.pointerLeave(svg, { pointerType: 'pen', pointerId: 4 });
+    expect(chart).toHaveAttribute('aria-valuenow', '9');
+
+    // A mouse over day 12 previews it, and leaving goes back to the picked day.
     fireEvent.pointerMove(svg, { pointerType: 'mouse', clientX: dayX(12), pointerId: 1 });
     expect(chart).toHaveAttribute('aria-valuenow', '12');
     fireEvent.pointerLeave(svg, { pointerType: 'mouse', pointerId: 1 });
-    expect(chart).toHaveAttribute('aria-valuenow', '5');
+    expect(chart).toHaveAttribute('aria-valuenow', '9');
   });
 
   it('lists the mean duration and the runs of every stage in pipeline order', async () => {
