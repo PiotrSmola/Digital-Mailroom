@@ -2,6 +2,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 
+import { statsFor } from '../../mocks/graphql';
 import { findPageHeading, renderApp } from '../../test/render';
 import { server } from '../../test/server';
 
@@ -33,8 +34,28 @@ describe('StatsPage', () => {
     expect(tile('Weryfikacja ręczna')).toHaveTextContent('128 z 341 przetworzonych');
     expect(tile('Odsetek błędów')).toHaveTextContent('0,9%');
     expect(tile('Odsetek błędów')).toHaveTextContent('3 z 348 przyjętych');
-    // text 612 + classify 1874 + extract 9420 + validate 34 ms (export runs after approval).
-    expect(tile('Średni czas przetwarzania')).toHaveTextContent(/^11,9\s/);
+    // meanTimeToDecisionMs 9 663 412 ms: from receipt to approval or rejection.
+    expect(tile('Średni czas do decyzji')).toHaveTextContent(/^2\sgodz\.\s41\smin/);
+    expect(tile('Średni czas do decyzji')).toHaveTextContent('od przyjęcia do zatwierdzenia lub odrzucenia');
+  });
+
+  it('shows no time to decision, and says why, when nothing in the period was decided', async () => {
+    server.use(
+      http.post('*/graphql', async ({ request }) => {
+        const body = (await request.clone().json()) as { query: string; variables: { range?: { from: string; to: string } } };
+        // Other operations (the navigation counts) go to the mock API as usual.
+        if (!body.query.includes('query Stats') || !body.variables.range) return undefined;
+        const { from, to } = body.variables.range;
+        return HttpResponse.json({ data: { stats: { ...statsFor(from, to), meanTimeToDecisionMs: null } } });
+      }),
+    );
+    renderApp(FIXTURE);
+
+    await screen.findByText('Średni czas do decyzji', { selector: 'dt' });
+    expect(tile('Średni czas do decyzji')).toHaveTextContent(/^—/);
+    expect(tile('Średni czas do decyzji')).toHaveTextContent('żaden dokument z tego okresu nie ma jeszcze decyzji');
+    // The stage durations are still there.
+    expect(screen.getByRole('table', { name: 'Średni czas etapów' })).toBeInTheDocument();
   });
 
   it('describes the throughput in words, as a keyboard-operable chart and as a table', async () => {
@@ -63,6 +84,27 @@ describe('StatsPage', () => {
     // Header, 30 days, total.
     expect(table.getAllByRole('row')).toHaveLength(32);
     expect(table.getByRole('row', { name: /^Razem 348 298 13 3$/ })).toBeInTheDocument();
+  });
+
+  it('keeps the day a touch picked after the finger lifts, and a mouse only previews', async () => {
+    renderApp(FIXTURE);
+    await screen.findByText('Przyjęte dokumenty', { selector: 'dt' });
+    const chart = screen.getByRole('slider', { name: /Wykres przepustowości dziennej/ });
+    const svg = chart.querySelector('svg');
+    if (!svg) throw new Error('no chart');
+    // jsdom has no layout: the box is at 0, so x maps onto the plot (LEFT 36, RIGHT 7, 640 wide: 30 days of 19.9 px).
+    const dayX = (day: number) => 36 + 19.9 * (day - 1) + 5;
+
+    // A tap: pointerdown, then pointerleave right away when the finger lifts.
+    fireEvent.pointerDown(svg, { pointerType: 'touch', clientX: dayX(5), pointerId: 2 });
+    fireEvent.pointerLeave(svg, { pointerType: 'touch', pointerId: 2 });
+    expect(chart).toHaveAttribute('aria-valuenow', '5');
+
+    // A mouse over day 12 previews it, and leaving goes back to the tapped day.
+    fireEvent.pointerMove(svg, { pointerType: 'mouse', clientX: dayX(12), pointerId: 1 });
+    expect(chart).toHaveAttribute('aria-valuenow', '12');
+    fireEvent.pointerLeave(svg, { pointerType: 'mouse', pointerId: 1 });
+    expect(chart).toHaveAttribute('aria-valuenow', '5');
   });
 
   it('lists the mean duration and the runs of every stage in pipeline order', async () => {

@@ -1,14 +1,13 @@
 import { useTranslation } from 'react-i18next';
 
-import type { Stage } from '../../api/enums';
-import { formatCount, formatDuration, formatRatio } from '../../lib/format';
+import { formatCount, formatRatio } from '../../lib/format';
 import { currentLanguage } from '../../lib/i18n';
-import { formatOneDecimal } from './format';
+import { formatLongDuration, formatOneDecimal } from './format';
 import { rangeLength } from './range';
 import type { StatsData } from './useStats';
 
-/** The stages a document passes before a decision (export runs after approval). */
-const STAGES_BEFORE_DECISION: readonly Stage[] = ['text', 'classify', 'extract', 'validate'];
+/** The value of a tile without data; its detail line says why. */
+const NO_VALUE = '—';
 
 interface Tile {
   key: string;
@@ -21,8 +20,9 @@ interface Tile {
 
 /**
  * The headline figures of the period as stat tiles (a description list): received
- * documents, the automatic and manual shares, the failure rate and the mean processing
- * time. Each ratio shows the count out of the total next to the percentage.
+ * documents, the automatic and manual shares, the failure rate and the mean time from
+ * receipt to a decision (`meanTimeToDecisionMs`; per-stage durations are in their own
+ * table). Each ratio shows the count out of the total next to the percentage.
  */
 export function SummaryTiles({ stats, headingId }: { stats: StatsData; headingId: string }) {
   const { t } = useTranslation('stats');
@@ -36,7 +36,7 @@ export function SummaryTiles({ stats, headingId }: { stats: StatsData; headingId
     return {
       key,
       label,
-      value: percent ?? '–',
+      value: percent ?? NO_VALUE,
       detail:
         percent === null
           ? t('summary.noData')
@@ -45,9 +45,7 @@ export function SummaryTiles({ stats, headingId }: { stats: StatsData; headingId
     };
   };
 
-  const stageMeans = stats.stageDurations.filter((entry) => STAGES_BEFORE_DECISION.includes(entry.stage));
-  const allMeasured = stageMeans.length > 0 && stageMeans.every((entry) => entry.meanMs !== null);
-  const processingMs = stageMeans.reduce((sum, entry) => sum + (entry.meanMs ?? 0), 0);
+  const decisionMs = stats.meanTimeToDecisionMs ?? null;
 
   const tiles: Tile[] = [
     {
@@ -60,10 +58,10 @@ export function SummaryTiles({ stats, headingId }: { stats: StatsData; headingId
     ratioTile('manual', t('summary.manualReview'), manual, 'summary.ofFinished'),
     ratioTile('failure', t('summary.failureRate'), stats.failureRate, 'summary.ofReceived'),
     {
-      key: 'time',
-      label: t('summary.processingTime'),
-      value: allMeasured ? formatDuration(processingMs, language) : '–',
-      detail: allMeasured ? t('summary.processingTimeDetail') : t('summary.notAvailable'),
+      key: 'decision',
+      label: t('summary.timeToDecision'),
+      value: decisionMs === null ? NO_VALUE : formatLongDuration(decisionMs, language),
+      detail: decisionMs === null ? t('summary.noDecisionYet') : t('summary.timeToDecisionDetail'),
     },
   ];
 

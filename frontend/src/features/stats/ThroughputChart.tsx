@@ -83,6 +83,9 @@ export function ThroughputSection({ stats, headingId }: { stats: StatsData; head
   );
 }
 
+/** A touch or a pen: no hover, so what it points at is picked (any other pointer previews). */
+const hoverless = (event: PointerEvent) => event.pointerType === 'touch' || event.pointerType === 'pen';
+
 function ThroughputChart({ days, language }: { days: readonly Day[]; language: Language }) {
   const { t } = useTranslation('stats');
   const [frameRef, width] = useWidth<HTMLDivElement>(640);
@@ -144,10 +147,18 @@ function ThroughputChart({ days, language }: { days: readonly Day[]; language: L
     pick(target);
   };
 
-  const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
+  // A mouse previews the day under it and lets go when it leaves. A touch or a pen has no
+  // hover: the day it taps (or drags to) is picked and stays, like an arrow key move,
+  // because `pointerleave` follows right after the finger lifts.
+  const onPointer = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
-    const index = Math.floor((event.clientX - box.left - LEFT) / band);
-    setHovered(Math.max(0, Math.min(last, index)));
+    const index = Math.max(0, Math.min(last, Math.floor((event.clientX - box.left - LEFT) / band)));
+    if (hoverless(event)) {
+      setHovered(null);
+      pick(index);
+    } else {
+      setHovered(index);
+    }
   };
 
   return (
@@ -180,10 +191,10 @@ function ThroughputChart({ days, language }: { days: readonly Day[]; language: L
           width={width}
           height={height}
           className="block touch-pan-y overflow-visible select-none"
-          onPointerMove={onPointerMove}
-          onPointerDown={onPointerMove}
-          onPointerLeave={() => {
-            setHovered(null);
+          onPointerMove={onPointer}
+          onPointerDown={onPointer}
+          onPointerLeave={(event) => {
+            if (!hoverless(event)) setHovered(null);
           }}
         >
           {/* Horizontal hairlines at clean values; the zero line is the baseline. */}

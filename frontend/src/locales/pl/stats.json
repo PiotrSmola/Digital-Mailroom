@@ -1,6 +1,6 @@
 {
   "title": "Statystyki",
-  "description": "Przepustowość, czas etapów, odsetek błędów i ręcznych weryfikacji.",
+  "description": "Przepustowość, czas do decyzji, czas etapów, odsetek błędów i ręcznych weryfikacji.",
   "loading": "Wczytywanie statystyk…",
   "range": {
     "legend": "Okres",
@@ -39,10 +39,10 @@
     "ofFinished": "{{count}} z {{total}} przetworzonych",
     "failureRate": "Odsetek błędów",
     "ofReceived": "{{count}} z {{total}} przyjętych",
-    "processingTime": "Średni czas przetwarzania",
-    "processingTimeDetail": "suma średnich czasów etapów przed decyzją",
-    "noData": "brak danych",
-    "notAvailable": "brak danych"
+    "timeToDecision": "Średni czas do decyzji",
+    "timeToDecisionDetail": "od przyjęcia do zatwierdzenia lub odrzucenia",
+    "noDecisionYet": "żaden dokument z tego okresu nie ma jeszcze decyzji",
+    "noData": "brak danych"
   },
   "throughput": {
     "heading": "Przepustowość dzienna",
