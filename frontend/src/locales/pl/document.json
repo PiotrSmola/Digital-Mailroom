@@ -45,7 +45,7 @@
     "corrected_many": "Poprawiono {{count}} pól: {{fields}}.",
     "corrected_other": "Poprawiono {{count}} pola: {{fields}}.",
     "notCorrected": "Dane zatwierdzono bez poprawek.",
-    "stuckTitle": "Przetwarzanie stoi w miejscu",
+    "stuckTitle": "Przetwarzanie utknęło",
     "stuckBody": "Status „{{status}}” nie zmienił się od {{at}}.",
     "stuckNext": "Ponów, aby zlecić etap „{{stage}}” jeszcze raz. Status dokumentu się nie zmieni, dopóki etap się nie zakończy.",
     "processingTitle": "Dokument jest w trakcie przetwarzania",
@@ -70,6 +70,7 @@
   "actions": {
     "label": "Decyzja",
     "hint": "Sprawdź dokument i wybierz, co z nim zrobić.",
+    "retryHint": "Ponów, aby zlecić zatrzymany etap jeszcze raz. Inne decyzje będą możliwe po przetworzeniu dokumentu.",
     "pristine": "Popraw pola w formularzu albo zatwierdź dane tak, jak je odczytano.",
     "dirty": "Formularz zawiera poprawki. Zatwierdź je albo cofnij zmiany.",
     "approve": "Zatwierdź",
@@ -161,7 +162,8 @@
     "linesNet": "Suma pozycji w tej stawce: {{amount}}",
     "ratesNet": "Suma netto ze stawek: {{amount}}",
     "ratesVat": "Suma VAT ze stawek: {{amount}}",
-    "netPlusVat": "Netto + VAT: {{amount}}"
+    "netPlusVat": "Netto + VAT: {{amount}}",
+    "currency": "Przyjmujemy tylko faktury w złotych. Fakturę w innej walucie odrzuć."
   },
   "summary": {
     "title": "Wynik sprawdzenia",

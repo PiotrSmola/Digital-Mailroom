@@ -37,15 +37,16 @@ import { SectionHeading } from './SectionHeading';
 import { StageHistory } from './StageHistory';
 import { useMediaQuery, WIDE_LAYOUT } from './useMediaQuery';
 
-
-// Each dialog keeps the version the person decided on when it opened: a live refetch
-// behind the modal then shows up as a version conflict instead of being sent along.
+// Every dialog keeps the version the person decided on when it opened (for an approval,
+// the snapshot the form and the findings shown come from): a live refetch behind the
+// modal then shows up as a version conflict instead of being sent along.
 type DialogState =
   | null
-  | { kind: 'approve'; mode: 'plain' }
+  | { kind: 'approve'; mode: 'plain'; version: number }
   | {
       kind: 'approve';
       mode: 'corrections';
+      version: number;
       input: InvoiceInput;
       changes: FieldChange[];
       /** What the rules say about the corrected data; null when the check was not available. */
@@ -191,7 +192,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
   // the checks fully confirmed.
   const approvePlain = () => {
     if (liveIndex.failed.length > 0 || uncertainLeft([]) > 0) {
-      open({ kind: 'approve', mode: 'plain' });
+      open({ kind: 'approve', mode: 'plain', version: snapshot.version });
     } else {
       action.mutate({ action: 'approve', id: document.id, request: { version: snapshot.version } });
     }
@@ -213,9 +214,14 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
             showServerFieldErrors(error);
             return;
           }
-          if (isStaleDocumentError(error) || isApiError(error, 'document_type_required')) {
-            // Someone else acted (or changed the type): approving would fail too. Show the
-            // current document instead of a confirmation that cannot succeed.
+          if (
+            isStaleDocumentError(error) ||
+            isApiError(error, 'document_type_required') ||
+            isApiError(error, 'document_not_found')
+          ) {
+            // Someone else acted, changed the type, or the document left the person's scope:
+            // approving would fail too. Show the current document instead of a confirmation
+            // that cannot succeed.
             reportStaleDocument(queryClient, document.id, error);
             return;
           }
@@ -223,7 +229,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
         } finally {
           setChecking(false);
         }
-        open({ kind: 'approve', mode: 'corrections', input, changes, validation });
+        open({ kind: 'approve', mode: 'corrections', version: snapshot.version, input, changes, validation });
       },
       () => {
         setFormError(t('form.invalid'));
@@ -238,7 +244,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
     action.mutate({
       action: 'approve',
       id: document.id,
-      request: dialog.mode === 'corrections' ? { version: snapshot.version, data: dialog.input } : { version: snapshot.version },
+      request: dialog.mode === 'corrections' ? { version: dialog.version, data: dialog.input } : { version: dialog.version },
     });
   };
 
@@ -413,7 +419,13 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
         >
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <p className="text-sm text-fg-muted max-sm:hidden" aria-live="polite">
-              {editable && isDirty ? t('actions.dirty') : editable && snapshot.extracted ? t('actions.pristine') : t('actions.hint')}
+              {editable && isDirty
+                ? t('actions.dirty')
+                : editable && snapshot.extracted
+                  ? t('actions.pristine')
+                  : actions.length === 1 && actions[0] === 'retry'
+                    ? t('actions.retryHint')
+                    : t('actions.hint')}
             </p>
             {/* Below 640 px: two equal columns, secondary actions above the approval. */}
             <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-end [&>*]:max-sm:w-full [&>*]:max-sm:px-2 [&>*:last-child:nth-child(odd)]:max-sm:col-span-2">

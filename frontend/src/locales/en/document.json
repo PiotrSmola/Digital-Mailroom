@@ -70,6 +70,7 @@
   "actions": {
     "label": "Decision",
     "hint": "Check the document and choose what to do with it.",
+    "retryHint": "Retry to queue the stuck stage again. Other decisions become available once the document is processed.",
     "pristine": "Correct fields in the form, or approve the data as it was read.",
     "dirty": "The form contains corrections. Approve them or undo the changes.",
     "approve": "Approve",
@@ -161,7 +162,8 @@
     "linesNet": "Sum of the lines at this rate: {{amount}}",
     "ratesNet": "Net from the rates: {{amount}}",
     "ratesVat": "VAT from the rates: {{amount}}",
-    "netPlusVat": "Net + VAT: {{amount}}"
+    "netPlusVat": "Net + VAT: {{amount}}",
+    "currency": "Only invoices in PLN are accepted. Reject an invoice in another currency."
   },
   "summary": {
     "title": "Check results",
