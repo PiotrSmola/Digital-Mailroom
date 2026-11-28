@@ -210,10 +210,10 @@
   "fieldStates": [
     {
       "path": "number",
-      "state": "uncertain",
-      "basis": null,
-      "start": null,
-      "end": null,
+      "state": "confirmed",
+      "basis": "source_text",
+      "start": 8,
+      "end": 17,
       "rule": null,
       "findings": []
     },

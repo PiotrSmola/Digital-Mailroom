@@ -127,6 +127,34 @@ if (!sameValues(components.FieldStateBasis.enum, graphqlEnum('FieldStateBasis'))
 }
 if (!sameValues(components.PaymentForm.enum, PAYMENT_FORMS)) fail('enums', 'OpenAPI PaymentForm differs');
 
+/** Whether an OpenAPI property schema admits null (`type: [..., 'null']`, or a null branch). */
+const allowsNull = (property) =>
+  property.type === 'null' ||
+  (Array.isArray(property.type) && property.type.includes('null')) ||
+  [...(property.oneOf ?? []), ...(property.anyOf ?? [])].some(allowsNull);
+
+// REST RuleFieldState <-> GraphQL FieldStateEntry: the same properties, required in REST
+// exactly when non-null in GraphQL, and admitting null exactly when nullable.
+{
+  const fields = schema.getType('FieldStateEntry').getFields();
+  const rest = components.RuleFieldState;
+  if (!sameValues(Object.keys(fields), Object.keys(rest.properties))) {
+    fail('field state shape', 'GraphQL FieldStateEntry and OpenAPI RuleFieldState have different fields');
+  }
+  const required = new Set(rest.required ?? []);
+  for (const [name, field] of Object.entries(fields)) {
+    const property = rest.properties[name];
+    if (!property) continue;
+    const nonNull = graphql.isNonNullType(field.type);
+    if (nonNull !== required.has(name)) {
+      fail('field state shape', `FieldStateEntry.${name}: GraphQL non-null=${nonNull}, REST required=${required.has(name)}`);
+    }
+    if (nonNull === allowsNull(property)) {
+      fail('field state shape', `FieldStateEntry.${name}: GraphQL nullable=${!nonNull}, REST admits null=${allowsNull(property)}`);
+    }
+  }
+}
+
 // REST InvoiceInput <-> GraphQL Invoice, field by field.
 const inputPairs = [
   ['Invoice', 'InvoiceInput'],
@@ -337,10 +365,12 @@ function leafPaths(value, prefix = '') {
 /**
  * The grounding evidence of a field state (contract 1.2): offsets only with `source_text`
  * (both or neither, start < end), `rule` exactly with basis `rule`, a `rule_failed` leaf
- * rests on one of its own findings, and nothing vouches for `uncertain`/`model_judgement`.
- * `corrected`: data a person typed or checked, where only a failed rule is evidence.
+ * rests on one of its own findings, a `confirmed` one on a rule only when that rule passed
+ * (`findings`: the document's findings), and nothing vouches for
+ * `uncertain`/`model_judgement`. `corrected`: data a person typed or checked, where only a
+ * failed rule is evidence.
  */
-function checkEvidence(where, entry, { contentKind = null, corrected = false } = {}) {
+function checkEvidence(where, entry, { contentKind = null, corrected = false, findings = [] } = {}) {
   const at = `${where} ${entry.path}`;
   const basis = entry.basis ?? null;
   const start = entry.start ?? null;
@@ -360,6 +390,9 @@ function checkEvidence(where, entry, { contentKind = null, corrected = false } =
       fail(at, corrected ? 'a confirmed leaf of corrected data has no basis' : 'a confirmed leaf says what it rests on');
     }
     if (basis === 'xml' && contentKind !== 'xml') fail(at, 'basis xml only for KSeF XML');
+    if (basis === 'rule' && !findings.some((finding) => finding.passed && finding.code === rule)) {
+      fail(at, `confirmed by rule ${rule}, which has no passed finding`);
+    }
   } else if (basis !== null) {
     fail(at, `nothing vouches for ${entry.state}`);
   }
@@ -434,7 +467,7 @@ for (const { path, doc } of documents) {
     for (const finding of entry.findings) {
       if (finding.field !== entry.path || finding.passed) fail(where, `fieldStates ${entry.path}: wrong finding`);
     }
-    checkEvidence(`${where} fieldStates`, entry, { contentKind: doc.contentKind });
+    checkEvidence(`${where} fieldStates`, entry, { contentKind: doc.contentKind, findings: doc.findings });
   }
   let previous = '';
   for (const run of doc.stageRuns) {
