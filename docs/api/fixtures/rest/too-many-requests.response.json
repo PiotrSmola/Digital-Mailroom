@@ -1,0 +1,6 @@
+{
+  "code": "too_many_requests",
+  "details": {
+    "retryAfter": 840
+  }
+}
