@@ -4,10 +4,11 @@ Each handler is a coroutine `handle(ctx, document) -> StageResult` (see
 `pipeline/contracts.py` and `pipeline/README.md`). Stage 2 has no export handler: APPROVED
 is final until stage 6, and the runner consumes only the stages in this mapping.
 
-The language-model provider is built on first use, not here: with a provider this build
-does not implement (`LLM_PROVIDER=lmstudio` before stage 3) the workers still start, KSeF
-XML and e-mails still flow, and only documents that need a model fail visibly with
-`llm_provider_not_configured`.
+The language-model provider is built on first use, not here: when it cannot work (an
+unknown `LLM_PROVIDER`, the `fake` provider without its manifest, a wrong base URL or a
+model the server does not have) the workers still start, KSeF XML still flows, and only
+documents that need a model fail visibly with `llm_provider_not_configured`. A model
+server that is down or busy is retried instead (`llm_provider_unavailable`).
 """
 
 from collections.abc import Mapping
@@ -34,7 +35,7 @@ def build_handlers(settings: Settings) -> Mapping[Stage, StageHandler]:
 
     return MappingProxyType(
         {
-            Stage.TEXT: TextStage(),
+            Stage.TEXT: TextStage.from_settings(settings),
             Stage.CLASSIFY: ClassifyStage(provider),
             Stage.EXTRACT: ExtractStage(provider),
             Stage.VALIDATE: ValidateStage(),
