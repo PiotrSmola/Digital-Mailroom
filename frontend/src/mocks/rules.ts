@@ -277,7 +277,17 @@ export function validateInvoice(
   }));
   const fieldStates = leafPaths(invoice).map((path): RuleFieldState => {
     const findings = failed.filter((finding) => finding.field === path);
-    return { path, state: findings.length ? 'rule_failed' : 'confirmed', findings };
+    // A person typed or checked every value: only a failed rule is evidence (contract 1.2).
+    const rule = findings[0]?.code ?? null;
+    return {
+      path,
+      state: rule ? 'rule_failed' : 'confirmed',
+      basis: rule ? 'rule' : null,
+      start: null,
+      end: null,
+      rule,
+      findings,
+    };
   });
   return { findings: [...failed, ...passed], fieldStates };
 }

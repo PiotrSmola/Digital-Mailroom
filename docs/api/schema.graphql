@@ -137,6 +137,26 @@ enum FieldState {
   model_judgement
 }
 
+"""
+What a field state rests on (`FieldStateEntry.basis`; the `basis` of a field-state row
+in the backend, `pipeline/stages/validate.py`). Contract 1.2.
+"""
+enum FieldStateBasis {
+  "KSeF XML: the value is the document itself."
+  xml
+  """
+  Found in the source text (the PDF text layer, the e-mail body, the OCR text of an
+  image); `start` and `end` locate the evidence when known.
+  """
+  source_text
+  """
+  A rule decided: a passed rule vouched for the value (a checksum, or arithmetic that
+  ties a short value to grounded ones) for `confirmed`, or a rule failed for it for
+  `rule_failed`. `rule` names it.
+  """
+  rule
+}
+
 "User role (`db/models.py` UserRole)."
 enum UserRole {
   "Sees and acts on every document."
@@ -561,6 +581,25 @@ type FieldStateEntry {
   "Leaf path, e.g. `seller.nip`, `lines[2].unitNetPrice`."
   path: String!
   state: FieldState!
+  """
+  The grounding evidence (contract 1.2): what the state rests on. Null when nothing
+  vouched for the value (`uncertain`, `model_judgement`) and in `finalFieldStates` for a
+  `confirmed` leaf (a person entered or checked it).
+  """
+  basis: FieldStateBasis
+  """
+  With `source_text`: where the evidence starts in the document's source text, as a
+  0-based character offset (inclusive). Null otherwise, or when not known.
+  """
+  start: Int
+  "With `source_text`: where the evidence ends (exclusive offset, greater than `start`). Null with `start`."
+  end: Int
+  """
+  With `rule`: the rule that vouched for a `confirmed` value (`seller_nip`, `buyer_nip`,
+  `bank_account`, `buyer_organization`, or an arithmetic rule) or that failed for a
+  `rule_failed` one (one of `findings`). Null for every other basis.
+  """
+  rule: FindingCode
   "The failed findings whose `field` is this path (empty unless `rule_failed`)."
   findings: [Finding!]!
 }

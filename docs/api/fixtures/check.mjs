@@ -20,7 +20,8 @@
 // 4. Each REST/WebSocket fixture (users/*, rest/*, events/*) validates against its
 //    OpenAPI component schema, and every invoice in a document fixture validates as
 //    the REST `InvoiceInput` (what the panel shows can be sent back on approve).
-// 5. A few invariants of the contract that a schema cannot express (see `invariants`).
+// 5. A few invariants of the contract that a schema cannot express (see `invariants`),
+//    among them the grounding evidence of field states (`checkEvidence`, contract 1.2).
 
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -121,6 +122,9 @@ const subset = (rest, gql) => {
 subset(components.RuleCode.enum, 'FindingCode');
 subset(components.RuleKind.enum, 'FindingKind');
 subset(components.RuleFieldState.properties.state.enum, 'FieldState');
+if (!sameValues(components.FieldStateBasis.enum, graphqlEnum('FieldStateBasis'))) {
+  fail('enums', 'GraphQL FieldStateBasis and OpenAPI FieldStateBasis differ');
+}
 if (!sameValues(components.PaymentForm.enum, PAYMENT_FORMS)) fail('enums', 'OpenAPI PaymentForm differs');
 
 // REST InvoiceInput <-> GraphQL Invoice, field by field.
@@ -330,6 +334,37 @@ function leafPaths(value, prefix = '') {
   return value === null || value === undefined ? [] : [prefix];
 }
 
+/**
+ * The grounding evidence of a field state (contract 1.2): offsets only with `source_text`
+ * (both or neither, start < end), `rule` exactly with basis `rule`, a `rule_failed` leaf
+ * rests on one of its own findings, and nothing vouches for `uncertain`/`model_judgement`.
+ * `corrected`: data a person typed or checked, where only a failed rule is evidence.
+ */
+function checkEvidence(where, entry, { contentKind = null, corrected = false } = {}) {
+  const at = `${where} ${entry.path}`;
+  const basis = entry.basis ?? null;
+  const start = entry.start ?? null;
+  const end = entry.end ?? null;
+  const rule = entry.rule ?? null;
+  if ((start === null) !== (end === null)) fail(at, 'start and end are set together');
+  if (start !== null && (basis !== 'source_text' || !(start >= 0 && end > start))) {
+    fail(at, 'offsets only with basis source_text, 0 <= start < end');
+  }
+  if ((basis === 'rule') !== (rule !== null)) fail(at, 'rule is set exactly with basis rule');
+  if (entry.state === 'rule_failed') {
+    if (basis !== 'rule' || !entry.findings.some((finding) => finding.code === rule)) {
+      fail(at, 'a rule_failed leaf rests on the rule of one of its findings');
+    }
+  } else if (entry.state === 'confirmed') {
+    if (corrected ? basis !== null : basis === null) {
+      fail(at, corrected ? 'a confirmed leaf of corrected data has no basis' : 'a confirmed leaf says what it rests on');
+    }
+    if (basis === 'xml' && contentKind !== 'xml') fail(at, 'basis xml only for KSeF XML');
+  } else if (basis !== null) {
+    fail(at, `nothing vouches for ${entry.state}`);
+  }
+}
+
 /** Rule results for corrected data (`finalFindings`/`finalFieldStates`, `POST /validate`). */
 function checkRuleResult(where, data, findings, fieldStates) {
   for (const finding of findings) {
@@ -343,6 +378,7 @@ function checkRuleResult(where, data, findings, fieldStates) {
     if (!['confirmed', 'rule_failed'].includes(entry.state)) fail(where, `${entry.path}: state ${entry.state}`);
     if ((entry.state === 'rule_failed') !== (failed.length > 0)) fail(where, `${entry.path}: rule_failed exactly with a failed finding`);
     if (!isDeepStrictEqual(entry.findings, failed)) fail(where, `${entry.path}: findings must be the failed findings of this path`);
+    checkEvidence(where, entry, { corrected: true });
   }
 }
 
@@ -398,6 +434,7 @@ for (const { path, doc } of documents) {
     for (const finding of entry.findings) {
       if (finding.field !== entry.path || finding.passed) fail(where, `fieldStates ${entry.path}: wrong finding`);
     }
+    checkEvidence(`${where} fieldStates`, entry, { contentKind: doc.contentKind });
   }
   let previous = '';
   for (const run of doc.stageRuns) {

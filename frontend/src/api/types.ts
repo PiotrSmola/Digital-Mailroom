@@ -2,7 +2,7 @@
 // (components.schemas). GraphQL shapes are generated (src/api/generated); this file covers
 // what GraphQL does not: request and response bodies of /api, error bodies and the
 // WebSocket messages. contract.test.ts checks the code lists against openapi.yaml.
-import type { Department, DocumentStatus, FindingCode, FindingKind, KnownDocType, RejectionReason, Stage, UserRole } from './enums';
+import type { Department, DocumentStatus, FieldStateBasis, FindingCode, FindingKind, KnownDocType, RejectionReason, Stage, UserRole } from './enums';
 
 // ------------------------------------------------------------------------------ errors
 
@@ -197,6 +197,14 @@ export interface RuleFinding {
 export interface RuleFieldState {
   path: string;
   state: 'confirmed' | 'rule_failed';
+  /**
+   * The grounding evidence (contract 1.2; optional, absent = null). For corrected data
+   * only a failed rule is evidence: `rule` with that rule's code, otherwise null.
+   */
+  basis?: FieldStateBasis | null;
+  start?: number | null;
+  end?: number | null;
+  rule?: FindingCode | null;
   findings: RuleFinding[];
 }
 

@@ -47,6 +47,11 @@
       "rule_failed": "Niezgodne z regułą",
       "model_judgement": "Ocena automatyczna"
     },
+    "FieldStateBasis": {
+      "xml": "Plik KSeF XML",
+      "source_text": "Treść dokumentu",
+      "rule": "Reguła kontrolna"
+    },
     "UserRole": {
       "admin": "Administrator",
       "reviewer": "Weryfikator"
@@ -161,6 +166,11 @@
     "uncertain": "Odczytano automatycznie, ale tej wartości nie znaleziono w treści dokumentu. Sprawdź ją.",
     "rule_failed": "Reguła kontrolna wskazuje tę wartość jako błędną.",
     "model_judgement": "Ocena odczytana automatycznie; z natury nie występuje wprost w treści dokumentu."
+  },
+  "fieldStateBasisHint": {
+    "xml": "Wartość pochodzi wprost z pliku KSeF XML.",
+    "source_text": "Wartość znaleziona w treści dokumentu.",
+    "rule": "Wartość potwierdzona przez kontrolę „{{rule}}”."
   },
   "vatRate": {
     "23": "23%",

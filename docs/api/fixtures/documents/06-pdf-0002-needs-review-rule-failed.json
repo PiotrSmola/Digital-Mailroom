@@ -211,176 +211,316 @@
     {
       "path": "number",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "issueDate",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "saleDate",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "placeOfIssue",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "currency",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.name",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.nip",
       "state": "confirmed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "seller_nip",
       "findings": []
     },
     {
       "path": "seller.addressLine1",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.addressLine2",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "seller.countryCode",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.name",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.nip",
       "state": "confirmed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "buyer_nip",
       "findings": []
     },
     {
       "path": "buyer.addressLine1",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.addressLine2",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "buyer.countryCode",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].position",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].name",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].unit",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].quantity",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].unitNetPrice",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].netValue",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[0].vatRate",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].position",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].name",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].unit",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].quantity",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].unitNetPrice",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].netValue",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "lines[1].vatRate",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "rateTotals[0].rate",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "rateTotals[0].net",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "rateTotals[0].vat",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "totalNet",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "totalVat",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "totalGross",
       "state": "rule_failed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "totals",
       "findings": [
         {
           "code": "totals",
@@ -398,21 +538,37 @@
     {
       "path": "payment.dueDate",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "payment.form",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     },
     {
       "path": "payment.bankAccount",
       "state": "confirmed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "bank_account",
       "findings": []
     },
     {
       "path": "payment.paid",
       "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
       "findings": []
     }
   ],
