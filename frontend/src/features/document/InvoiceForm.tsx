@@ -406,12 +406,17 @@ export function InvoiceForm({ index, extracted }: InvoiceFormProps) {
           {INVOICE_FIELDS.map((spec) => (
             <FormFieldControl key={spec.key} {...context} spec={spec} name={spec.key} path={spec.key} />
           ))}
-          {/* Fixed by the contract (PLN only), so not editable; its state still shows how it was read. */}
-          <InvoiceField label={t('fields.currency')} info={index.field('currency')} required>
-            {({ id, 'aria-describedby': describedBy }) => (
-              <output id={id} aria-describedby={describedBy} className="flex min-h-11 items-center text-fg">
-                PLN
-              </output>
+          {/* Fixed by the contract (PLN only): read-only, but focusable, so its state and the
+              hint are announced like any other field's. */}
+          <InvoiceField label={t('fields.currency')} info={index.field('currency')} hint={t('hints.currency')} required>
+            {(controlProps) => (
+              <Input
+                {...controlProps}
+                aria-required={undefined}
+                readOnly
+                value="PLN"
+                className="cursor-default border-dashed bg-surface-muted text-fg-muted"
+              />
             )}
           </InvoiceField>
         </div>
