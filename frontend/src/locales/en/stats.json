@@ -1,6 +1,6 @@
 {
   "title": "Statistics",
-  "description": "Throughput, stage durations, failure rate and the share of manual reviews.",
+  "description": "Throughput, time to a decision, stage durations, failure and manual review rates.",
   "loading": "Loading statistics…",
   "range": {
     "legend": "Period",
@@ -39,10 +39,10 @@
     "ofFinished": "{{count}} of {{total}} processed",
     "failureRate": "Failure rate",
     "ofReceived": "{{count}} of {{total}} received",
-    "processingTime": "Mean processing time",
-    "processingTimeDetail": "sum of the mean stage durations before a decision",
-    "noData": "no data",
-    "notAvailable": "no data"
+    "timeToDecision": "Mean time to decision",
+    "timeToDecisionDetail": "from receipt to approval or rejection",
+    "noDecisionYet": "no document from this period has been decided yet",
+    "noData": "no data"
   },
   "throughput": {
     "heading": "Daily throughput",

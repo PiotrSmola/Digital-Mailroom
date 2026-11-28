@@ -52,7 +52,7 @@ for (const theme of ['light', 'dark'] satisfies Theme[]) {
       await expect(tile(page, 'Zatwierdzone automatycznie')).toContainText('213 z 341 przetworzonych');
       await expect(tile(page, 'Weryfikacja ręczna')).toContainText('37,5%');
       await expect(tile(page, 'Odsetek błędów')).toContainText('0,9%');
-      await expect(tile(page, 'Średni czas przetwarzania')).toContainText('11,9 s');
+      await expect(tile(page, 'Średni czas do decyzji')).toContainText(/2\sgodz\.\s41\smin/);
       await expect(page.getByRole('row', { name: /^Odczyt danych 9,4 \S+ 343$/ })).toBeVisible();
       await expectNoAxeViolations(page, `statistics (${theme}, ${String(width)} px)`);
       await shoot(page, 'stats', theme);

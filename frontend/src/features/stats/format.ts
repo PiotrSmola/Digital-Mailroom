@@ -1,6 +1,32 @@
 // Formatting used only by the Statistics view (the shared helpers are in lib/format.ts).
-import { localeOf } from '../../lib/format';
+import { formatDuration, localeOf } from '../../lib/format';
 import type { Language } from '../../lib/i18n';
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * A duration that may run into hours or days (the time to a decision waits for people):
+ * `2 godz. 41 min`, `3 dni 4 godz.`; under an hour as `formatDuration` (`12 min 5 s`).
+ * Rounded to the minute (hours) or the hour (days), so it reads at a glance.
+ */
+export function formatLongDuration(ms: number, language: Language): string {
+  if (ms < HOUR_MS) return formatDuration(ms, language);
+  const unit = (value: number, name: 'minute' | 'hour' | 'day') =>
+    new Intl.NumberFormat(localeOf(language), { style: 'unit', unit: name, unitDisplay: 'short' }).format(value);
+  if (ms < DAY_MS) {
+    const totalMinutes = Math.round(ms / 60_000);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    // 23 h 59.6 min rounds to a whole day.
+    if (hours >= 24) return unit(1, 'day');
+    return minutes ? `${unit(hours, 'hour')} ${unit(minutes, 'minute')}` : unit(hours, 'hour');
+  }
+  const totalHours = Math.round(ms / HOUR_MS);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return hours ? `${unit(days, 'day')} ${unit(hours, 'hour')}` : unit(days, 'day');
+}
 
 function utcDay(day: string): Date {
   return new Date(`${day}T00:00:00Z`);

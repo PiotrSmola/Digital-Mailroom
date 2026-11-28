@@ -26,5 +26,6 @@ query Stats($range: DateRange!) {
       count
       total
     }
+    meanTimeToDecisionMs
   }
 }
