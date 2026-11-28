@@ -1,0 +1,146 @@
+{
+  "id": "b8443dbf-8dfc-5252-ae74-b357d30d5f00",
+  "version": 4,
+  "status": "EXTRACTED",
+  "docType": "invoice",
+  "department": "accounting",
+  "contentKind": "xml",
+  "file": {
+    "filename": "invoice-ksef_xml-0002.xml",
+    "contentType": "application/xml",
+    "sizeBytes": 2304,
+    "sha256": "b922ee89c65d34fa9de81f6861a7728a4d97e9c2714ecfc74840988dac4859d3",
+    "url": "/api/documents/b8443dbf-8dfc-5252-ae74-b357d30d5f00/file",
+    "downloadUrl": "/api/documents/b8443dbf-8dfc-5252-ae74-b357d30d5f00/file?download=1"
+  },
+  "pages": [],
+  "receivedAt": "2026-11-23T09:41:07.000Z",
+  "updatedAt": "2026-11-23T09:41:07.142Z",
+  "referenceDate": "2026-11-23",
+  "uploadedBy": {
+    "id": "92755754-3e8c-54c8-a4f2-c0db0b0d800f",
+    "email": "accounting@wektra.example",
+    "displayName": "Anna Nowak",
+    "role": "reviewer",
+    "department": "accounting"
+  },
+  "summary": {
+    "reference": "149/09/26",
+    "counterpartyName": "Biuro Kosiec sp. z o.o.",
+    "counterpartyNip": "1596970473",
+    "totalGross": "3221.25",
+    "currency": "PLN",
+    "issueDate": "2026-09-22"
+  },
+  "extracted": {
+    "__typename": "Invoice",
+    "number": "149/09/26",
+    "issueDate": "2026-09-22",
+    "saleDate": "2026-09-22",
+    "placeOfIssue": "Lublin",
+    "currency": "PLN",
+    "seller": {
+      "name": "Biuro Kosiec sp. z o.o.",
+      "nip": "1596970473",
+      "addressLine1": "ul. Kołłątaja 71/01",
+      "addressLine2": "52-906 Lublin",
+      "countryCode": "PL"
+    },
+    "buyer": {
+      "name": "Centrum Szkoleń Zawodowych Wektra",
+      "nip": "5832741092",
+      "addressLine1": "ul. Wektorowa 12",
+      "addressLine2": "90-361 Łódź",
+      "countryCode": "PL"
+    },
+    "lines": [
+      {
+        "position": 1,
+        "name": "Papier ksero A4 80 g/m²",
+        "unit": "ryza",
+        "quantity": "100",
+        "unitNetPrice": "23.90",
+        "netValue": "2390.00",
+        "vatRate": "23"
+      },
+      {
+        "position": 2,
+        "name": "Segregator A4 75 mm",
+        "unit": "szt.",
+        "quantity": "21",
+        "unitNetPrice": "10.90",
+        "netValue": "228.90",
+        "vatRate": "23"
+      }
+    ],
+    "rateTotals": [
+      {
+        "rate": "23",
+        "net": "2618.90",
+        "vat": "602.35"
+      }
+    ],
+    "totalNet": "2618.90",
+    "totalVat": "602.35",
+    "totalGross": "3221.25",
+    "payment": {
+      "dueDate": "2026-10-06",
+      "form": "6",
+      "bankAccount": "62248980712084818733301700",
+      "paid": false,
+      "paymentDate": null
+    },
+    "exemptionBasis": null
+  },
+  "final": null,
+  "findings": [],
+  "fieldStates": [],
+  "finalFindings": [],
+  "finalFieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4110",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T09:41:07.015Z",
+      "finishedAt": "2026-11-23T09:41:07.050Z",
+      "durationMs": 35,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "4aaaad2f-6346-51e5-91d6-ad1558b097a3"
+    },
+    {
+      "id": "4111",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T09:41:07.065Z",
+      "finishedAt": "2026-11-23T09:41:07.069Z",
+      "durationMs": 4,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "4aaaad2f-6346-51e5-91d6-ad1558b097a3"
+    },
+    {
+      "id": "4112",
+      "stage": "extract",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T09:41:07.084Z",
+      "finishedAt": "2026-11-23T09:41:07.142Z",
+      "durationMs": 58,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "4aaaad2f-6346-51e5-91d6-ad1558b097a3"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": [
+    "retry"
+  ]
+}
