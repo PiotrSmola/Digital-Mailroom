@@ -42,6 +42,8 @@ x-backend-environment: &backend-environment
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is not set; run scripts/setup to create .env}
   JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set; run scripts/setup to create .env}
   WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:?WEBHOOK_HMAC_SECRET is not set; run scripts/setup to create .env}
+  WEBHOOK_URL: ${WEBHOOK_URL:-http://accounting-mock:8080/api/invoices}
+  WEBHOOK_TIMEOUT: ${WEBHOOK_TIMEOUT:-10}
   LLM_PROVIDER: ${LLM_PROVIDER:-fake}
   LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
   OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}

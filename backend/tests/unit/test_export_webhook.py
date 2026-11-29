@@ -210,6 +210,13 @@ def test_amounts_are_strings_never_json_numbers() -> None:
     assert isinstance(payload["invoice"]["lines"][0]["position"], int)
 
 
+def test_small_unit_prices_use_fixed_decimal_notation() -> None:
+    line = {**INVOICE["lines"][0], "unit_net_price": "0.00000001"}
+    invoice = Invoice.model_validate({**INVOICE, "lines": [line]})
+    payload = build_payload(delivery(invoice=invoice))
+    assert payload["invoice"]["lines"][0]["unitNetPrice"] == "0.00000001"
+
+
 def test_automatic_approval_has_no_reviewer() -> None:
     assert build_payload(delivery(approved_by=None))["approvedBy"] is None
 
@@ -363,6 +370,9 @@ def test_parse_retry_after() -> None:
     assert parse_retry_after("0") == 0.0
     assert parse_retry_after("") is None
     assert parse_retry_after("1.5") is None
+    assert parse_retry_after("²") is None
+    assert parse_retry_after("9" * 5000) == 3600.0
+    assert parse_retry_after("0" * 5000 + "60") == 60.0
 
 
 @pytest.mark.parametrize(

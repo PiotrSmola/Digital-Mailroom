@@ -834,13 +834,10 @@ async def test_relay_killed_after_each_committed_success_loses_nothing(
         document = await stack.wait(document_id, lambda d, s=status: d.status is s)
         pending = await stack.outbox(unpublished_only=True)
         queued = [r for r in pending if r.exchange == PIPELINE_EXCHANGE]
-        if next_stage is None:
-            assert queued == []
-        else:
-            # The success is committed together with the message for the next stage...
-            [message] = queued
-            assert message.payload["stage"] == next_stage.value
-            assert message.payload["version"] == document.version
+        # The success is committed together with the message for the next stage...
+        [message] = queued
+        assert message.payload["stage"] == next_stage.value
+        assert message.payload["version"] == document.version
         # ...and without a relay nothing moves on.
         await asyncio.sleep(0.4)
         assert (await stack.document(document_id)).status is status
