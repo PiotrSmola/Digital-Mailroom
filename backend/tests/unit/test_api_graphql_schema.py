@@ -32,10 +32,15 @@ from digital_mailroom.db import models
 from digital_mailroom.domain import document as domain_document
 from digital_mailroom.domain import status as domain_status
 from digital_mailroom.domain.rules.consistency import ConsistencyCheck, ProblemKind
+from digital_mailroom.domain.rules.customer_email import CustomerEmailRule, CustomerEmailRuleKind
 from digital_mailroom.domain.rules.invoice import InvoiceRule, InvoiceRuleKind
+from digital_mailroom.domain.rules.trainee_request import TraineeRequestRule, TraineeRequestRuleKind
+from digital_mailroom.export import webhook
 from digital_mailroom.extraction.ksef.variants import UnsupportedVariant
+from digital_mailroom.llm.provider import INVALID_MODEL_ANSWER, LLM_REQUEST_REJECTED
 from digital_mailroom.pipeline import contracts
 from digital_mailroom.pipeline.stages import codes as stage_codes
+from digital_mailroom.pipeline.stages import export as export_stage
 from digital_mailroom.pipeline.stages import extract as extract_stage
 from digital_mailroom.review import codes as review_codes
 
@@ -48,18 +53,6 @@ CONTRACT_CANDIDATES: Final = tuple(
         str(Path(__file__).resolve().parents[3] / "docs" / "api"),
     )
     if directory
-)
-# In the contract but written by code of stage 3 (`feat/03-llm-extraction`), which is
-# not merged into this branch yet. Once it is, these appear in the backend registries and
-# the subset checks below turn into equalities on their own.
-STAGE_3_CODES: Final = frozenset(
-    {
-        "invalid_model_answer",
-        "llm_request_rejected",
-        "seller_not_buyer",
-        "same_as_buyer",
-        "organization_seller",
-    }
 )
 
 
@@ -166,6 +159,9 @@ def backend_finding_codes() -> set[str]:
     return (
         set(_values(ConsistencyCheck))
         | set(_values(InvoiceRule))
+        | set(_values(TraineeRequestRule))
+        | set(_values(CustomerEmailRule))
+        | {INVALID_MODEL_ANSWER}
         | _module_codes(
             contracts,
             [
@@ -183,24 +179,39 @@ def backend_finding_kinds() -> set[str]:
     return (
         set(_values(ProblemKind))
         | set(_values(InvoiceRuleKind))
+        | set(_values(TraineeRequestRuleKind))
+        | set(_values(CustomerEmailRuleKind))
         | set(_values(UnsupportedVariant))
         | {extract_stage.SOURCE_KSEF_XML, extract_stage.SOURCE_MODEL}
     )
 
 
 def backend_stage_error_codes() -> set[str]:
-    return _module_codes(
-        contracts, ["UNEXPECTED_ERROR", "STAGE_TIMEOUT", "INVALID_STAGE_RESULT"]
-    ) | _module_codes(
-        stage_codes,
-        [
-            "FILE_NOT_FOUND",
-            "UNSUPPORTED_FILE_TYPE",
-            "CORRUPT_FILE",
-            "LLM_PROVIDER_NOT_CONFIGURED",
-            "LLM_PROVIDER_UNAVAILABLE",
-            "INVALID_STAGE_INPUT",
-        ],
+    return (
+        _module_codes(contracts, ["UNEXPECTED_ERROR", "STAGE_TIMEOUT", "INVALID_STAGE_RESULT"])
+        | _module_codes(
+            stage_codes,
+            [
+                "FILE_NOT_FOUND",
+                "UNSUPPORTED_FILE_TYPE",
+                "CORRUPT_FILE",
+                "LLM_PROVIDER_NOT_CONFIGURED",
+                "LLM_PROVIDER_UNAVAILABLE",
+                "INVALID_STAGE_INPUT",
+            ],
+        )
+        | {LLM_REQUEST_REJECTED, export_stage.EXPORT_INVALID_DATA, export_stage.NO_EXPORTER_FOR_TYPE}
+        | _module_codes(
+            webhook,
+            [
+                "WEBHOOK_TIMEOUT",
+                "WEBHOOK_UNREACHABLE",
+                "WEBHOOK_BUSY",
+                "WEBHOOK_SERVER_ERROR",
+                "WEBHOOK_REJECTED",
+                "WEBHOOK_UNEXPECTED_STATUS",
+            ],
+        )
     )
 
 
@@ -218,7 +229,7 @@ def test_backend_codes_are_in_the_graphql_enum(
     codes = backend_codes()
     graphql_values = set(_values(graphql_enum))
     assert codes <= graphql_values, f"missing in the contract: {sorted(codes - graphql_values)}"
-    assert graphql_values - codes <= STAGE_3_CODES, sorted(graphql_values - codes)
+    assert graphql_values <= codes, sorted(graphql_values - codes)
 
 
 def test_field_state_code_is_not_a_finding_code() -> None:

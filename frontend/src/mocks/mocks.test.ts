@@ -329,11 +329,11 @@ describe('contract 1.1: validate, final findings, stuck retry, duplicates, files
   it('the mock rules give the backend findings of every fixture', () => {
     for (const document of mockDb.all()) {
       const rules = document.findings.filter((finding) => finding.stage === 'validate');
-      if (document.extracted && rules.length) {
+      if (document.extracted && 'number' in document.extracted && rules.length) {
         const { findings } = validateInvoice(document.extracted, { referenceDate: document.referenceDate });
         expect(findings, document.file.filename).toEqual(rules.map((finding) => Object.fromEntries(Object.entries(finding).filter(([key]) => key !== '__typename'))));
       }
-      if (document.finalFindings.length && document.final) {
+      if (document.finalFindings.length && document.final && 'number' in document.final) {
         expect(validateInvoice(document.final, { referenceDate: document.referenceDate }), document.file.filename).toEqual({
           findings: document.finalFindings,
           fieldStates: document.finalFieldStates,
