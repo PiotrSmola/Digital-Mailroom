@@ -6,10 +6,13 @@ The functions run in the child are standard-library ones (picklable by reference
 import asyncio
 import multiprocessing
 import os
+import threading
 import time
+from multiprocessing.process import BaseProcess
 
 import pytest
 
+from digital_mailroom.pipeline import isolation
 from digital_mailroom.pipeline.isolation import IsolatedCrash, IsolatedTimeout, run_isolated
 
 
@@ -28,6 +31,35 @@ async def test_a_call_that_takes_too_long_is_killed() -> None:
     with pytest.raises(IsolatedTimeout):
         await run_isolated(time.sleep, 30, time_limit=0.5)
     assert time.monotonic() - started < 10
+    assert _no_children_left()
+
+
+async def test_the_call_budget_includes_process_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    allow_start = threading.Event()
+    disposed = threading.Event()
+    start = BaseProcess.start
+    discard = isolation._discard_child
+
+    def delayed_start(process: BaseProcess) -> None:
+        assert allow_start.wait(timeout=10)
+        start(process)
+
+    def record_disposal(
+        process: BaseProcess,
+        receiver: multiprocessing.connection.Connection,
+        sender: multiprocessing.connection.Connection,
+    ) -> None:
+        discard(process, receiver, sender)
+        disposed.set()
+
+    monkeypatch.setattr(BaseProcess, "start", delayed_start)
+    monkeypatch.setattr(isolation, "_discard_child", record_disposal)
+    try:
+        with pytest.raises(IsolatedTimeout):
+            await asyncio.wait_for(run_isolated(time.sleep, 30, time_limit=0.25), timeout=3)
+    finally:
+        allow_start.set()
+    assert await asyncio.to_thread(disposed.wait, 15)
     assert _no_children_left()
 
 

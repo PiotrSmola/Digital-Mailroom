@@ -389,11 +389,22 @@ def pdf_to_image_with_params(
   The misses are mostly whole cells of the ruled item table; the text stays readable for a
   person and a vision model. Fields Tesseract loses are expected to become `uncertain`.
 
-  On the real `invoice_basic` layout Tesseract reads the header fields (number, dates,
-  NIPs, names, account) reliably, but the table amounts much less: on `scan` images about
-  18 of 30 line net values and 26 of 45 VAT-summary amounts come back exactly, and the
-  separators inside amounts are often dropped. Reading the tables is stage 3's job (table OCR / the vision
-  model), not something the degradation profiles are tuned for.
+  On the real `invoice_basic` layout plain Tesseract (`--psm 3` on the image as it is)
+  reads the header fields reliably but the ruled tables poorly (on `scan` images about 18
+  of 30 line net values came back exactly). The pipeline's OCR (`extraction.ocr`: the page
+  evened out and straightened, table rules removed, tables read row by row, plus a plain
+  second reading) does much better. Measured on 60 generated invoices (seeds 20261115 and
+  20261207, 10 invoices per seed and profile), amounts printed exactly in the OCR text:
+
+  | profile | line net values | VAT summary and totals | invoice number |
+  |---|---|---|---|
+  | `scan` | 55/55 | 108/108 | 20/20 |
+  | `phone` | 53/55 | 106/108 | 20/20 |
+  | `phone_hard` | 43/55 | 98/108 | 20/20 |
+
+  About 3.8 s per page on one CPU core. A value OCR misses is not in the source text, so
+  its field becomes `uncertain` and a person checks it; the degradation profiles are not
+  tuned to the OCR.
 - Deterministic: same `(pdf, seed, profile)`, same bytes, but only for the same `uv.lock`,
   base image and CPU architecture (PDFium rasteriser, Pillow resampling, the bundled
   libjpeg-turbo and libm all take part). All randomness from `random.Random(seed)`, drawn

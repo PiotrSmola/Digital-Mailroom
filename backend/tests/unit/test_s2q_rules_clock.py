@@ -31,6 +31,10 @@ SRC = Path(__file__).parents[2] / "src" / "digital_mailroom"
 # Packages whose code must be a pure function of its input.
 PURE = ("domain", "extraction", "pipeline/stages", "llm")
 CLOCK_ATTRIBUTES = {"now", "today", "utcnow", "time", "monotonic", "localtime", "gmtime", "ctime"}
+# Clock reads that measure a time budget, never a date: the OCR child shares its budget
+# across pages and `tesseract` calls (`extraction.ocr`, no event loop there; the async
+# code uses the loop's clock instead).
+DURATION_READS = {"ocr.py": {"time.monotonic()"}}
 
 
 def _clock_reads(path: Path) -> list[str]:
@@ -41,7 +45,9 @@ def _clock_reads(path: Path) -> list[str]:
             owner = node.func.value
             name = owner.id if isinstance(owner, ast.Name) else getattr(owner, "attr", "")
             if node.func.attr in CLOCK_ATTRIBUTES and name in {"datetime", "date", "time", "dt"}:
-                hits.append(f"{path.name}:{node.lineno} {name}.{node.func.attr}()")
+                call = f"{name}.{node.func.attr}()"
+                if call not in DURATION_READS.get(path.name, set()):
+                    hits.append(f"{path.name}:{node.lineno} {call}")
         if isinstance(node, ast.ImportFrom) and node.module == "time":
             hits.append(f"{path.name}:{node.lineno} from time import ...")
     return hits
