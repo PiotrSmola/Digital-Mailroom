@@ -1,0 +1,26 @@
+# Start only migrate, relay and workers with this overlay in a fresh project.
+# See backend/src/digital_mailroom/tools/eval/README.md for the command.
+services:
+  worker-io:
+    volumes:
+      - ./datasets/${EVAL_DATASET_DIR:-generated}:/datasets/examples:ro
+
+  worker-llm:
+    volumes:
+      - ./datasets/${EVAL_DATASET_DIR:-generated}:/datasets/examples:ro
+
+  tools:
+    environment:
+      DATA_DIR: /data
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-mailroom}
+      POSTGRES_USER: ${POSTGRES_USER:-mailroom}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-mailroom}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:?WEBHOOK_HMAC_SECRET is required}
+    volumes:
+      - data:/data
