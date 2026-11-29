@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from digital_mailroom.config import Settings, get_settings
@@ -19,7 +19,13 @@ from digital_mailroom.domain.status import DocumentStatus, Stage, StageOutcome
 from digital_mailroom.intake.service import ingest
 from digital_mailroom.pipeline.contracts import FIELD_STATE
 from digital_mailroom.tools.eval.metrics import Observation, markdown
-from digital_mailroom.tools.synth.manifest import DocForm, ManifestEntry, Split, read_manifest, sha256_hex
+from digital_mailroom.tools.synth.manifest import (
+    DocForm,
+    ManifestEntry,
+    Split,
+    read_manifest,
+    sha256_hex,
+)
 from digital_mailroom.tools.synth.records import REFERENCE_DATE
 
 _TERMINAL = frozenset(
@@ -60,10 +66,10 @@ async def _observation(
     factory: async_sessionmaker[AsyncSession],
     document_id: uuid.UUID,
     entry: ManifestEntry,
-    timeout: float,
+    document_timeout: float,
 ) -> Observation:
     try:
-        async with asyncio.timeout(timeout):
+        async with asyncio.timeout(document_timeout):
             while True:
                 async with factory() as session:
                     document = await session.get(Document, document_id)
@@ -73,7 +79,9 @@ async def _observation(
                         return await _read_result(session, document, entry)
                 await asyncio.sleep(0.5)
     except TimeoutError as error:
-        raise RuntimeError(f"pipeline did not finish {entry.path} within {timeout:g}s") from error
+        raise RuntimeError(
+            f"pipeline did not finish {entry.path} within {document_timeout:g}s"
+        ) from error
 
 
 async def _read_result(
@@ -93,6 +101,7 @@ async def _read_result(
             select(StageRun).where(
                 StageRun.document_id == document.id,
                 StageRun.outcome != StageOutcome.SKIPPED,
+                StageRun.stage != Stage.EXPORT,
             )
         )
     ).all()
@@ -102,7 +111,7 @@ async def _read_result(
     return Observation(
         manifest=entry,
         doc_type=document.doc_type.value if document.doc_type is not None else None,
-        status=document.status,
+        status=DocumentStatus.APPROVED if document.final is not None else document.status,
         extracted=document.extracted,
         approved=document.final is not None,
         rules_passed=bool(findings) and all(finding.passed for finding in findings),
@@ -116,39 +125,57 @@ async def _evaluate(
     split: Split,
     form: DocForm,
     reference_date: date,
-    timeout: float,
+    document_timeout: float,
 ) -> list[Observation]:
     corpus = _load(manifest, split, form, settings.max_upload_bytes)
     engine = create_engine(settings)
     factory = create_session_factory(engine)
     try:
-        async with factory() as session:
-            if await session.scalar(select(Document.id).limit(1)) is not None:
-                raise RuntimeError("evaluation needs an empty database in a fresh Compose project")
-        now = datetime.combine(reference_date, time(12), tzinfo=UTC)
-        observations: list[Observation] = []
-        for entry, path in corpus:
-            data = await asyncio.to_thread(path.read_bytes)
-            if sha256_hex(data) != entry.sha256:
-                raise ValueError(f"file digest differs from manifest: {entry.path}")
-            async with factory() as session:
-                upload = await ingest(
-                    session,
-                    data_dir=settings.data_dir,
-                    filename=path.name,
-                    content=data,
-                    content_type=None,
-                    now=now,
-                    max_bytes=settings.max_upload_bytes,
+        async with engine.connect() as lock:
+            if not await lock.scalar(text("SELECT pg_try_advisory_lock(819230411)")):
+                raise RuntimeError("another evaluation is already running in this database")
+            try:
+                return await _run_corpus(
+                    settings, factory, corpus, reference_date, document_timeout
                 )
-            if upload.duplicate:
-                raise RuntimeError(f"unexpected duplicate in evaluation database: {entry.path}")
-            row = await _observation(factory, upload.document_id, entry, timeout)
-            observations.append(row)
-            print(f"{entry.path} {row.status}", file=sys.stderr)
-        return observations
+            finally:
+                await lock.execute(text("SELECT pg_advisory_unlock(819230411)"))
     finally:
         await engine.dispose()
+
+
+async def _run_corpus(
+    settings: Settings,
+    factory: async_sessionmaker[AsyncSession],
+    corpus: Sequence[tuple[ManifestEntry, Path]],
+    reference_date: date,
+    document_timeout: float,
+) -> list[Observation]:
+    async with factory() as session:
+        if await session.scalar(select(Document.id).limit(1)) is not None:
+            raise RuntimeError("evaluation needs an empty database in a fresh Compose project")
+    now = datetime.combine(reference_date, time(12), tzinfo=UTC)
+    observations: list[Observation] = []
+    for entry, path in corpus:
+        data = await asyncio.to_thread(path.read_bytes)
+        if sha256_hex(data) != entry.sha256:
+            raise ValueError(f"file digest differs from manifest: {entry.path}")
+        async with factory() as session:
+            upload = await ingest(
+                session,
+                data_dir=settings.data_dir,
+                filename=path.name,
+                content=data,
+                content_type=None,
+                now=now,
+                max_bytes=settings.max_upload_bytes,
+            )
+        if upload.duplicate:
+            raise RuntimeError(f"unexpected duplicate in evaluation database: {entry.path}")
+        row = await _observation(factory, upload.document_id, entry, document_timeout)
+        observations.append(row)
+        print(f"{entry.path} {row.status}", file=sys.stderr)
+    return observations
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -164,7 +191,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = get_settings()
         rows = asyncio.run(
-            _evaluate(settings, args.manifest, args.split, args.form, args.reference_date, args.timeout)
+            _evaluate(
+                settings, args.manifest, args.split, args.form, args.reference_date, args.timeout
+            )
         )
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"evaluation: {error}\n")
