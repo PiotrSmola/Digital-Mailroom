@@ -75,6 +75,7 @@ from digital_mailroom.tools.synth.records import (
     InvoiceRecord,
     generate_invoice_records,
     sibling_numbers,
+    with_evaluation_defect,
     with_number,
 )
 from digital_mailroom.tools.synth.render_pdf import (
@@ -221,6 +222,7 @@ class Options:
     # Use the committed examples' defect plan (`EXAMPLES_*`) for the first records.
     example_plan: bool = False
     vary_invoice_layouts: bool = False
+    invoice_defects: bool = False
 
     def __post_init__(self) -> None:
         check_image_profiles(self.image_profiles)
@@ -324,6 +326,8 @@ def _invoices(options: Options) -> list[ManifestEntry]:
     entries: list[ManifestEntry] = []
     split_counts: Counter[Split] = Counter()
     for index, record in enumerate(records):
+        if options.invoice_defects:
+            record = with_evaluation_defect(record, options.seed, index)
         numbers = sibling_numbers(record, len(_NUMBER_SLOT))
         split = split_for(options.seed, index)
         pool = _INVOICE_LAYOUTS[split] if options.vary_invoice_layouts else (PDF_LAYOUT,)
@@ -614,6 +618,11 @@ def _parser() -> argparse.ArgumentParser:
         f"{', '.join(DEV_PDF_LAYOUTS)} for dev and {', '.join(TEST_PDF_LAYOUTS)} for test",
     )
     parser.add_argument(
+        "--invoice-defects",
+        action="store_true",
+        help="introduce a marked defect in roughly 20%% of the invoice records",
+    )
+    parser.add_argument(
         "--reference-date",
         type=date.fromisoformat,
         default=REFERENCE_DATE,
@@ -641,6 +650,8 @@ def options_from_args(argv: Sequence[str] | None = None) -> Options:
     parser = _parser()
     args = parser.parse_args(argv)
     examples: bool = args.examples
+    if examples and args.invoice_defects:
+        parser.error("--invoice-defects cannot be used with --examples")
     if examples and args.vary_invoice_layouts:
         parser.error("--vary-invoice-layouts cannot be used with --examples")
     default_seed = EXAMPLES_SEED if examples else DEFAULT_SEED
@@ -666,6 +677,7 @@ def options_from_args(argv: Sequence[str] | None = None) -> Options:
         emails=args.emails if args.emails is not None else default_emails,
         example_plan=examples,
         vary_invoice_layouts=args.vary_invoice_layouts,
+        invoice_defects=args.invoice_defects,
     )
 
 

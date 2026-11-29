@@ -28,6 +28,7 @@ Add `--build` to `run` after changing the code (the `tools` image contains the s
 | `--clean` | off | delete the output directory first; refused outside `datasets/` and for `datasets/` itself |
 | `--trainee-requests N` | 20 (3 with `--examples`) | trainee requests: one file each, PDF and scanned image in turn (of `--forms`); 0 for none |
 | `--emails N` | 20 (3 with `--examples`) | customer e-mails, one `.eml` each (needs `eml` in `--forms`); 0 for none |
+| `--invoice-defects` | off | marks one invoice in five with an incorrect gross total, invalid seller NIP checksum or a different buyer; the same defect is rendered in all forms of that invoice |
 | `--examples` | off | the small committed preset: 3 invoice records, 3 trainee requests and 3 e-mails of their own seed (`EXAMPLES_SEED`) into `datasets/examples/`, cleaned first; the trainee requests and e-mails follow a fixed defect plan (`EXAMPLES_TRAINEE_DEFECTS`, `EXAMPLES_EMAIL_DEFECTS`, `EXAMPLES_EMAIL_HTML` in `cli.py`) |
 
 Without `--clean`, files of an earlier, larger run stay next to the new ones (only the
