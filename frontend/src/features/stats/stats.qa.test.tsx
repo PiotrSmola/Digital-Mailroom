@@ -345,7 +345,7 @@ describe('stats QA: the data table alternative', () => {
   });
 
   it('follows the selected period: a 7-day range has 7 data rows', async () => {
-    const { user } = renderApp('/stats?range=7');
+    const { user } = renderApp('/stats?from=2026-11-17&to=2026-11-23');
     await screen.findByText('Przyjęte dokumenty', { selector: 'dt' });
     await user.click(screen.getByRole('button', { name: 'Pokaż dane dzienne w tabeli' }));
     const table = within(screen.getByRole('table', { name: /Przepustowość dzienna/ }));
