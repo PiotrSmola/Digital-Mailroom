@@ -121,16 +121,18 @@ async def run_isolated[T](fn: Callable[..., T], *args: Any, time_limit: float) -
         target=_child, args=(sender, fn, args), daemon=True, name="isolated-call"
     )
     loop = asyncio.get_running_loop()
+    deadline = loop.time() + time_limit
+    # Starting the fork server can take longer than a call's budget. If the caller
+    # leaves while start() is running, let the startup thread finish before killing
+    # the new process and closing the pipes.
     try:
-        await loop.run_in_executor(_THREADS, process.start)
-    except BaseException:
-        sender.close()
-        receiver.close()
-        raise
+        await _start_before_deadline(process, receiver, sender, deadline)
+    except TimeoutError:
+        raise IsolatedTimeout(f"no answer within {time_limit:g} s") from None
     sender.close()  # the child holds the write end now: its exit means EOF for us
     answer_future = loop.run_in_executor(_THREADS, _receive, receiver)
     try:
-        async with asyncio.timeout(time_limit):
+        async with asyncio.timeout_at(deadline):
             answer = await asyncio.shield(answer_future)
     except TimeoutError:
         raise IsolatedTimeout(f"no answer within {time_limit:g} s") from None
@@ -149,6 +151,44 @@ async def run_isolated[T](fn: Callable[..., T], *args: Any, time_limit: float) -
     if not ok:
         raise IsolatedCrash(str(value))
     return cast(T, value)
+
+
+async def _start_before_deadline(
+    process: Any,
+    receiver: multiprocessing.connection.Connection,
+    sender: multiprocessing.connection.Connection,
+    deadline: float,
+) -> None:
+    startup = _THREADS.submit(process.start)
+    try:
+        async with asyncio.timeout_at(deadline):
+            await asyncio.shield(asyncio.wrap_future(startup))
+    except (TimeoutError, asyncio.CancelledError):
+        if startup.cancel():
+            sender.close()
+            receiver.close()
+        else:
+            startup.add_done_callback(
+                lambda _: _THREADS.submit(_discard_child, process, receiver, sender)
+            )
+        raise
+    except BaseException:
+        sender.close()
+        receiver.close()
+        raise
+
+
+def _discard_child(
+    process: Any,
+    receiver: multiprocessing.connection.Connection,
+    sender: multiprocessing.connection.Connection,
+) -> None:
+    sender.close()
+    receiver.close()
+    if process.pid is not None:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        process.join(REAP_TIMEOUT_SECONDS)
 
 
 async def _reap(

@@ -189,16 +189,20 @@ async def test_waiting_for_a_slot_counts_against_the_stage_deadline(
     """With the only slot busy past the deadline, the next file is retried, or on the
     last attempt goes on without OCR text, before the stage timeout would cancel it."""
 
+    entered = asyncio.Event()
+
     async def slow(fn: Any, *args: object, time_limit: float) -> object:
+        entered.set()
         await asyncio.sleep(1.5)  # holds the slot past the next file's deadline
         raise isolation.IsolatedTimeout("killed")
 
     monkeypatch.setattr(text_stage, "run_isolated", slow)
     stage = text_stage.TextStage(stage_timeout=1.0, ocr_slots=1)
     busy = asyncio.create_task(stage(_ctx(tmp_path), _photo(tmp_path)))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    ctx, document = _ctx(tmp_path), _photo(tmp_path)
     started = time.monotonic()
-    waiting = await stage(_ctx(tmp_path), _photo(tmp_path))
+    waiting = await stage(ctx, document)
     assert time.monotonic() - started < 1.0
     assert isinstance(waiting, Retry) and waiting.error_code == STAGE_TIMEOUT
     assert "no OCR slot" in waiting.message
@@ -353,8 +357,9 @@ def _noise_png(side: int) -> bytes:
 def test_a_huge_noisy_image_ends_within_its_budget() -> None:
     """Reviewer probe 7: a 4000 x 4000 noise image took 33.5 s (one `tesseract` call ran
     into its own 30 s timeout); with a budget the job reports `timeout` when it ends."""
+    image = _noise_png(4000)
     started = time.monotonic()
-    outcome = ocr.ocr_image(_noise_png(4000), budget=3.0)
+    outcome = ocr.ocr_image(image, budget=3.0)
     elapsed = time.monotonic() - started
     assert outcome[0] == "timeout"
     assert elapsed < 3.0 + 2.0, f"{elapsed:.1f} s"
@@ -417,23 +422,37 @@ async def test_a_stopping_worker_gives_up_files_waiting_for_a_slot(
     """The file being read finishes; the one waiting raises `StageInterrupted` (the
     runner requeues it), and so does a file that arrives after the stop."""
     release = asyncio.Event()
+    entered = asyncio.Event()
 
     async def reading(fn: Any, *args: object, time_limit: float) -> object:
+        entered.set()
         await release.wait()
         return "ok", ocr.OcrResult(text="Faktura")
 
     monkeypatch.setattr(text_stage, "run_isolated", reading)
     stage = text_stage.TextStage(ocr_slots=1)
     busy = asyncio.create_task(stage(_ctx(tmp_path), _photo(tmp_path)))
-    waiting = asyncio.create_task(stage(_ctx(tmp_path), _photo(tmp_path)))
-    await asyncio.sleep(0.05)
-    stage.begin_shutdown()
-    with pytest.raises(StageInterrupted):
-        await waiting
-    with pytest.raises(StageInterrupted):
-        await stage(_ctx(tmp_path), _photo(tmp_path))
-    release.set()
-    assert isinstance(await busy, Advance)
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        queued = asyncio.Event()
+        acquire = stage._ocr_semaphore.acquire
+
+        async def observe_waiter() -> bool:
+            queued.set()
+            return await acquire()
+
+        monkeypatch.setattr(stage._ocr_semaphore, "acquire", observe_waiter)
+        waiting = asyncio.create_task(stage(_ctx(tmp_path), _photo(tmp_path)))
+        await asyncio.wait_for(queued.wait(), timeout=5)
+        stage.begin_shutdown()
+        with pytest.raises(StageInterrupted):
+            await asyncio.wait_for(waiting, timeout=5)
+        with pytest.raises(StageInterrupted):
+            await stage(_ctx(tmp_path), _photo(tmp_path))
+    finally:
+        release.set()
+        result = await busy
+    assert isinstance(result, Advance)
     assert stage._ocr_semaphore._value == 1  # no slot leaked
 
 
