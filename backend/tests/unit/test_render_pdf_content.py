@@ -245,9 +245,7 @@ def pdf_text(pdf: bytes) -> str:
     return pages[0]
 
 
-def expected_fragments(
-    record: InvoiceRecord, *, layout: str
-) -> tuple[list[str], list[str]]:
+def expected_fragments(record: InvoiceRecord, *, layout: str) -> tuple[list[str], list[str]]:
     """(strict, free): strings that must appear in the text layer.
 
     Strict ones are numbers, dates, ids and labels, compared with whitespace normalised

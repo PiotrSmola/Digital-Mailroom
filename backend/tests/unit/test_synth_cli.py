@@ -402,7 +402,9 @@ def test_examples_do_not_overlap_the_default_data_set() -> None:
     assert not keys(examples.seed, examples.count) & keys(DEFAULT_SEED, DEFAULT_COUNT)
 
 
-def test_varied_layouts_are_reserved_by_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_varied_layouts_are_reserved_by_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Capture the PDF the image path receives without repeating the rasterisation
     # tests. The PDF and image carry different numbers, so compare against the
     # renderer invoked with each file's own ground truth.
@@ -415,9 +417,18 @@ def test_varied_layouts_are_reserved_by_split(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(cli, "pdf_to_image_with_params", rasterise)
     options = options_from_args(
         [
-            "--vary-invoice-layouts", "--seed", "7", "--count", "8", "--out", str(tmp_path),
-            "--trainee-requests", "0", "--emails", "0",
-        ]  # fmt: skip
+            "--vary-invoice-layouts",
+            "--seed",
+            "7",
+            "--count",
+            "8",
+            "--out",
+            str(tmp_path),
+            "--trainee-requests",
+            "0",
+            "--emails",
+            "0",
+        ]
     )
     entries = generate_dataset(options)
     pdfs = [entry for entry in entries if entry.form is DocForm.PDF]
@@ -438,3 +449,17 @@ def test_examples_keep_the_basic_layout() -> None:
     with pytest.raises(SystemExit) as error:
         options_from_args(["--examples", "--vary-invoice-layouts"])
     assert error.value.code == 2
+
+
+def test_evaluation_invoices_label_schema_valid_defects(tmp_path: Path) -> None:
+    options = Options(
+        out=tmp_path, seed=7, count=15, forms=(DocForm.KSEF_XML,), invoice_defects=True
+    )
+    entries = generate_dataset(options)
+    assert {entry.defects for entry in entries if entry.defects} == {
+        ("totals",),
+        ("seller_nip",),
+        ("foreign_buyer_nip",),
+    }
+    assert sum(bool(entry.defects) for entry in entries) == 3
+    assert all(not validate_fa3((tmp_path / entry.path).read_bytes()) for entry in entries)
