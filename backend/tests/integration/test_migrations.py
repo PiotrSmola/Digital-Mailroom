@@ -14,6 +14,7 @@ ALL_TABLES = {
     "stage_runs",
     "validation_results",
     "outbox",
+    "login_failures",
 }
 
 
