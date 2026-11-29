@@ -197,6 +197,7 @@ with `Intl` before interpolating.
 | `exemption_basis` | `missing` | `exemptionBasis` | (none) | validate |
 | `exemption_basis` | `unexpected` | `exemptionBasis` | `exemption_basis` | validate |
 | `buyer_organization` | `not_organization` | `buyer.nip` | `nip`, `expected` | validate |
+| `seller_not_buyer` | `same_as_buyer`, `organization_seller` | `seller.nip` | `nip` | validate |
 | `issue_date` | `after_reference_date` | `issueDate` | `issue_date`, `reference_date` | validate |
 | `duplicate` | `already_received` | `number` | `number`, `seller_nip`, `document_ids` (comma-separated ids, link them) | validate |
 | `unknown_doc_type` | (none) | (none) | (none) | classify |

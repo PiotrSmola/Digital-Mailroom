@@ -18,7 +18,7 @@ x-healthcheck-timing: &healthcheck-timing
   start_period: 30s
   start_interval: 2s
 
-# One backend image for api, migrate and seed (built once). Image names carry the project
+# One backend image for api, migrate, seed, the workers and the relay (built once). Image names carry the project
 # name, so a second clone with another COMPOSE_PROJECT_NAME does not overwrite them.
 x-backend-build: &backend-build
   context: ./backend
@@ -29,8 +29,11 @@ x-backend-environment: &backend-environment
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   DATA_DIR: /data
   ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-8080},http://127.0.0.1:${WEB_PORT:-8080}}
-  # Added to the host names the API always accepts (127.0.0.1, localhost, api, web).
+  # Added to the host names the API always accepts (127.0.0.1, localhost, api, web and
+  # the hosts of ALLOWED_ORIGINS).
   EXTRA_ALLOWED_HOSTS: ${EXTRA_ALLOWED_HOSTS:-}
+  # `Secure` session cookie; true when the panel is served over HTTPS.
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
   POSTGRES_HOST: postgres
   POSTGRES_PORT: "5432"
   POSTGRES_DB: ${POSTGRES_DB:-mailroom}
@@ -43,10 +46,40 @@ x-backend-environment: &backend-environment
   JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set; run scripts/setup to create .env}
   WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:?WEBHOOK_HMAC_SECRET is not set; run scripts/setup to create .env}
   LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+
+# Model, OCR and stage settings (see .env.example), added for the containers that use them:
+# the workers (text stage OCR, classify and extract) and the api (`scripts/doctor` probes
+# the model from an api container). The defaults equal those in backend config.py.
+x-model-environment: &model-environment
+  # Sent as the bearer token (never logged); LM Studio and Ollama ignore it.
+  LLM_API_KEY: ${LLM_API_KEY:-not-needed}
+  LLM_SEED: ${LLM_SEED:-0}
   LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
   OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
   LLM_TEXT_MODEL: ${LLM_TEXT_MODEL:-google/gemma-4-12b-qat}
   LLM_VISION_MODEL: ${LLM_VISION_MODEL:-google/gemma-4-12b-qat}
+  LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
+  LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-4096}
+  LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-240}
+  LLM_CORRECTION_ATTEMPTS: ${LLM_CORRECTION_ATTEMPTS:-2}
+  LLM_MAX_PAGES: ${LLM_MAX_PAGES:-3}
+  LLM_IMAGE_MAX_SIDE: ${LLM_IMAGE_MAX_SIDE:-1600}
+  LLM_MAX_TEXT_CHARS: ${LLM_MAX_TEXT_CHARS:-40000}
+  LLM_PDF_PAGE_IMAGES: ${LLM_PDF_PAGE_IMAGES:-true}
+  LLM_MIN_TOKENS_PER_SECOND: ${LLM_MIN_TOKENS_PER_SECOND:-15}
+  # `-` without `:`: an empty OLLAMA_NUM_CTX stays empty (unknown), an unset one is 32768.
+  OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX-32768}
+  OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-90}
+  OCR_MAX_PDF_PAGES: ${OCR_MAX_PDF_PAGES:-3}
+  OCR_LANGUAGE: ${OCR_LANGUAGE:-pol}
+  # Empty: one OCR job per CPU the worker may use.
+  OCR_CONCURRENCY: ${OCR_CONCURRENCY:-}
+  # Raise a stage timeout together with its worker's stop_grace_period (below).
+  STAGE_TIMEOUT_TEXT: ${STAGE_TIMEOUT_TEXT:-120}
+  STAGE_TIMEOUT_CLASSIFY: ${STAGE_TIMEOUT_CLASSIFY:-300}
+  STAGE_TIMEOUT_EXTRACT: ${STAGE_TIMEOUT_EXTRACT:-600}
+  STAGE_TIMEOUT_VALIDATE: ${STAGE_TIMEOUT_VALIDATE:-60}
+  STAGE_TIMEOUT_EXPORT: ${STAGE_TIMEOUT_EXPORT:-120}
 
 services:
   postgres:
@@ -96,7 +129,8 @@ services:
         condition: service_healthy
     restart: "no"
 
-  # One-shot, idempotent: load demo data (for now the demo users).
+  # One-shot, idempotent: load demo data (the demo users and the example invoices, which
+  # it uploads through intake from /datasets/examples).
   seed:
     image: ${COMPOSE_PROJECT_NAME}-backend
     build: *backend-build
@@ -105,6 +139,9 @@ services:
       <<: *backend-environment
       # Only the seed needs the demo password; the API never sees it.
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:?DEMO_USER_PASSWORD is not set; run scripts/setup to create .env}
+    volumes:
+      - data:/data
+      - ./datasets:/datasets:ro
     security_opt: ["no-new-privileges:true"]
     depends_on:
       migrate:
@@ -115,8 +152,11 @@ services:
     image: ${COMPOSE_PROJECT_NAME}-backend
     build: *backend-build
     restart: unless-stopped
+    # A minimal init (tini) as PID 1 reaps orphaned children (`scripts/doctor` probes,
+    # uvicorn's reloader in dev) and forwards stop signals to the server.
+    init: true
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *model-environment]
       # Trust X-Forwarded-* only from peers on private (Docker) networks. The proxy in
       # front (nginx, or Vite in dev mode) is the edge and overwrites X-Forwarded-For with
       # the address of its own client, so a browser cannot spoof request.client.
@@ -126,6 +166,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - data:/data
+      - ./datasets:/datasets:ro
     security_opt: ["no-new-privileges:true"]
     depends_on:
       postgres:
@@ -143,6 +184,81 @@ services:
         - -c
         - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
       <<: *healthcheck-timing
+
+  # Pipeline workers (same image). Both read the stored files from the shared /data volume.
+  # Healthy while the broker link is up and the stage consumers run: they touch a
+  # heartbeat file, which `digital_mailroom.liveness` checks. On `docker stop` a worker
+  # finishes the messages it is processing; anything unfinished when the grace period
+  # ends is redelivered (safe: stages are idempotent).
+  #
+  # worker-io: quick stages (text, validate; export from stage 6), ten messages at once.
+  worker-io:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    command: ["python", "-m", "digital_mailroom.pipeline.worker", "--pool", "io"]
+    restart: unless-stopped
+    # Workers fork reader processes (pdfium, OCR) that start `tesseract`; a reader killed
+    # on its timeout leaves its `tesseract` to PID 1. A minimal init (tini) reaps such
+    # orphans (with python as PID 1 they would stay zombies) and forwards stop signals.
+    init: true
+    environment: &pipeline-environment
+      <<: [*backend-environment, *model-environment]
+    volumes:
+      - data:/data
+    security_opt: ["no-new-privileges:true"]
+    # On stop, files still waiting for an OCR slot are handed back to the queue at once;
+    # the ones being read finish (a text layer takes about a second, an OCR page about
+    # four; the text stage timeout, STAGE_TIMEOUT_TEXT, is 120 s). 30 s covers that
+    # normally; a long scan cut off here is redelivered (stages are idempotent).
+    stop_grace_period: 30s
+    depends_on: &pipeline-depends-on
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: &heartbeat-healthcheck
+      test: ["CMD", "python", "-m", "digital_mailroom.liveness", "/tmp/heartbeat", "--max-age", "30"]
+      <<: *healthcheck-timing
+
+  # worker-llm: model stages (classify, extract), one message at a time, so the model on
+  # the host serves one request at once. The `fake` provider answers from
+  # /datasets/examples/manifest.jsonl.
+  worker-llm:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    command: ["python", "-m", "digital_mailroom.pipeline.worker", "--pool", "llm"]
+    restart: unless-stopped
+    init: true  # it renders page images in reader processes too (see worker-io)
+    environment: *pipeline-environment
+    # The LLM runs on the host (LM Studio / Ollama); make the host reachable on Linux too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - data:/data
+      - ./datasets:/datasets:ro
+    security_opt: ["no-new-privileges:true"]
+    # On `docker stop` the worker finishes the message in progress, which may take up to
+    # the extract stage timeout (STAGE_TIMEOUT_EXTRACT, 600 s by default) plus the commit;
+    # the grace period leaves a 30 s margin above it. Raise both together.
+    stop_grace_period: 630s
+    depends_on: *pipeline-depends-on
+    healthcheck: *heartbeat-healthcheck
+
+  # Outbox relay: publishes the messages the API and the workers wrote to the `outbox`
+  # table. Several instances may run side by side (rows are locked with SKIP LOCKED).
+  relay:
+    image: ${COMPOSE_PROJECT_NAME}-backend
+    build: *backend-build
+    command: ["python", "-m", "digital_mailroom.messaging.relay"]
+    restart: unless-stopped
+    init: true  # in dev, watchfiles runs the relay as its child
+    environment: *backend-environment
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 15s
+    depends_on: *pipeline-depends-on
+    healthcheck: *heartbeat-healthcheck
 
   web:
     image: ${COMPOSE_PROJECT_NAME}-web
@@ -188,6 +304,13 @@ services:
     image: ollama/ollama:0.40.17
     profiles: ["ollama"]
     restart: unless-stopped
+    init: true  # the server starts a runner process per loaded model
+    environment:
+      # The context length of every model it loads, the value the backend assumes
+      # (OLLAMA_NUM_CTX); otherwise Ollama picks one by GPU memory and cuts silently.
+      # An empty OLLAMA_NUM_CTX means the same on both sides: Ollama decides (its own
+      # default), and the backend does not know the length (no warning).
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_NUM_CTX-32768}
     volumes:
       - ollama_models:/root/.ollama
     deploy:
@@ -204,6 +327,6 @@ services:
 volumes:
   postgres_data:
   rabbitmq_data:
-  # Shared document storage (/data); workers mount it too once they exist.
+  # Shared document storage (/data): written by intake (api, seed), read by the workers.
   data:
   ollama_models:

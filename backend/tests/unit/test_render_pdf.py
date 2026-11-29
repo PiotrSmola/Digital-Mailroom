@@ -203,6 +203,7 @@ def _filled(base: InvoiceRecord, value: str, start: int) -> Invoice:
 
 
 @pytest.mark.parametrize("value", HYPHENATED)
+@pytest.mark.slow
 def test_words_with_hyphens_or_slashes_reach_the_text_layer_whole(
     records: list[InvoiceRecord], value: str
 ) -> None:

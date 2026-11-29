@@ -84,6 +84,7 @@ def _line_end_variants(value: str, filler: str, start: int) -> dict[str, str]:
 
 @pytest.mark.parametrize("filler", FILLERS)
 @pytest.mark.parametrize("value", VALUES)
+@pytest.mark.slow
 def test_value_is_exact_in_the_text_layer_wherever_the_line_ends(
     base: InvoiceRecord, value: str, filler: str
 ) -> None:
@@ -108,6 +109,7 @@ def test_value_is_exact_in_the_text_layer_wherever_the_line_ends(
 
 
 @pytest.mark.parametrize("value", VALUES)
+@pytest.mark.slow
 def test_invoice_number_value_is_exact_at_every_prefix_length(
     base: InvoiceRecord, value: str
 ) -> None:
@@ -119,6 +121,7 @@ def test_invoice_number_value_is_exact_at_every_prefix_length(
         assert WORD_JOINER not in page
 
 
+@pytest.mark.slow
 def test_text_extraction_never_holds_the_joiner_for_generated_records() -> None:
     for record in generate_invoice_records(seed=7, count=25):
         pdf = render_invoice_pdf(record)
@@ -159,6 +162,7 @@ def _assert_inside_page_box(pdf: bytes) -> int:
     ],
     ids=["plain", "hyphen", "slash", "surnames", "emdash"],
 )
+@pytest.mark.slow
 def test_overlong_token_stays_inside_the_page_box(base: InvoiceRecord, token: str) -> None:
     data_line = record_to_json(base)["lines"][0]
     invoice = _invoice(

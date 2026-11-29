@@ -26,7 +26,7 @@ const CONSISTENCY_CODES = [
   'bank_account',
   'exemption_basis',
 ] as const;
-const INVOICE_RULE_CODES = ['buyer_organization', 'issue_date', 'duplicate'] as const;
+const INVOICE_RULE_CODES = ['buyer_organization', 'seller_not_buyer', 'issue_date', 'duplicate'] as const;
 export const RULE_CODES = [...CONSISTENCY_CODES, ...INVOICE_RULE_CODES] as const;
 
 // ------------------------------------------------------------------ decimals
@@ -220,6 +220,12 @@ function invoiceRuleProblems(invoice: Invoice, referenceDate: string, duplicates
   const buyerNip = normalizeNip(invoice.buyer.nip);
   if (buyerNip !== ORGANIZATION_NIP) {
     problems.push(problem('buyer_organization', 'not_organization', 'buyer.nip', { nip: buyerNip, expected: ORGANIZATION_NIP }));
+  }
+  const sellerNip = normalizeNip(invoice.seller.nip);
+  if (sellerNip === buyerNip) {
+    problems.push(problem('seller_not_buyer', 'same_as_buyer', 'seller.nip', { nip: sellerNip }));
+  } else if (sellerNip === ORGANIZATION_NIP) {
+    problems.push(problem('seller_not_buyer', 'organization_seller', 'seller.nip', { nip: sellerNip }));
   }
   if (invoice.issueDate > referenceDate) {
     problems.push(

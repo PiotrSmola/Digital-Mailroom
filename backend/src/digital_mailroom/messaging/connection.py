@@ -5,7 +5,7 @@ broker: when RabbitMQ is not reachable yet, the connection keeps retrying in the
 background and `/health` reports it as not ready. aio-pika's robust connection then
 restores the link (and its channels and consumers) whenever it drops, retrying every
 `reconnect_interval` seconds. Later stages reuse the same connection for publishing and
-for consumers; see `BrokerConnection.ready()`.
+for consumers; see `BrokerConnection.ready()` and `BrokerConnection.run_setup()`.
 
 A lost link is logged once (`broker_disconnected`) and its recovery once
 (`broker_reconnected`); see digital_mailroom.log for how the client libraries'
@@ -14,9 +14,13 @@ per-attempt messages are kept from flooding the logs.
 
 import asyncio
 import contextlib
-from typing import Any
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
+from typing import Any, Final
 
 import aio_pika
+from aio_pika.abc import AbstractRobustChannel
+from aiormq.exceptions import ChannelInvalidStateError
 from yarl import URL
 
 from digital_mailroom.log import get_logger
@@ -31,6 +35,67 @@ DEFAULT_CONNECT_TIMEOUT_SECONDS = 5.0
 # default. RabbitMQ advises against values below 5 s (false positives on busy hosts).
 # A refused or reset connection (e.g. `docker kill`) is noticed immediately anyway.
 DEFAULT_HEARTBEAT_SECONDS = 15
+# Longest error text put into a log line (a server close reason can be long).
+MAX_REASON_LENGTH: Final = 200
+
+
+# How long closing a channel left over from a failed setup attempt may take.
+CHANNEL_CLOSE_TIMEOUT_SECONDS: Final = 2.0
+
+# The channels opened by the `run_setup` attempt running in this context (task), if any.
+_setup_channels: ContextVar[list[AbstractRobustChannel] | None] = ContextVar(
+    "broker_setup_channels", default=None
+)
+
+
+class _TrackingRobustConnection(aio_pika.RobustConnection):
+    """A robust connection that tells `run_setup` which channels a setup attempt opened."""
+
+    def channel(
+        self,
+        channel_number: int | None = None,
+        publisher_confirms: bool = True,
+        on_return_raises: bool = False,
+    ) -> AbstractRobustChannel:
+        channel = super().channel(
+            channel_number=channel_number,
+            publisher_confirms=publisher_confirms,
+            on_return_raises=on_return_raises,
+        )
+        opened = _setup_channels.get()
+        if opened is not None:
+            opened.append(channel)
+        return channel
+
+
+async def _close_channels(channels: list[AbstractRobustChannel]) -> None:
+    """Close channels of a failed setup attempt, so aio-pika never restores them."""
+    for channel in channels:
+        # close() marks a robust channel as closed by us before it talks to the broker,
+        # so it is not restored even when the link is down and the close itself fails.
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(channel.close(), timeout=CHANNEL_CLOSE_TIMEOUT_SECONDS)
+    channels.clear()
+
+
+def _reason(exc: BaseException) -> str:
+    text = str(exc) or type(exc).__name__
+    if len(text) > MAX_REASON_LENGTH:
+        return text[: MAX_REASON_LENGTH - 3] + "..."
+    return text
+
+
+def _is_link_error(exc: BaseException) -> bool:
+    """Whether `exc` means "the link went away", not "the setup itself is wrong".
+
+    ConnectionError covers aiormq's AMQPConnectionError and its subclasses (e.g. a
+    connection closed under an open channel) as well as socket errors. A channel closed
+    by the broker for a bad request (PRECONDITION_FAILED, NOT_FOUND) is not a link error.
+    """
+    if isinstance(exc, ConnectionError | ChannelInvalidStateError):
+        return True
+    # aio-pika's Connection.channel() on a connection that has no transport (yet).
+    return type(exc) is RuntimeError and str(exc) == "Connection was not opened"
 
 
 class BrokerConnection:
@@ -51,6 +116,8 @@ class BrokerConnection:
         self._closing = False
         self._was_closed = False
         self._link_up = False
+        # Whether the current connection has been up at least once (for ready()'s error).
+        self._ever_up = False
 
     @property
     def connection(self) -> aio_pika.RobustConnection | None:
@@ -72,10 +139,11 @@ class BrokerConnection:
         self._closing = False
         self._was_closed = False
         self._link_up = False
+        self._ever_up = False
         # aiormq only reads the heartbeat from the URL query, not from keyword arguments.
         # fail_fast=False: keep retrying the first connect instead of raising, so the
         # process can start before the broker is up.
-        connection = aio_pika.RobustConnection(
+        connection = _TrackingRobustConnection(
             URL(self._url).update_query(heartbeat=self._heartbeat),
             reconnect_interval=self._reconnect_interval,
             fail_fast=False,
@@ -87,23 +155,35 @@ class BrokerConnection:
 
     async def _connect(self, connection: aio_pika.RobustConnection) -> None:
         await connection.connect(timeout=self._connect_timeout)
-        self._link_up = True
-        logger.info("broker_connected")
+        # aio-pika has no callback for the first connect (reconnect_callbacks start with
+        # the second link), so mark the link up here, but only if this connection is
+        # still ours and still up: it may have dropped or been replaced meanwhile.
+        if connection is self._connection and connection.connected.is_set():
+            self._mark_up()
+            logger.info("broker_connected")
 
-    def _on_close(self, _sender: Any, exc: BaseException | None = None) -> None:
+    def _mark_up(self) -> None:
+        self._link_up = True
+        self._ever_up = True
+
+    def _on_close(self, sender: Any, exc: BaseException | None = None) -> None:
         # aio-pika calls this when the link is lost, but also for every failed reconnect
         # attempt and on our own close(): log only the transition from up to down.
-        if self._closing or not self._link_up:
+        # A connection we already let go of (close(), then start()) may still call back.
+        if sender is not self._connection or self._closing or not self._link_up:
             return
         self._link_up = False
         logger.warning(
             "broker_disconnected",
             error=type(exc).__name__ if exc is not None else None,
+            reason=_reason(exc) if exc is not None else None,
             retry_every_seconds=self._reconnect_interval,
         )
 
-    def _on_reconnect(self, _sender: Any) -> None:
-        self._link_up = True
+    def _on_reconnect(self, sender: Any) -> None:
+        if sender is not self._connection or self._closing:
+            return
+        self._mark_up()
         logger.info("broker_reconnected")
 
     async def ready(self) -> aio_pika.RobustConnection:
@@ -119,8 +199,10 @@ class BrokerConnection:
             await queue.consume(on_message)
 
         Robust channels, queues and consumers created this way are restored by aio-pika
-        after every reconnect, so this setup runs once. Raises RuntimeError if the
-        connection is not started or is closed (application shutdown) while waiting.
+        after every reconnect, so this setup runs once. The setup itself can still fail
+        when the link drops halfway through it: run setup code through `run_setup()`,
+        which retries it. Raises RuntimeError if the connection is not started or is
+        closed (application shutdown) while waiting.
         """
         while True:
             connection = self._connection
@@ -140,7 +222,63 @@ class BrokerConnection:
                 for waiter in (connected, closed):
                     waiter.cancel()
             if connection.is_closed:
-                raise RuntimeError("the broker connection was closed before it was established")
+                raise RuntimeError(
+                    "the broker connection was closed while the link was down"
+                    if self._ever_up
+                    else "the broker connection was closed before it was established"
+                )
+
+    async def run_setup[T](self, setup: Callable[[aio_pika.RobustConnection], Awaitable[T]]) -> T:
+        """Run `setup(connection)` once the link is up; run it again if the link drops.
+
+        For the one-time setup of a long-lived consumer or publisher: open a robust
+        channel, declare the topology, start consuming. If the broker goes away halfway
+        through (a connection error, a channel that is no longer usable, a connection
+        without a transport), the setup runs again from the start once the link is back,
+        so write it to be repeatable: declarations are idempotent. Every channel the
+        failed attempt opened with `connection.channel()` is closed before the next
+        attempt, so aio-pika never restores it (with its declarations and consumers)
+        after the reconnect: a failed attempt leaves nothing behind. Use one channel per
+        consumed queue, one `run_setup` per channel, and make `consume()` its last step.
+        Any other error (e.g. PRECONDITION_FAILED for a queue declared with other
+        arguments) is a bug: the attempt's channels are closed and the error propagates
+        at once.
+
+            async def setup(connection: aio_pika.RobustConnection) -> None:
+                channel = await connection.channel()
+                await channel.set_qos(prefetch_count=10)
+                topology = await declare_topology(channel)
+                await topology.stage_queue(Stage.TEXT).consume(on_message)
+
+            await broker.run_setup(setup)  # e.g. in the worker's main task
+
+        Returns what `setup` returns; from then on aio-pika restores the channel, its
+        declarations and its consumers after every reconnect by itself. Raises
+        RuntimeError when the connection is closed (shutdown) before the setup
+        succeeded; cancel the calling task to stop waiting earlier (the attempt's
+        channels are closed then too).
+        """
+        while True:
+            connection = await self.ready()
+            opened: list[AbstractRobustChannel] = []
+            token = _setup_channels.set(opened)
+            try:
+                return await setup(connection)
+            except BaseException as exc:
+                await _close_channels(opened)
+                if not isinstance(exc, Exception) or not _is_link_error(exc):
+                    raise
+                if self._closing or connection.is_closed:
+                    raise RuntimeError("the broker connection was closed during the setup") from exc
+                logger.warning(
+                    "broker_setup_retry",
+                    error=type(exc).__name__,
+                    reason=_reason(exc),
+                    retry_in_seconds=self._reconnect_interval,
+                )
+            finally:
+                _setup_channels.reset(token)
+            await asyncio.sleep(self._reconnect_interval)
 
     async def wait_connected(self, wait_seconds: float) -> bool:
         """Wait up to `wait_seconds` for the link to be up; return whether it is."""
