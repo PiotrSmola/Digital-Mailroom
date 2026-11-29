@@ -1,7 +1,9 @@
 # Diagnose the local environment:
 #   - Docker and Compose versions, daemon running
 #   - configured host ports free (or used by this project)
-#   - LM Studio / Ollama reachable from inside a container (host.docker.internal)
+#   - LM Studio / Ollama reachable from inside a container (host.docker.internal); for
+#     the selected provider: its models listed, generation speed in tokens/s (warns when
+#     it is so slow that the model probably runs on the CPU)
 #   - GPU name and VRAM usage, when nvidia-smi is available
 # Exit code: 0 when no problems were found (warnings are fine), 1 otherwise.
 #
@@ -128,7 +130,7 @@ if ($haveEnv -and $daemonUp) {
     Write-Warning2 'skipped (needs .env and a running Docker daemon)'
 }
 if ($canProbe) {
-    $probeOutput = @(& docker compose --progress quiet run --rm --no-deps -T api python -m digital_mailroom.tools.llm_probe)
+    $probeOutput = @(& docker compose --progress quiet run --rm --no-deps -T api python -m digital_mailroom.tools.llm_probe --speed)
     $probeStatus = $LASTEXITCODE
     if ($probeOutput.Count -eq 0 -and $probeStatus -ne 0) {
         Write-Problem "could not run the probe container (exit code $probeStatus)"

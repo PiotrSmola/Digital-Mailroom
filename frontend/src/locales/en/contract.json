@@ -68,6 +68,7 @@
       "bank_account": "Bank account",
       "exemption_basis": "VAT exemption basis",
       "buyer_organization": "Buyer",
+      "seller_not_buyer": "Seller tax ID",
       "issue_date": "Issue date",
       "duplicate": "Duplicate",
       "unknown_doc_type": "Unrecognised document type",
@@ -94,6 +95,8 @@
       "paid_without_date": "paid without a date",
       "date_without_paid": "payment date without payment",
       "not_organization": "different buyer",
+      "same_as_buyer": "same tax ID as the buyer",
+      "organization_seller": "our organisation listed as seller",
       "after_reference_date": "later than the day received",
       "already_received": "already received",
       "not_fa3": "an invoice outside the FA(3) schema",
@@ -230,6 +233,10 @@
     },
     "buyer_organization": {
       "not_organization": "The buyer with NIP {{nip}} is not our organisation (our NIP: {{expected}})."
+    },
+    "seller_not_buyer": {
+      "same_as_buyer": "The seller’s tax ID {{nip}} matches the buyer’s.",
+      "organization_seller": "The seller’s tax ID {{nip}} belongs to our organisation."
     },
     "issue_date": {
       "after_reference_date": "The issue date {{issue_date}} is later than the day received, {{reference_date}}."

@@ -68,6 +68,7 @@
       "bank_account": "Numer rachunku",
       "exemption_basis": "Podstawa zwolnienia z VAT",
       "buyer_organization": "Nabywca",
+      "seller_not_buyer": "NIP sprzedawcy",
       "issue_date": "Data wystawienia",
       "duplicate": "Duplikat",
       "unknown_doc_type": "Nierozpoznany typ dokumentu",
@@ -94,6 +95,8 @@
       "paid_without_date": "zapłacona bez daty",
       "date_without_paid": "data zapłaty bez zapłaty",
       "not_organization": "inny nabywca",
+      "same_as_buyer": "ten sam NIP co nabywca",
+      "organization_seller": "nasza organizacja jako sprzedawca",
       "after_reference_date": "data późniejsza niż dzień otrzymania",
       "already_received": "już otrzymana",
       "not_fa3": "faktura spoza schematu FA(3)",
@@ -230,6 +233,10 @@
     },
     "buyer_organization": {
       "not_organization": "Nabywca o NIP {{nip}} to nie nasza firma (nasz NIP: {{expected}})."
+    },
+    "seller_not_buyer": {
+      "same_as_buyer": "NIP sprzedawcy {{nip}} jest taki sam jak NIP nabywcy.",
+      "organization_seller": "NIP sprzedawcy {{nip}} należy do naszej organizacji."
     },
     "issue_date": {
       "after_reference_date": "Data wystawienia {{issue_date}} jest późniejsza niż dzień otrzymania {{reference_date}}."

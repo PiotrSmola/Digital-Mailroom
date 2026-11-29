@@ -8,9 +8,10 @@ it to the right department. People only handle the exceptions, in a live-updatin
 
 The demo organisation is a fictional training company, "Centrum Szkoleń Zawodowych Wektra".
 
-> Work in progress. The foundation is in place: the Docker stack, database migrations, demo users,
-> the API skeleton with health checks and the panel shell (Polish/English, light/dark theme).
-> Document processing, the language-model integration, sign-in and the review screens are upcoming.
+> Work in progress. In place: the Docker stack, database migrations, demo users, the API skeleton
+> with health checks, the panel shell (Polish/English, light/dark theme) and the processing pipeline
+> (text layer and OCR, a local language model, values checked against the document text and by
+> rules). Sign-in and the review screens are upcoming.
 
 ## Getting started
 
@@ -44,8 +45,9 @@ overwritten; only missing keys are added), looks for LM Studio and Ollama and su
 
 Ports and all other settings live in `.env`; every key is documented in `.env.example`.
 Both ports are published on `127.0.0.1` only. To open the panel from another machine, change the
-`web` port mapping in `compose.yaml` and add the host name or IP you use to `EXTRA_ALLOWED_HOSTS`
-in `.env` (the API rejects unknown `Host` headers).
+`web` port mapping in `compose.yaml` and add the address you open it under to `ALLOWED_ORIGINS`
+in `.env`, e.g. `http://192.168.1.20:8080` (the API rejects unknown `Host` headers, and POST
+requests and the WebSocket from any other origin).
 
 ### Everyday commands
 
@@ -55,7 +57,7 @@ in `.env` (the API rejects unknown `Host` headers).
 | `scripts/check` | Runs the quality gate in throwaway containers: ruff, mypy, migrations, pytest; for the panel the API contract fixtures, generated GraphQL types up to date, ESLint, `tsc`, Vitest and a production build without mocks. Removes the test stack afterwards. |
 | `scripts/dev-panel` | Runs the panel alone on a mock API, without the backend, at <http://127.0.0.1:8090/> (see below). |
 | `scripts/e2e` | Runs the end-to-end tests (Playwright, axe) against the panel on the mock API; `--screenshots` (`-Screenshots` in PowerShell) also saves review screenshots to `frontend/test-results/screenshots/`. |
-| `scripts/doctor` | Diagnoses the setup: Docker versions, port conflicts, whether LM Studio/Ollama are reachable from a container, GPU memory. |
+| `scripts/doctor` | Diagnoses the setup: Docker versions, port conflicts, whether LM Studio/Ollama are reachable from a container, whether the configured models are there and how fast they generate, GPU memory. |
 | `scripts/reset` | Stops the stack and deletes its volumes (database, broker, documents) after a confirmation (`-y` / `-Force` skips it). |
 | `docker compose down` | Stops the stack and keeps the data. |
 
@@ -97,10 +99,31 @@ If the test fails, inspect logs with the same Compose files before taking it dow
 
 ### Using a local model (optional)
 
-`LLM_PROVIDER` in `.env` selects the model backend: `fake` (default), `lmstudio` or `ollama`.
-Restart the stack after changing it. (The setting is already read; the processing that uses the model
-is upcoming.) `LMSTUDIO_BASE_URL` and `OLLAMA_BASE_URL` are OpenAI-compatible endpoints and end in
-`/v1`.
+`LLM_PROVIDER` in `.env` selects the model backend: `fake` (default: answers come from the sample
+dataset, no GPU needed), `lmstudio` or `ollama`. Apply a change with `docker compose up -d` (it
+recreates the containers whose settings changed). KSeF XML never needs a model; PDFs, scans and photos
+do. `LMSTUDIO_BASE_URL` and `OLLAMA_BASE_URL` are OpenAI-compatible endpoints and end in `/v1`.
+
+The recommended setup is **LM Studio with Gemma 4 12B** (`google/gemma-4-12b-qat`, the default
+`LLM_TEXT_MODEL` and `LLM_VISION_MODEL`). It is a vision model: it gets a PDF's text layer with its
+page images, and for scans and photos the page images with the Tesseract OCR text. Then:
+
+1. Load the model with a **context length of 32k** (32768) tokens. The prompt, the JSON schema, up to
+   three page images and the document text (`LLM_MAX_TEXT_CHARS`, 40000 characters) fit in it; with a
+   16k context lower `LLM_MAX_TEXT_CHARS` to about 15000.
+2. Keep **reasoning off**: `LLM_REASONING_EFFORT=none` is the default. With thinking on, Gemma 4 spends
+   its token budget (and minutes) reasoning before it answers; extraction does not need it.
+3. Set `LLM_PROVIDER=lmstudio` in `.env` and run `docker compose up -d`.
+4. Run `scripts/doctor`. From inside a container it checks that the server answers, that both models
+   are in its model list, and measures the generation speed: below `LLM_MIN_TOKENS_PER_SECOND` (15
+   tokens/s) it warns that the model probably runs partly on the CPU. Fully on a GPU, a 12B model
+   reads a PDF invoice in about 15 s and a photo in about 20 s (OCR included).
+
+Every model and OCR setting (token limits, timeouts, pages and image size sent to the model, the OCR
+language and how many OCR jobs run at once) is listed with its default in `.env.example`. A PDF whose
+text layer the pages do not show (the invisible layer of a searchable scan, text under or over a
+full-page image) is read by OCR like a scan, so text nobody sees cannot confirm a value. To go back to the sample answers, set
+`LLM_PROVIDER=fake` and run `docker compose up -d` again.
 
 - **Ollama in Docker** (needs an NVIDIA GPU):
   1. `docker compose --profile ollama up -d ollama`. The service reserves an NVIDIA GPU, so on a
@@ -110,9 +133,13 @@ is upcoming.) `LMSTUDIO_BASE_URL` and `OLLAMA_BASE_URL` are OpenAI-compatible en
   3. In `.env` set `LLM_PROVIDER=ollama`, `OLLAMA_BASE_URL=http://ollama:11434/v1`, and set
      `LLM_TEXT_MODEL` / `LLM_VISION_MODEL` to Ollama model names (as shown by
      `docker compose exec ollama ollama list`), not LM Studio identifiers.
+  The container runs its models with a context of `OLLAMA_NUM_CTX` tokens (32768 by default;
+  Ollama's API cannot change it per request).
 - **Ollama or LM Studio on the host:** containers reach the host as `host.docker.internal`. Both
   must listen on more than `127.0.0.1`: in LM Studio enable "Serve on Local Network"; for Ollama set
-  `OLLAMA_HOST=0.0.0.0` before starting it. With Ollama, the model names rule above applies too.
+  `OLLAMA_HOST=0.0.0.0` before starting it. With Ollama, the model names rule above applies too,
+  and start it with `OLLAMA_CONTEXT_LENGTH=32768` (the value of `OLLAMA_NUM_CTX`): otherwise it picks
+  a context by GPU memory and silently cuts documents that do not fit.
   `scripts/setup` and `scripts/doctor` check this from inside a container and print a hint.
 
 ### Generating test documents

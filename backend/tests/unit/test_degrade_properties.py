@@ -163,6 +163,7 @@ def test_small_page_size_still_renders(profile: str) -> None:
 
 
 @pytest.mark.parametrize("profile", IMAGE_PROFILES)
+@pytest.mark.slow
 def test_seeds_0_to_4_are_repeatable_and_distinct(pdf: bytes, profile: str) -> None:
     # A few seeds are enough here; repeatability is also covered across processes and
     # hash seeds below.
@@ -177,6 +178,7 @@ def test_profiles_give_different_output_for_one_seed(pdf: bytes) -> None:
 
 
 @pytest.mark.parametrize("hashseed", ["0", "1", "987654"])
+@pytest.mark.slow
 def test_output_does_not_depend_on_pythonhashseed(
     pdf: bytes, tmp_path: Path, hashseed: str
 ) -> None:
@@ -335,6 +337,7 @@ def test_scan_keeps_strong_contrast(pdf: bytes, seed: int) -> None:
 
 
 @pytest.mark.parametrize("seed", range(8))
+@pytest.mark.slow
 def test_phone_keeps_strong_contrast_and_shows_the_desk(pdf: bytes, seed: int) -> None:
     image = _open(pdf_to_image(pdf, seed=seed, profile="phone"))
     dark = _mean_grey(image, (0.3, 0.27, 0.7, 0.43))

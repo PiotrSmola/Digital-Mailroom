@@ -5,8 +5,22 @@
 #             production build without mocks
 # The throwaway test stack is always removed afterwards (`down -v`), pass or fail.
 # Exit code: 0 when everything passed, 1 otherwise.
+#
+#   scripts/check.sh          fast: skips backend tests marked `slow` (heavy rendering, seed loops)
+#   scripts/check.sh --all    everything; required before merging a stage
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+
+backend_args=()
+case "${1-}" in
+    "") ;;
+    --all) backend_args=(--all) ;;
+    -h | --help)
+        info "usage: scripts/check.sh [--all]"
+        exit 0
+        ;;
+    *) die "unknown option '$1' (usage: scripts/check.sh [--all])" ;;
+esac
 
 require_docker
 
@@ -30,7 +44,7 @@ fi
 
 info ""
 info "Backend checks"
-if ! "${compose_test[@]}" run --rm tests; then
+if ! "${compose_test[@]}" run --rm tests sh docker/check.sh ${backend_args[@]+"${backend_args[@]}"}; then
     failures+=("backend")
 fi
 
