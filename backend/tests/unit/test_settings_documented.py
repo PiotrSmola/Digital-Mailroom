@@ -48,7 +48,11 @@ def _compose_variables() -> dict[str, str]:
 def _env_example() -> dict[str, str]:
     assert REPO is not None
     text = (REPO / ".env.example").read_text(encoding="utf-8")
-    return dict(re.findall(r"^([A-Z][A-Z0-9_]+)=(.*)$", text, re.MULTILINE))
+    # Optional settings can be documented as commented assignments. An active default
+    # takes precedence over a commented example when both are present.
+    optional = dict(re.findall(r"^# +([A-Z][A-Z0-9_]+)=(.*)$", text, re.MULTILINE))
+    active = dict(re.findall(r"^([A-Z][A-Z0-9_]+)=(.*)$", text, re.MULTILINE))
+    return optional | active
 
 
 def _value(value: object) -> object:
