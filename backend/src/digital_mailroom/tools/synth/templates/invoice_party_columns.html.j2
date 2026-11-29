@@ -1,0 +1,11 @@
+{#- A held-out invoice with labelled seller and buyer columns. -#}
+{% extends "invoice_basic.html.j2" %}
+{% import "_invoice.html.j2" as inv %}
+{% block layout_css %}{{ super() }}{{ stylesheet("party_columns.css") }}{% endblock %}
+
+{% block parties %}
+<section class="parties">
+  {{ inv.party("Sprzedawca", record.seller, field_labels=true) }}
+  {{ inv.party("Nabywca", record.buyer, field_labels=true) }}
+</section>
+{% endblock %}

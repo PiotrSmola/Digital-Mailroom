@@ -11,6 +11,7 @@ the interfaces between its parts.
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --count 30 --clean
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --examples
+docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --vary-invoice-layouts --out datasets/generated/evaluation --clean
 ```
 
 Add `--build` to `run` after changing the code (the `tools` image contains the sources).
@@ -22,6 +23,7 @@ Add `--build` to `run` after changing the code (the `tools` image contains the s
 | `--out DIR` | `datasets/generated` (`datasets/examples` with `--examples`) | output directory, relative to `/app`, where `./datasets` of the repository is mounted |
 | `--forms LIST` | `ksef_xml,pdf,image,eml` | comma-separated subset of the forms; each type renders the forms it has (invoices `ksef_xml,pdf,image`, trainee requests `pdf,image`, e-mails `eml`) |
 | `--image-profiles LIST` | `scan,phone` | image profiles used in turn by record index, from `scan`, `phone`, `phone_hard` (e.g. `phone_hard` for the stage-7 set); a repeated name weights it; an unknown name is a usage error (exit 2) |
+| `--vary-invoice-layouts` | off | use separate PDF and image layout pools for the dev and test splits; incompatible with `--examples` |
 | `--reference-date YYYY-MM-DD` | `2026-11-15` (`REFERENCE_DATE`) | issue dates fall within 60 days before it; with `ksef_xml` in `--forms` it must lie in 2025-10-31..2049-12-02 (FA(3) dates an invoice's creation, derived from the issue date, from 2025-09-01 and accepts no date after 2050-01-01), otherwise a usage error (exit 2) |
 | `--clean` | off | delete the output directory first; refused outside `datasets/` and for `datasets/` itself |
 | `--trainee-requests N` | 20 (3 with `--examples`) | trainee requests: one file each, PDF and scanned image in turn (of `--forms`); 0 for none |
@@ -59,6 +61,13 @@ For record `i` (all derived from `(seed, i)`, independent of `--count` and `--fo
   seed, with stronger values. The entry's `degradation` records the values drawn.
 - **Split** `dev` / `test` from a hash of `(seed, i)`, about 70/30; all forms of a record
   share it.
+- **Invoice layout.** With `--vary-invoice-layouts`, records within each split rotate in
+  manifest order through their layout pool. Dev uses `basic`, `ledger` (stacked parties
+  and a compact table) and `service` (party cards and a full-width VAT summary). Test
+  uses `date_grid` (date headings and values on separate rows) and `party_columns`
+  (party cards with explicit name and address labels). The PDF and image of a record
+  share a layout, while KSeF XML uses `fa3`. Regular runs and `--examples` use `basic`
+  for rendered invoices.
 
 ### Determinism
 
@@ -340,8 +349,8 @@ def render_invoice_html(record: Invoice, layout: str = "basic") -> str: ...  # d
   `invoice_<layout>.html.j2` per layout extending `_base.html.j2`, shared macros in
   `_invoice.html.j2`, CSS in `common.css` + `<layout>.css`; loaded from the directory next
   to the module with `autoescape=True`, `undefined=StrictUndefined`. CSS is inserted raw
-  through the `stylesheet()` global, not rendered as a template. Stage 7 adds layouts; keep
-  layout-specific markup in templates and the formatting in shared filters.
+  through the `stylesheet()` global. Layout-specific markup stays in templates and
+  formatting stays in shared filters.
 - A4, one page for up to 6 lines, a real text layer (no text as images), one of the
   bundled fonts.
 - Shows every field of the record a reader needs: "Faktura VAT" and the number, issue date,

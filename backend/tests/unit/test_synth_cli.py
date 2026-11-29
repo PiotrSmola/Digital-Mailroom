@@ -42,7 +42,11 @@ from digital_mailroom.tools.synth.records import (
     generate_invoice_records,
     sibling_numbers,
 )
-from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf
+from digital_mailroom.tools.synth.render_pdf import (
+    DEV_PDF_LAYOUTS,
+    TEST_PDF_LAYOUTS,
+    render_invoice_pdf,
+)
 
 COUNT = 3
 # Keys every image's degradation record has, whatever the profile kind.
@@ -396,3 +400,41 @@ def test_examples_do_not_overlap_the_default_data_set() -> None:
 
     examples = options_from_args(["--examples"])
     assert not keys(examples.seed, examples.count) & keys(DEFAULT_SEED, DEFAULT_COUNT)
+
+
+def test_varied_layouts_are_reserved_by_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Capture the PDF the image path receives without repeating the rasterisation
+    # tests. The PDF and image carry different numbers, so compare against the
+    # renderer invoked with each file's own ground truth.
+    image_pdfs: list[bytes] = []
+
+    def rasterise(pdf: bytes, *, seed: int, profile: str) -> tuple[bytes, dict[str, str]]:
+        image_pdfs.append(pdf)
+        return b"jpeg", {"profile": profile}
+
+    monkeypatch.setattr(cli, "pdf_to_image_with_params", rasterise)
+    options = options_from_args(
+        [
+            "--vary-invoice-layouts", "--seed", "7", "--count", "8", "--out", str(tmp_path),
+            "--trainee-requests", "0", "--emails", "0",
+        ]  # fmt: skip
+    )
+    entries = generate_dataset(options)
+    pdfs = [entry for entry in entries if entry.form is DocForm.PDF]
+    images = [entry for entry in entries if entry.form is DocForm.IMAGE]
+    assert len(pdfs) == len(images) == 8
+    assert {entry.layout for entry in pdfs if entry.split is Split.DEV} == set(DEV_PDF_LAYOUTS)
+    assert {entry.layout for entry in pdfs if entry.split is Split.TEST} == set(TEST_PDF_LAYOUTS)
+    for pdf, image, source_pdf in zip(pdfs, images, image_pdfs, strict=True):
+        assert (pdf.layout, pdf.split) == (image.layout, image.split)
+        assert (tmp_path / pdf.path).read_bytes() == render_invoice_pdf(
+            pdf.expected_invoice(), pdf.layout
+        )
+        assert source_pdf == render_invoice_pdf(image.expected_invoice(), image.layout)
+    assert {entry.layout for entry in entries if entry.form is DocForm.KSEF_XML} == {"fa3"}
+
+
+def test_examples_keep_the_basic_layout() -> None:
+    with pytest.raises(SystemExit) as error:
+        options_from_args(["--examples", "--vary-invoice-layouts"])
+    assert error.value.code == 2
