@@ -1,0 +1,42 @@
+.doc-head {
+  display: block;
+  border-bottom: 1pt solid #24616a;
+}
+
+.doc-head h1 {
+  color: #214b52;
+}
+
+.issue-details th {
+  text-align: left;
+}
+
+.party {
+  padding: 2mm 3mm;
+  border: 0.5pt solid #a2bfc1;
+  border-radius: 2mm;
+}
+
+.party-title {
+  border-bottom-color: #a2bfc1;
+  color: #214b52;
+}
+
+.lines thead th,
+.rates thead th {
+  color: #173e44;
+  background: #deedef;
+}
+
+.summary {
+  display: block;
+}
+
+.summary .payment {
+  margin-top: 2mm;
+}
+
+.total-due {
+  background: #deedef;
+  border-color: #a2bfc1;
+}

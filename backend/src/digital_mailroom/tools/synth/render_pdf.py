@@ -60,7 +60,9 @@ from digital_mailroom.domain.types.invoice import Invoice, PaymentForm, RateTota
 from digital_mailroom.tools.synth.catalogue import LEGAL_FORMS
 from digital_mailroom.tools.synth.trainee_requests import KIND_LABELS, TraineeRequestDocument
 
-PDF_LAYOUTS: Final[tuple[str, ...]] = ("basic",)
+DEV_PDF_LAYOUTS: Final = ("basic", "ledger", "service")
+TEST_PDF_LAYOUTS: Final = ("date_grid", "party_columns")
+PDF_LAYOUTS: Final = DEV_PDF_LAYOUTS + TEST_PDF_LAYOUTS
 
 _TEMPLATES_DIR: Final = Path(__file__).resolve().parent / "templates"
 

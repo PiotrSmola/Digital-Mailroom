@@ -1,0 +1,12 @@
+{#- A service invoice with an open header, customer cards and a full-width VAT summary. -#}
+{% extends "invoice_basic.html.j2" %}
+{% import "_invoice.html.j2" as inv %}
+{% block layout_css %}{{ super() }}{{ stylesheet("service.css") }}{% endblock %}
+
+{% block summary %}
+<section class="summary">
+  {{ inv.rate_summary(record) }}
+  {{ inv.payment(record) }}
+  {{ inv.exemption(record) }}
+</section>
+{% endblock %}
