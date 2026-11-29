@@ -124,6 +124,7 @@ class FindingCode(StrEnum):
     exemption_basis = "exemption_basis"
     # invoice rules (stage validate)
     buyer_organization = "buyer_organization"
+    seller_not_buyer = "seller_not_buyer"
     issue_date = "issue_date"
     duplicate = "duplicate"
     # review reasons (stages classify and extract)
@@ -155,6 +156,8 @@ class FindingKind(StrEnum):
     date_without_paid = "date_without_paid"
     # InvoiceRuleKind
     not_organization = "not_organization"
+    same_as_buyer = "same_as_buyer"
+    organization_seller = "organization_seller"
     after_reference_date = "after_reference_date"
     already_received = "already_received"
     # UnsupportedVariant (unsupported_variant)

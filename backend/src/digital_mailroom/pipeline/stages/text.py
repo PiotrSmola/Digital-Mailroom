@@ -30,12 +30,13 @@ becomes U+FFFD, so the source text is always valid UTF-8.
 """
 
 import asyncio
+import dataclasses
 import email.parser
 import email.policy
 import html.parser
 import re
 from email.message import EmailMessage
-from typing import Final
+from typing import Final, Literal
 
 import pypdfium2
 
@@ -109,10 +110,16 @@ def clean_text(text: str) -> str:
 # ---------------------------------------------------------------------------- PDF
 
 
-def pdf_text(data: bytes) -> tuple[str, str]:
+@dataclasses.dataclass(frozen=True, slots=True)
+class PdfText:
+    text: str
+    page_count: int
+
+
+def pdf_text(data: bytes) -> tuple[Literal["text"], PdfText] | tuple[Literal["corrupt"], str]:
     """The text layer of every page (up to `MAX_PDF_TEXT_PAGES`), pages separated by a
-    blank line, as `("text", text)`; or `("corrupt", reason)` when pdfium refuses the
-    file or one of its pages.
+    blank line, and the total page count; or `("corrupt", reason)` when pdfium
+    refuses the file or one of its pages.
 
     Runs in a child process (`run_isolated`): it returns its expected failure instead of
     raising one (exceptions with their own constructor do not survive pickling).
@@ -123,7 +130,8 @@ def pdf_text(data: bytes) -> tuple[str, str]:
         return "corrupt", f"PDF cannot be opened: {error}"
     pages: list[str] = []
     try:
-        for index in range(min(len(document), MAX_PDF_TEXT_PAGES)):
+        page_count = len(document)
+        for index in range(min(page_count, MAX_PDF_TEXT_PAGES)):
             page = document[index]
             try:
                 textpage = page.get_textpage()
@@ -137,7 +145,7 @@ def pdf_text(data: bytes) -> tuple[str, str]:
         return "corrupt", f"PDF page {len(pages) + 1} cannot be read: {error}"
     finally:
         document.close()
-    return "text", "\n\n".join(pages)
+    return "text", PdfText(text="\n\n".join(pages), page_count=page_count)
 
 
 def _printable_count(text: str) -> int:
@@ -261,10 +269,10 @@ def read_content(data: bytes, content_type: str) -> tuple[ContentKind, str | Non
     )
 
 
-def _text_ready(kind: ContentKind, text: str | None) -> Advance:
+def _text_ready(kind: ContentKind, text: str | None, *, page_count: int | None = None) -> Advance:
     return Advance(
         DocumentStatus.TEXT_READY,
-        updates=DocumentUpdates(content_kind=kind, source_text=text),
+        updates=DocumentUpdates(content_kind=kind, source_text=text, page_count=page_count),
     )
 
 
@@ -284,19 +292,24 @@ class TextStage:
             kind, text = await asyncio.to_thread(read_content, data, document.content_type)
         except _FileProblem as problem:
             return Fail(problem.code, str(problem))
-        return _text_ready(kind, text)
+        return _text_ready(kind, text, page_count=1 if kind is ContentKind.IMAGE else None)
 
     async def _pdf(self, data: bytes) -> StageResult:
         if not data.startswith(PDF_MAGIC):
             return Fail(CORRUPT_FILE, "stored as application/pdf but does not start with %PDF-")
         try:
-            outcome, value = await run_isolated(pdf_text, data, time_limit=self._pdf_timeout)
+            read = await run_isolated(pdf_text, data, time_limit=self._pdf_timeout)
         except IsolatedTimeout:
             return Retry(STAGE_TIMEOUT, f"reading the PDF took longer than {self._pdf_timeout:g} s")
         except IsolatedCrash as error:
             return Retry(UNEXPECTED_ERROR, clean_text(f"the PDF reader failed: {error}"))
-        if outcome != "text":
-            return Fail(CORRUPT_FILE, clean_text(value))
-        text = clean_text(value)
+        if read[0] == "corrupt":
+            return Fail(CORRUPT_FILE, clean_text(read[1]))
+        pdf = read[1]
+        text = clean_text(pdf.text)
         enough = _printable_count(text) >= MIN_PDF_TEXT_CHARS
-        return _text_ready(ContentKind.TEXT if enough else ContentKind.IMAGE, text or None)
+        return _text_ready(
+            ContentKind.TEXT if enough else ContentKind.IMAGE,
+            text or None,
+            page_count=pdf.page_count,
+        )

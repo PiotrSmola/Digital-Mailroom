@@ -52,7 +52,15 @@ CONTRACT_CANDIDATES: Final = tuple(
 # In the contract but written by code of stage 3 (`feat/03-llm-extraction`), which is
 # not merged into this branch yet. Once it is, these appear in the backend registries and
 # the subset checks below turn into equalities on their own.
-STAGE_3_CODES: Final = frozenset({"invalid_model_answer", "llm_request_rejected"})
+STAGE_3_CODES: Final = frozenset(
+    {
+        "invalid_model_answer",
+        "llm_request_rejected",
+        "seller_not_buyer",
+        "same_as_buyer",
+        "organization_seller",
+    }
+)
 
 
 def _contract_source() -> str:
