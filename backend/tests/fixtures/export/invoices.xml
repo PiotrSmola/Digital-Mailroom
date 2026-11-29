@@ -1,144 +1,152 @@
 <?xml version='1.0' encoding='UTF-8'?>
-<InvoiceExport xmlns="urn:digital-mailroom:invoice-export:1" version="1" dateFrom="2026-03-01" dateTo="2026-03-31" count="3">
-  <Invoice documentId="00000000-0000-4000-8000-00000000000c">
-    <Number>1/03/2026</Number>
-    <IssueDate>2026-03-02</IssueDate>
-    <SaleDate>2026-03-02</SaleDate>
-    <Currency>PLN</Currency>
-    <Seller>
-      <Name>Biuro Serwis Sp. z o.o.</Name>
-      <Nip>7792433421</Nip>
-      <AddressLine1>ul. Głogowska 12</AddressLine1>
-      <CountryCode>PL</CountryCode>
-    </Seller>
-    <Buyer>
-      <Name>Centrum Szkoleń Zawodowych Wektra</Name>
-      <Nip>5832741092</Nip>
-      <AddressLine1>ul. Wektorowa 12</AddressLine1>
-      <AddressLine2>90-361 Łódź</AddressLine2>
-      <CountryCode>PL</CountryCode>
-    </Buyer>
-    <Lines>
-      <Line position="1">
-        <Name>Woda mineralna 0 % VAT</Name>
-        <NetValue>20.00</NetValue>
-        <VatRate>0 KR</VatRate>
-      </Line>
-    </Lines>
-    <RateTotals>
-      <RateTotal rate="0 KR">
-        <Net>20.00</Net>
-        <Vat>0.00</Vat>
-      </RateTotal>
-    </RateTotals>
-    <TotalNet>20.00</TotalNet>
-    <TotalVat>0.00</TotalVat>
-    <TotalGross>20.00</TotalGross>
-    <Payment>
-      <Form>2</Form>
-      <Paid>true</Paid>
-      <PaymentDate>2026-03-02</PaymentDate>
-    </Payment>
-  </Invoice>
-  <Invoice documentId="00000000-0000-4000-8000-00000000000b">
-    <Number>-KOR/1/2026</Number>
-    <IssueDate>2026-03-12</IssueDate>
-    <SaleDate>2026-03-12</SaleDate>
-    <Currency>PLN</Currency>
-    <Seller>
-      <Name>=HYPERLINK("http://evil.example";"Kliknij")</Name>
-      <Nip>7792433421</Nip>
-      <AddressLine1>ul. Głogowska 12</AddressLine1>
-      <AddressLine2>60-101 Poznań</AddressLine2>
-      <CountryCode>PL</CountryCode>
-    </Seller>
-    <Buyer>
-      <Name>Centrum Szkoleń Zawodowych Wektra</Name>
-      <Nip>5832741092</Nip>
-      <AddressLine1>ul. Wektorowa 12</AddressLine1>
-      <AddressLine2>90-361 Łódź</AddressLine2>
-      <CountryCode>PL</CountryCode>
-    </Buyer>
-    <Lines>
-      <Line position="1">
-        <Name>@SUM(1+1) korekta</Name>
-        <Unit>+szt.</Unit>
-        <Quantity>2.5</Quantity>
-        <UnitNetPrice>0.125</UnitNetPrice>
-        <NetValue>-12.00</NetValue>
-        <VatRate>8</VatRate>
-      </Line>
-    </Lines>
-    <RateTotals>
-      <RateTotal rate="8">
-        <Net>-12.00</Net>
-        <Vat>-0.96</Vat>
-      </RateTotal>
-    </RateTotals>
-    <TotalNet>-12.00</TotalNet>
-    <TotalVat>-0.96</TotalVat>
-    <TotalGross>-12.96</TotalGross>
-    <Payment>
-      <DueDate>2026-03-26</DueDate>
-      <Form>6</Form>
-      <BankAccount>61109010140000071219812874</BankAccount>
-      <Paid>false</Paid>
-    </Payment>
-  </Invoice>
-  <Invoice documentId="00000000-0000-4000-8000-00000000000a">
-    <Number>FV/2026/03/0153</Number>
-    <IssueDate>2026-03-12</IssueDate>
-    <SaleDate>2026-03-10</SaleDate>
-    <PlaceOfIssue>Poznań</PlaceOfIssue>
-    <Currency>PLN</Currency>
-    <Seller>
-      <Name>Biuro Serwis Sp. z o.o.</Name>
-      <Nip>7792433421</Nip>
-      <AddressLine1>ul. Głogowska 12</AddressLine1>
-      <AddressLine2>60-101 Poznań</AddressLine2>
-      <CountryCode>PL</CountryCode>
-    </Seller>
-    <Buyer>
-      <Name>Centrum Szkoleń Zawodowych Wektra</Name>
-      <Nip>5832741092</Nip>
-      <AddressLine1>ul. Wektorowa 12</AddressLine1>
-      <AddressLine2>90-361 Łódź</AddressLine2>
-      <CountryCode>PL</CountryCode>
-    </Buyer>
-    <Lines>
-      <Line position="1">
-        <Name>Papier ksero A4; karton "Premium"</Name>
-        <Unit>szt.</Unit>
-        <Quantity>4</Quantity>
-        <UnitNetPrice>112.50</UnitNetPrice>
-        <NetValue>450.00</NetValue>
-        <VatRate>23</VatRate>
-      </Line>
-      <Line position="2">
-        <Name>Szkolenie BHP – zwolnione</Name>
-        <NetValue>1000.00</NetValue>
-        <VatRate>zw</VatRate>
-      </Line>
-    </Lines>
-    <RateTotals>
-      <RateTotal rate="23">
-        <Net>450.00</Net>
-        <Vat>103.50</Vat>
-      </RateTotal>
-      <RateTotal rate="zw">
-        <Net>1000.00</Net>
-        <Vat>0.00</Vat>
-      </RateTotal>
-    </RateTotals>
-    <TotalNet>1450.00</TotalNet>
-    <TotalVat>103.50</TotalVat>
-    <TotalGross>1553.50</TotalGross>
-    <Payment>
-      <DueDate>2026-03-26</DueDate>
-      <Form>6</Form>
-      <BankAccount>61109010140000071219812874</BankAccount>
-      <Paid>false</Paid>
-    </Payment>
-    <ExemptionBasis>art. 43 ust. 1 pkt 29 ustawy o VAT</ExemptionBasis>
-  </Invoice>
-</InvoiceExport>
+<invoices xmlns="urn:digital-mailroom:export:invoices:1" from="2026-03-01" to="2026-03-31">
+  <invoice document-id="00000000-0000-4000-8000-00000000000b" received-date="2026-03-16" approved-at="2026-03-16T08:00:00+00:00" approved-by="accounting@wektra.example">
+    <number>-KOR/1/2026</number>
+    <issue_date>2026-03-12</issue_date>
+    <sale_date>2026-03-12</sale_date>
+    <currency>PLN</currency>
+    <seller>
+      <name>=HYPERLINK("http://evil.example";"Kliknij")</name>
+      <nip>7792433421</nip>
+      <address_line1>ul. Głogowska 12</address_line1>
+      <address_line2>60-101 Poznań</address_line2>
+      <country_code>PL</country_code>
+    </seller>
+    <buyer>
+      <name>Centrum Szkoleń Zawodowych Wektra</name>
+      <nip>5832741092</nip>
+      <address_line1>ul. Wektorowa 12</address_line1>
+      <address_line2>90-361 Łódź</address_line2>
+      <country_code>PL</country_code>
+    </buyer>
+    <lines>
+      <line>
+        <position>1</position>
+        <name>@SUM(1+1) korekta</name>
+        <unit>+szt.</unit>
+        <quantity>2.5</quantity>
+        <unit_net_price>0.125</unit_net_price>
+        <net_value>-12.00</net_value>
+        <vat_rate>8</vat_rate>
+      </line>
+    </lines>
+    <rate_totals>
+      <rate_total>
+        <rate>8</rate>
+        <net>-12.00</net>
+        <vat>-0.96</vat>
+      </rate_total>
+    </rate_totals>
+    <total_net>-12.00</total_net>
+    <total_vat>-0.96</total_vat>
+    <total_gross>-12.96</total_gross>
+    <payment>
+      <due_date>2026-03-26</due_date>
+      <form>6</form>
+      <bank_account>61109010140000071219812874</bank_account>
+      <paid>false</paid>
+    </payment>
+  </invoice>
+  <invoice document-id="00000000-0000-4000-8000-00000000000a" received-date="2026-03-16" approved-at="2026-03-16T09:00:00+00:00">
+    <number>FV/2026/03/0153</number>
+    <issue_date>2026-03-12</issue_date>
+    <sale_date>2026-03-10</sale_date>
+    <place_of_issue>Poznań</place_of_issue>
+    <currency>PLN</currency>
+    <seller>
+      <name>Biuro Serwis Sp. z o.o.</name>
+      <nip>7792433421</nip>
+      <address_line1>ul. Głogowska 12</address_line1>
+      <address_line2>60-101 Poznań</address_line2>
+      <country_code>PL</country_code>
+    </seller>
+    <buyer>
+      <name>Centrum Szkoleń Zawodowych Wektra</name>
+      <nip>5832741092</nip>
+      <address_line1>ul. Wektorowa 12</address_line1>
+      <address_line2>90-361 Łódź</address_line2>
+      <country_code>PL</country_code>
+    </buyer>
+    <lines>
+      <line>
+        <position>1</position>
+        <name>Papier ksero A4; karton "Premium"</name>
+        <unit>szt.</unit>
+        <quantity>4</quantity>
+        <unit_net_price>112.50</unit_net_price>
+        <net_value>450.00</net_value>
+        <vat_rate>23</vat_rate>
+      </line>
+      <line>
+        <position>2</position>
+        <name>Szkolenie BHP – zwolnione</name>
+        <net_value>1000.00</net_value>
+        <vat_rate>zw</vat_rate>
+      </line>
+    </lines>
+    <rate_totals>
+      <rate_total>
+        <rate>23</rate>
+        <net>450.00</net>
+        <vat>103.50</vat>
+      </rate_total>
+      <rate_total>
+        <rate>zw</rate>
+        <net>1000.00</net>
+        <vat>0.00</vat>
+      </rate_total>
+    </rate_totals>
+    <total_net>1450.00</total_net>
+    <total_vat>103.50</total_vat>
+    <total_gross>1553.50</total_gross>
+    <payment>
+      <due_date>2026-03-26</due_date>
+      <form>6</form>
+      <bank_account>61109010140000071219812874</bank_account>
+      <paid>false</paid>
+    </payment>
+    <exemption_basis>art. 43 ust. 1 pkt 29 ustawy o VAT</exemption_basis>
+  </invoice>
+  <invoice document-id="00000000-0000-4000-8000-00000000000c" received-date="2026-03-31" approved-at="2026-03-31T10:00:00+00:00">
+    <number>1/03/2026</number>
+    <issue_date>2026-03-02</issue_date>
+    <sale_date>2026-03-02</sale_date>
+    <currency>PLN</currency>
+    <seller>
+      <name>Biuro Serwis Sp. z o.o.</name>
+      <nip>7792433421</nip>
+      <address_line1>ul. Głogowska 12</address_line1>
+      <country_code>PL</country_code>
+    </seller>
+    <buyer>
+      <name>Centrum Szkoleń Zawodowych Wektra</name>
+      <nip>5832741092</nip>
+      <address_line1>ul. Wektorowa 12</address_line1>
+      <address_line2>90-361 Łódź</address_line2>
+      <country_code>PL</country_code>
+    </buyer>
+    <lines>
+      <line>
+        <position>1</position>
+        <name>Woda mineralna 0 % VAT</name>
+        <net_value>20.00</net_value>
+        <vat_rate>0 KR</vat_rate>
+      </line>
+    </lines>
+    <rate_totals>
+      <rate_total>
+        <rate>0 KR</rate>
+        <net>20.00</net>
+        <vat>0.00</vat>
+      </rate_total>
+    </rate_totals>
+    <total_net>20.00</total_net>
+    <total_vat>0.00</total_vat>
+    <total_gross>20.00</total_gross>
+    <payment>
+      <form>2</form>
+      <paid>true</paid>
+      <payment_date>2026-03-02</payment_date>
+    </payment>
+  </invoice>
+</invoices>

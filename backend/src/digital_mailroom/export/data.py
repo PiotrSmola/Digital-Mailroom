@@ -1,28 +1,24 @@
-"""The invoices an export contains: approved, of one issue-date range, in a fixed order.
+"""Approved invoices received within the requested date range, in receipt order.
 
 An invoice is exported as approved: `final` (what was approved, automatically or by a
 person with corrections), falling back to `extracted` for a row approved before `final`
-was written. Documents count once they are APPROVED or EXPORTED; the range is inclusive
-and applies to the invoice's issue date (`issue_date`), the date accounting books by.
-
-Order (the files are deterministic: the same data gives the same bytes): issue date,
-invoice number, seller NIP, document id.
+was written. Documents count once they are APPROVED or EXPORTED. The inclusive range
+uses the intake reference date (Europe/Warsaw). Receipt time and document id fix the order.
 """
 
 import dataclasses
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Final
 
 import pydantic
-from sqlalchemy import cast, func, literal, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from digital_mailroom.db.models import Document
+from digital_mailroom.db.models import Document, StageRun, User
 from digital_mailroom.domain.document import DocType
-from digital_mailroom.domain.status import DocumentStatus
+from digital_mailroom.domain.status import DocumentStatus, Stage, StageOutcome
 from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.log import get_logger
 
@@ -31,6 +27,20 @@ logger = get_logger(__name__)
 # Statuses whose data has been approved.
 APPROVED_STATUSES: Final = frozenset({DocumentStatus.APPROVED, DocumentStatus.EXPORTED})
 
+# Old approved rows can lack approval metadata. Receipt time is stable across retries.
+_LAST_VALIDATION = (
+    select(func.max(StageRun.finished_at))
+    .where(
+        StageRun.document_id == Document.id,
+        StageRun.stage == Stage.VALIDATE,
+        StageRun.outcome == StageOutcome.OK,
+    )
+    .scalar_subquery()
+)
+APPROVAL_TIME = func.coalesce(Document.reviewed_at, _LAST_VALIDATION, Document.created_at).label(
+    "approved_at"
+)
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ExportedInvoice:
@@ -38,11 +48,14 @@ class ExportedInvoice:
 
     document_id: uuid.UUID
     invoice: Invoice
+    received_date: date
+    received_at: datetime
+    approved_at: datetime
+    approved_by: str | None = None
 
     @property
-    def sort_key(self) -> tuple[date, str, str, str]:
-        invoice = self.invoice
-        return (invoice.issue_date, invoice.number, invoice.seller.nip, str(self.document_id))
+    def sort_key(self) -> tuple[datetime, uuid.UUID]:
+        return self.received_at, self.document_id
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -84,33 +97,31 @@ def sort_invoices(invoices: Iterable[ExportedInvoice]) -> tuple[ExportedInvoice,
 def check_range(date_from: date, date_to: date) -> None:
     if date_from > date_to:
         raise ValueError(f"empty date range: {date_from} is after {date_to}")
+    if (date_to - date_from).days > 366:
+        raise ValueError("date range exceeds 366 days")
 
 
 async def load_approved_invoices(
     session: AsyncSession, *, date_from: date, date_to: date
 ) -> InvoiceExport:
-    """The approved invoices issued from `date_from` to `date_to` (both inclusive)."""
+    """The approved invoices received from `date_from` to `date_to` (both inclusive)."""
     check_range(date_from, date_to)
-    # A Python None written explicitly is stored as JSON `null`, not SQL NULL: treat both
-    # as "no data", so `extracted` stands in for a cleared `final`.
-    json_null = cast(literal("null"), JSONB)
-    data = func.coalesce(
-        func.nullif(Document.final, json_null),
-        func.nullif(Document.extracted, json_null),
-        type_=JSONB,
-    )
-    issue_date = data["issue_date"].astext
-    # ISO dates compare like strings, so the range needs no cast (which would raise on a
-    # malformed value instead of leaving that document out).
     statement = (
-        select(Document.id, Document.final, Document.extracted)
+        select(
+            Document.id,
+            Document.final,
+            Document.extracted,
+            Document.reference_date,
+            Document.created_at,
+            APPROVAL_TIME,
+            User.email.label("approved_by"),
+        )
+        .outerjoin(User, User.id == Document.reviewer_id)
         .where(
             Document.doc_type == DocType.INVOICE,
             Document.status.in_(APPROVED_STATUSES),
-            issue_date >= date_from.isoformat(),
-            issue_date <= date_to.isoformat(),
+            Document.reference_date.between(date_from, date_to),
         )
-        .order_by(issue_date, Document.id)
     )
     invoices: list[ExportedInvoice] = []
     skipped: list[uuid.UUID] = []
@@ -121,9 +132,16 @@ async def load_approved_invoices(
             logger.warning("export_invoice_skipped", document_id=str(row.id), reason=str(exc))
             skipped.append(row.id)
             continue
-        # The stored text matched the range; the parsed date has the last word.
-        if date_from <= invoice.issue_date <= date_to:
-            invoices.append(ExportedInvoice(document_id=row.id, invoice=invoice))
+        invoices.append(
+            ExportedInvoice(
+                document_id=row.id,
+                invoice=invoice,
+                received_date=row.reference_date,
+                received_at=row.created_at,
+                approved_at=row.approved_at,
+                approved_by=row.approved_by,
+            )
+        )
     return InvoiceExport(
         date_from=date_from,
         date_to=date_to,
@@ -135,8 +153,8 @@ async def load_approved_invoices(
 def build_export(
     invoices: Sequence[ExportedInvoice], *, date_from: date, date_to: date
 ) -> InvoiceExport:
-    """An export of invoices already in memory (tests, tools): those issued in the range,
+    """An export of invoices already in memory (tests, tools): those received in the range,
     in the export order."""
     check_range(date_from, date_to)
-    chosen = (item for item in invoices if date_from <= item.invoice.issue_date <= date_to)
+    chosen = (item for item in invoices if date_from <= item.received_date <= date_to)
     return InvoiceExport(date_from=date_from, date_to=date_to, invoices=sort_invoices(chosen))

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the whole quality gate in containers (compose.test.yaml):
 #   backend:  ruff check, ruff format --check, mypy (src, tests, alembic), alembic upgrade + check, pytest
-#   frontend: eslint, tsc (app, tests, node configs), vitest run
+#   frontend: contract fixtures, codegen up to date, eslint, tsc (app, tests, node, e2e), vitest run,
+#             production build without mocks
 #   accounting mock: composer validate, pint --test, phpunit
 # The throwaway test stack is always removed afterwards (`down -v`), pass or fail.
 # Exit code: 0 when everything passed, 1 otherwise.

@@ -32,7 +32,8 @@ EXPECTED_ALLOWED: dict[DocumentStatus, set[DocumentStatus]] = {
     S.NEEDS_REVIEW: {S.APPROVED, S.REJECTED, S.CLASSIFIED},
     S.APPROVED: {S.EXPORTED, S.FAILED},
     # "retry" resumes at the input status of the failed stage
-    S.FAILED: {S.RECEIVED, S.TEXT_READY, S.CLASSIFIED, S.EXTRACTED, S.APPROVED},
+    # Retry into a stage input, or a person rejects it (stage 4, e.g. a corrupt file).
+    S.FAILED: {S.RECEIVED, S.TEXT_READY, S.CLASSIFIED, S.EXTRACTED, S.APPROVED, S.REJECTED},
     S.REJECTED: set(),
     S.EXPORTED: set(),
 }
@@ -87,7 +88,7 @@ def test_no_status_may_transition_to_itself() -> None:
 def test_the_production_table_equals_the_documented_one() -> None:
     assert {k: set(v) for k, v in TRANSITIONS.items()} == EXPECTED_ALLOWED
     assert set(TRANSITIONS) == set(DocumentStatus)
-    assert sum(len(v) for v in EXPECTED_ALLOWED.values()) == 21
+    assert sum(len(v) for v in EXPECTED_ALLOWED.values()) == 22
 
 
 def test_the_stage_tables_equal_the_documented_ones() -> None:
@@ -168,7 +169,9 @@ def test_every_non_terminal_status_can_make_progress() -> None:
             assert TRANSITIONS[status]
 
 
-def test_a_document_cannot_leave_failed_to_a_status_without_a_stage() -> None:
-    # FAILED must go through a stage input, never straight to a review or final status.
-    for target in (S.NEEDS_REVIEW, S.REJECTED, S.EXPORTED, S.FAILED):
+def test_a_document_leaves_failed_only_through_a_stage_input_or_a_rejection() -> None:
+    # FAILED goes back through a stage input (retry) or is rejected by a person; never
+    # straight to review, approval by a stage, or export.
+    for target in (S.NEEDS_REVIEW, S.EXPORTED, S.FAILED):
         assert not can_transition(S.FAILED, target)
+    assert can_transition(S.FAILED, S.REJECTED)

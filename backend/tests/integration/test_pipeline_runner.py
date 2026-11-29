@@ -152,7 +152,9 @@ async def test_advance_updates_the_document_and_queues_the_next_stage(
     document_id = await _add_document(session_factory)
     result = Advance(
         DocumentStatus.TEXT_READY,
-        updates=DocumentUpdates(content_kind=ContentKind.XML, source_text="FV/1/2026"),
+        updates=DocumentUpdates(
+            content_kind=ContentKind.TEXT, source_text="FV/1/2026", page_count=2
+        ),
         model=None,
     )
     runner = _runner(session_factory, settings, {Stage.TEXT: _returning(result)})
@@ -162,7 +164,8 @@ async def test_advance_updates_the_document_and_queues_the_next_stage(
 
     document = await _document(session_factory, document_id)
     assert document.status is DocumentStatus.TEXT_READY
-    assert document.content_kind is ContentKind.XML
+    assert document.content_kind is ContentKind.TEXT
+    assert document.page_count == 2
     assert document.source_text == "FV/1/2026"
     assert document.version == 2
     [run] = await _runs(session_factory, document_id)

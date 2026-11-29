@@ -5,6 +5,8 @@ import { useRouteError } from 'react-router';
 
 import { MAIN_CONTENT_ID } from '../../components/layout';
 import { PageHeading } from '../../components/PageHeading';
+import { Button } from '../../components/ui/Button';
+import { linkClasses } from '../../components/ui/styles';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 interface RouteErrorPageProps {
@@ -35,20 +37,17 @@ export function RouteErrorPage({ standalone = false }: RouteErrorPageProps) {
       <PageHeading id="route-error-heading">{t('error.title')}</PageHeading>
       <p className="text-fg-muted">{t('error.body')}</p>
       <div className="flex flex-wrap items-center gap-3">
-        {/* The transparent border shows as the button outline in forced-colours mode,
-            where the accent fill is removed. */}
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          icon={RotateCw}
           onClick={() => {
             window.location.reload();
           }}
-          className="inline-flex min-h-11 items-center gap-2 rounded-md border border-transparent bg-accent px-4 font-medium text-on-accent hover:bg-accent-hover"
         >
-          <RotateCw aria-hidden="true" className="size-4" />
           {t('error.reload')}
-        </button>
+        </Button>
         {/* A full page load, so a broken client-side state is discarded. */}
-        <a href="/" className="inline-flex min-h-11 items-center font-medium underline">
+        <a href="/" className={linkClasses({ standalone: true })}>
           {t('error.home')}
         </a>
       </div>

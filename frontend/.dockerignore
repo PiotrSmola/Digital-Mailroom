@@ -3,7 +3,10 @@ dist
 coverage
 *.tsbuildinfo
 .vite
-Dockerfile
+test-results
+playwright-report
+# The Dockerfile stays in the context: tooling.test.ts checks that the Playwright image tag
+# matches @playwright/test. (The build stage copies only what the bundle needs.)
 .dockerignore
 # Never send local secrets into an image.
 **/.env

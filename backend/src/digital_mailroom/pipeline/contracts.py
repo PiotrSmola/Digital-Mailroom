@@ -187,6 +187,7 @@ class DocumentSnapshot:
     reference_date: date
     version: int
     created_at: datetime
+    page_count: int | None = None
 
     @classmethod
     def from_model(cls, document: Document) -> "DocumentSnapshot":
@@ -207,6 +208,7 @@ class DocumentSnapshot:
             reference_date=document.reference_date,
             version=document.version,
             created_at=document.created_at,
+            page_count=document.page_count,
         )
 
     def file_path(self, data_dir: Path) -> Path:
@@ -339,8 +341,13 @@ class DocumentUpdates:
     source_text: str | None = None
     extracted: Mapping[str, Any] | None = None  # JSON-compatible (Decimal as string)
     final: Mapping[str, Any] | None = None
+    page_count: int | None = None
 
     def __post_init__(self) -> None:
+        if self.page_count is not None and (
+            type(self.page_count) is not int or self.page_count < 0
+        ):
+            raise ValueError("page_count must be a non-negative integer")
         for name, kind in (
             ("content_kind", ContentKind),
             ("doc_type", DocType),
@@ -432,6 +439,12 @@ class Fail:
 
 
 StageResult = Advance | Retry | Fail
+
+
+class StageInterrupted(Exception):
+    """Raised by a handler that gave a message up unfinished because the worker is
+    stopping (`begin_shutdown`), before it changed anything: the runner hands the
+    message back to the queue at once, without recording a run or an attempt."""
 
 
 class StageHandler(Protocol):

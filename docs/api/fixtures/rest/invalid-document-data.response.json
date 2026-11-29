@@ -1,0 +1,15 @@
+{
+  "code": "invalid_document_data",
+  "details": {
+    "errors": [
+      {
+        "path": "payment.bankAccount",
+        "type": "string_pattern_mismatch"
+      },
+      {
+        "path": "lines[1].quantity",
+        "type": "greater_than"
+      }
+    ]
+  }
+}

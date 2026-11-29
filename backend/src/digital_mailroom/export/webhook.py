@@ -40,6 +40,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Final
 
 import httpx
@@ -116,6 +117,10 @@ def _text(value: object | None) -> str | None:
     return None if value is None else str(value)
 
 
+def _decimal_text(value: Decimal | None) -> str | None:
+    return None if value is None else format(value, "f")
+
+
 def invoice_payload(invoice: Invoice) -> dict[str, Any]:
     """The contract's `invoice` object: camelCase, amounts and dates as strings."""
     payment = invoice.payment
@@ -132,8 +137,8 @@ def invoice_payload(invoice: Invoice) -> dict[str, Any]:
                 "position": line.position,
                 "name": line.name,
                 "unit": line.unit,
-                "quantity": _text(line.quantity),
-                "unitNetPrice": _text(line.unit_net_price),
+                "quantity": _decimal_text(line.quantity),
+                "unitNetPrice": _decimal_text(line.unit_net_price),
                 "netValue": str(line.net_value),
                 "vatRate": line.vat_rate.value,
             }
@@ -217,9 +222,13 @@ class DeliveryResult:
 
 def parse_retry_after(value: str | None) -> float | None:
     """Seconds from a `Retry-After: <seconds>` header; None for absent or other forms."""
-    if value is None or not value.strip().isdigit():
+    digits = value.strip() if value is not None else ""
+    if not digits.isascii() or not digits.isdecimal():
         return None
-    return float(min(int(value.strip()), MAX_RETRY_AFTER_SECONDS))
+    digits = digits.lstrip("0")
+    if len(digits) > len(str(MAX_RETRY_AFTER_SECONDS)):
+        return float(MAX_RETRY_AFTER_SECONDS)
+    return float(min(int(digits or "0"), MAX_RETRY_AFTER_SECONDS))
 
 
 def receiver_code(body: bytes) -> str | None:

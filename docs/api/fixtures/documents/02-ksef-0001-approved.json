@@ -1,0 +1,681 @@
+{
+  "id": "64e6edc2-5074-5ab3-91c8-9326a11db732",
+  "version": 5,
+  "status": "APPROVED",
+  "docType": "invoice",
+  "department": "accounting",
+  "contentKind": "xml",
+  "file": {
+    "filename": "invoice-ksef_xml-0001.xml",
+    "contentType": "application/xml",
+    "sizeBytes": 2346,
+    "sha256": "f4e4d1efb302b709457dcd1d7873115fb1bc7990555303e9d3c4f497fde220c0",
+    "url": "/api/documents/64e6edc2-5074-5ab3-91c8-9326a11db732/file",
+    "downloadUrl": "/api/documents/64e6edc2-5074-5ab3-91c8-9326a11db732/file?download=1"
+  },
+  "pages": [],
+  "receivedAt": "2026-11-20T13:02:51.000Z",
+  "updatedAt": "2026-11-20T13:02:51.203Z",
+  "referenceDate": "2026-11-20",
+  "uploadedBy": {
+    "id": "92755754-3e8c-54c8-a4f2-c0db0b0d800f",
+    "email": "accounting@wektra.example",
+    "displayName": "Anna Nowak",
+    "role": "reviewer",
+    "department": "accounting"
+  },
+  "summary": {
+    "reference": "096/09/26",
+    "counterpartyName": "Bistro Kluczyk i Sadowy sp. z o.o.",
+    "counterpartyNip": "7897881342",
+    "totalGross": "1299.24",
+    "currency": "PLN",
+    "issueDate": "2026-09-16"
+  },
+  "extracted": {
+    "__typename": "Invoice",
+    "number": "096/09/26",
+    "issueDate": "2026-09-16",
+    "saleDate": "2026-09-16",
+    "placeOfIssue": "Wałcz",
+    "currency": "PLN",
+    "seller": {
+      "name": "Bistro Kluczyk i Sadowy sp. z o.o.",
+      "nip": "7897881342",
+      "addressLine1": "pl. Kosynierów 01",
+      "addressLine2": "85-714 Wałcz",
+      "countryCode": "PL"
+    },
+    "buyer": {
+      "name": "Centrum Szkoleń Zawodowych Wektra",
+      "nip": "5832741092",
+      "addressLine1": "ul. Wektorowa 12",
+      "addressLine2": "90-361 Łódź",
+      "countryCode": "PL"
+    },
+    "lines": [
+      {
+        "position": 1,
+        "name": "Usługa cateringowa – szkolenie stacjonarne",
+        "unit": "usł.",
+        "quantity": "1",
+        "unitNetPrice": "710.00",
+        "netValue": "710.00",
+        "vatRate": "8"
+      },
+      {
+        "position": 2,
+        "name": "Serwis kawowy (kawa, herbata, ciastka)",
+        "unit": "os.",
+        "quantity": "29",
+        "unitNetPrice": "17.00",
+        "netValue": "493.00",
+        "vatRate": "8"
+      }
+    ],
+    "rateTotals": [
+      {
+        "rate": "8",
+        "net": "1203.00",
+        "vat": "96.24"
+      }
+    ],
+    "totalNet": "1203.00",
+    "totalVat": "96.24",
+    "totalGross": "1299.24",
+    "payment": {
+      "dueDate": "2026-10-07",
+      "form": "6",
+      "bankAccount": "02277029866615655736513897",
+      "paid": false,
+      "paymentDate": null
+    },
+    "exemptionBasis": null
+  },
+  "final": {
+    "__typename": "Invoice",
+    "number": "096/09/26",
+    "issueDate": "2026-09-16",
+    "saleDate": "2026-09-16",
+    "placeOfIssue": "Wałcz",
+    "currency": "PLN",
+    "seller": {
+      "name": "Bistro Kluczyk i Sadowy sp. z o.o.",
+      "nip": "7897881342",
+      "addressLine1": "pl. Kosynierów 01",
+      "addressLine2": "85-714 Wałcz",
+      "countryCode": "PL"
+    },
+    "buyer": {
+      "name": "Centrum Szkoleń Zawodowych Wektra",
+      "nip": "5832741092",
+      "addressLine1": "ul. Wektorowa 12",
+      "addressLine2": "90-361 Łódź",
+      "countryCode": "PL"
+    },
+    "lines": [
+      {
+        "position": 1,
+        "name": "Usługa cateringowa – szkolenie stacjonarne",
+        "unit": "usł.",
+        "quantity": "1",
+        "unitNetPrice": "710.00",
+        "netValue": "710.00",
+        "vatRate": "8"
+      },
+      {
+        "position": 2,
+        "name": "Serwis kawowy (kawa, herbata, ciastka)",
+        "unit": "os.",
+        "quantity": "29",
+        "unitNetPrice": "17.00",
+        "netValue": "493.00",
+        "vatRate": "8"
+      }
+    ],
+    "rateTotals": [
+      {
+        "rate": "8",
+        "net": "1203.00",
+        "vat": "96.24"
+      }
+    ],
+    "totalNet": "1203.00",
+    "totalVat": "96.24",
+    "totalGross": "1299.24",
+    "payment": {
+      "dueDate": "2026-10-07",
+      "form": "6",
+      "bankAccount": "02277029866615655736513897",
+      "paid": false,
+      "paymentDate": null
+    },
+    "exemptionBasis": null
+  },
+  "findings": [
+    {
+      "code": "line_positions",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "line_net_value",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "rate_totals",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "totals",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "due_date",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "payment",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "seller_nip",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "buyer_nip",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "bank_account",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "exemption_basis",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "buyer_organization",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "seller_not_buyer",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "issue_date",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "duplicate",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    }
+  ],
+  "fieldStates": [
+    {
+      "path": "number",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "issueDate",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "saleDate",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "placeOfIssue",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "currency",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.name",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.nip",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.addressLine1",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.addressLine2",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.countryCode",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.name",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.nip",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.addressLine1",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.addressLine2",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.countryCode",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].position",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].name",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].unit",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].quantity",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].unitNetPrice",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].netValue",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].vatRate",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].position",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].name",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].unit",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].quantity",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].unitNetPrice",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].netValue",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].vatRate",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "rateTotals[0].rate",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "rateTotals[0].net",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "rateTotals[0].vat",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "totalNet",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "totalVat",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "totalGross",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "payment.dueDate",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "payment.form",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "payment.bankAccount",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "payment.paid",
+      "state": "confirmed",
+      "basis": "xml",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    }
+  ],
+  "finalFindings": [],
+  "finalFieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4106",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-20T13:02:51.015Z",
+      "finishedAt": "2026-11-20T13:02:51.056Z",
+      "durationMs": 41,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "ece807b3-bc59-5109-bf4f-d4f83f2afcfd"
+    },
+    {
+      "id": "4107",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-20T13:02:51.071Z",
+      "finishedAt": "2026-11-20T13:02:51.076Z",
+      "durationMs": 5,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "ece807b3-bc59-5109-bf4f-d4f83f2afcfd"
+    },
+    {
+      "id": "4108",
+      "stage": "extract",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-20T13:02:51.091Z",
+      "finishedAt": "2026-11-20T13:02:51.157Z",
+      "durationMs": 66,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "ece807b3-bc59-5109-bf4f-d4f83f2afcfd"
+    },
+    {
+      "id": "4109",
+      "stage": "validate",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-20T13:02:51.172Z",
+      "finishedAt": "2026-11-20T13:02:51.203Z",
+      "durationMs": 31,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "ece807b3-bc59-5109-bf4f-d4f83f2afcfd"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": []
+}

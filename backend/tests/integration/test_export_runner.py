@@ -536,10 +536,9 @@ async def test_approval_time_and_reviewer(factory: Factory, migrated_database: S
     lookups = DatabaseLookups(factory)
     automatic = await _add(factory)
     await _approve(factory, migrated_database, automatic)
-    export = await _export(factory, automatic)
-    assert export is not None
+    [validation] = await _runs(factory, automatic)
     approval = await lookups.approval(automatic)
-    assert (approval.approved_at, approval.approved_by) == (export.created_at, None)
+    assert (approval.approved_at, approval.approved_by) == (validation.finished_at, None)
 
     async with factory() as session, session.begin():
         user = User(
@@ -675,29 +674,72 @@ async def test_load_approved_invoices(factory: Factory) -> None:
             "sale_date": issued,
         }
 
-    approved = await _add(factory, status=DocumentStatus.APPROVED, final=data("A/1", "2026-03-10"))
-    exported = await _add(factory, status=DocumentStatus.EXPORTED, final=data("B/1", "2026-03-01"))
+    approved = await _add(
+        factory,
+        status=DocumentStatus.APPROVED,
+        final=data("A/1", "2026-02-10"),
+        reference_date=date(2026, 3, 1),
+        created_at=datetime(2026, 3, 1, 1, tzinfo=UTC),
+    )
+    exported = await _add(
+        factory,
+        status=DocumentStatus.EXPORTED,
+        final=data("B/1", "2026-02-01"),
+        reference_date=date(2026, 3, 1),
+        created_at=datetime(2026, 2, 28, 23, 30, tzinfo=UTC),
+    )
     from_extracted = await _add(
-        factory, status=DocumentStatus.APPROVED, final=None, extracted=data("C/1", "2026-03-31")
+        factory,
+        status=DocumentStatus.APPROVED,
+        final=None,
+        extracted=data("C/1", "2026-03-10"),
+        reference_date=date(2026, 3, 31),
+        created_at=datetime(2026, 3, 31, 8, tzinfo=UTC),
     )
     corrected = await _add(
         factory,
         status=DocumentStatus.APPROVED,
         extracted=data("D/OLD", "2026-02-01"),
         final=data("D/1", "2026-03-15"),
+        reference_date=date(2026, 3, 15),
+        created_at=datetime(2026, 3, 15, 8, tzinfo=UTC),
     )
-    await _add(factory, status=DocumentStatus.NEEDS_REVIEW, extracted=data("E/1", "2026-03-11"))
-    await _add(factory, status=DocumentStatus.REJECTED, extracted=data("F/1", "2026-03-11"))
-    await _add(factory, status=DocumentStatus.APPROVED, final=data("G/1", "2026-04-01"))
-    await _add(factory, status=DocumentStatus.APPROVED, final=data("H/1", "2026-02-28"))
+    await _add(
+        factory,
+        status=DocumentStatus.NEEDS_REVIEW,
+        extracted=data("E/1", "2026-03-11"),
+        reference_date=date(2026, 3, 12),
+    )
+    await _add(
+        factory,
+        status=DocumentStatus.REJECTED,
+        extracted=data("F/1", "2026-03-11"),
+        reference_date=date(2026, 3, 12),
+    )
+    await _add(
+        factory,
+        status=DocumentStatus.APPROVED,
+        final=data("G/1", "2026-03-15"),
+        reference_date=date(2026, 4, 1),
+    )
+    await _add(
+        factory,
+        status=DocumentStatus.APPROVED,
+        final=data("H/1", "2026-02-28"),
+        reference_date=date(2026, 2, 28),
+    )
     await _add(
         factory,
         status=DocumentStatus.APPROVED,
         doc_type=DocType.CUSTOMER_EMAIL,
         final={"issue_date": "2026-03-12"},
+        reference_date=date(2026, 3, 12),
     )
     broken = await _add(
-        factory, status=DocumentStatus.APPROVED, final={"issue_date": "2026-03-20", "number": "X"}
+        factory,
+        status=DocumentStatus.APPROVED,
+        final={"issue_date": "2026-03-20", "number": "X"},
+        reference_date=date(2026, 3, 20),
     )
 
     async with factory() as session:
@@ -711,4 +753,5 @@ async def test_load_approved_invoices(factory: Factory) -> None:
         (from_extracted, "C/1"),
     ]
     assert export.skipped == (broken,)
+    assert export.invoices[0].received_date == date(2026, 3, 1)
     assert (export.date_from, export.date_to) == (date(2026, 3, 1), date(2026, 3, 31))

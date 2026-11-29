@@ -67,13 +67,31 @@ class DocumentEventType(StrEnum):
 
 
 class DocumentEvent(_Message):
-    """A document was created or changed status (published on `events`, topic)."""
+    """A document was created or changed status (published on `events`, topic).
+
+    The API's WebSocket (`api/ws.py`) turns it into the panel's message
+    (`docs/api/events.md`): `document_id` -> `id`, plus `status`, `department`, `at` and
+    `version`; `previous_department` and `uploaded_by` are internal. They let each API
+    instance decide per connection, without a database query, whether the user may see
+    the document after the change (`status_changed`) or could only see it before
+    (`document.removed`). Build events with `messaging.events`, which fills them in.
+    """
 
     type: DocumentEventType
     document_id: uuid.UUID
     status: DocumentStatus
     department: Department | None = None
     at: AwareDatetime
+    # The document's `version` after the change (the panel drops events that are not
+    # newer than what it has). Optional only so that old outbox rows still parse; every
+    # writer sets it, and the WebSocket does not forward an event without it.
+    version: Annotated[int, Field(ge=1)] | None = None
+    # The department the document had right before this change (None: it had none), set
+    # even when the change kept it. Classification and reclassification are the changes
+    # where it differs from `department`.
+    previous_department: str | None = None
+    # Who uploaded the document (`documents.uploaded_by`); None for the seed.
+    uploaded_by: uuid.UUID | None = None
 
     @property
     def routing_key(self) -> str:
