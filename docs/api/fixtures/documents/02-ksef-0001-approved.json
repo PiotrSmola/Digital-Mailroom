@@ -242,6 +242,14 @@
       "stage": "validate"
     },
     {
+      "code": "seller_not_buyer",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
       "code": "issue_date",
       "kind": null,
       "field": null,

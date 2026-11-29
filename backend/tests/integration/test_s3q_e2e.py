@@ -32,7 +32,7 @@ from fastapi import FastAPI
 from sqlalchemy import select
 
 # The harness of stage 2 lives next to this file (no package: imported by module name).
-from test_s2q_acceptance import (  # type: ignore[import-not-found]
+from test_s2q_acceptance import (
     EXAMPLES_DIR,
     PIPELINE_STAGES,
     TERMINAL,
@@ -167,7 +167,7 @@ async def test_the_examples_end_as_the_readme_claims(running: Stack, entry: dict
     assert dict(leaf_values(document.extracted)) == dict(leaf_values(_expected_data(entry)))
 
     rows = await running.findings(document_id, Stage.VALIDATE)
-    states = {r.field: r for r in rows if r.code == "field_state"}
+    states = {r.field: r for r in rows if r.code == "field_state" and r.field is not None}
     paths = {path for path, _ in leaf_values(document.extracted)}
     assert set(states) == paths  # exactly one state row per extracted leaf
 
