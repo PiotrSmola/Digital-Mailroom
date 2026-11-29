@@ -171,3 +171,28 @@ The files are structurally valid but have never been through the real KSeF (no K
 ## License
 
 [MIT](LICENSE)
+
+## Review panel
+
+The panel shows document status and opens the source, extracted fields and processing history for
+review.
+
+![Review workflow from the inbox to an invoice](docs/screenshots/review.gif)
+
+[Inbox screenshot](docs/screenshots/inbox.png) · [Invoice detail screenshot](docs/screenshots/invoice.png)
+
+## Evaluation
+
+Generate a separate corpus with five invoice layouts, intentionally defective invoices and
+held-out layouts in the test split.
+
+```bash
+docker compose --profile tools run --build --rm tools python -m digital_mailroom.tools.synth \
+  --count 36 --trainee-requests 24 --emails 18 --vary-invoice-layouts --invoice-defects
+```
+
+Use a fresh Compose project for each document form. The evaluation reports field accuracy,
+accuracy of automatic approvals, documents withheld for review and stage timings.
+[Evaluation instructions](backend/src/digital_mailroom/tools/eval/README.md)
+
+[Architecture](docs/ARCHITECTURE.md)
