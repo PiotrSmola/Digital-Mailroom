@@ -380,5 +380,11 @@ class Fail:
 StageResult = Advance | Retry | Fail
 
 
+class StageInterrupted(Exception):
+    """Raised by a handler that gave a message up unfinished because the worker is
+    stopping (`begin_shutdown`), before it changed anything: the runner hands the
+    message back to the queue at once, without recording a run or an attempt."""
+
+
 class StageHandler(Protocol):
     async def __call__(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult: ...

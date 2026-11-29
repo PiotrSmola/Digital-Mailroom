@@ -28,6 +28,7 @@ from digital_mailroom.db.models import Department
 from digital_mailroom.domain.document import ContentKind, DocType, FieldState
 from digital_mailroom.domain.organization import ORGANIZATION_NIP
 from digital_mailroom.domain.status import DocumentStatus, Stage
+from digital_mailroom.extraction import pdf_layer
 from digital_mailroom.pipeline.contracts import (
     FAKE_PROVIDER_UNKNOWN_FILE,
     FIELD_STATE,
@@ -52,6 +53,7 @@ from digital_mailroom.pipeline.stages.codes import (
     FILE_NOT_FOUND,
     INVALID_STAGE_INPUT,
     LLM_PROVIDER_NOT_CONFIGURED,
+    LLM_PROVIDER_UNAVAILABLE,
     UNSUPPORTED_FILE_TYPE,
 )
 from digital_mailroom.pipeline.stages.text import clean_text, pdf_text
@@ -328,20 +330,37 @@ async def test_committed_example_with_the_fake_provider(
         assert validate.updates.final == expected
         assert set(field_states(validate.findings).values()) == {FieldState.CONFIRMED}
         return
-    # PDF and image: the fake model answered; nothing is grounded before stage 3.
+    # PDF and image: the fake model answered; the values are grounded in the PDF text
+    # layer or the OCR text of the image.
     assert results[Stage.CLASSIFY].model == "fake"
     assert results[Stage.EXTRACT].model == "fake"
-    assert validate.status is DocumentStatus.NEEDS_REVIEW
     states = field_states(validate.findings)
-    assert states["number"] is FieldState.UNCERTAIN
-    assert states["buyer.nip"] is FieldState.CONFIRMED  # vouched for by the buyer rule
+    assert document.source_text is not None
+    assert expected["number"] in document.source_text
+    assert states["number"] is FieldState.CONFIRMED
+    assert states["buyer.nip"] is FieldState.CONFIRMED
     if entry["form"] == "pdf":
+        # Every value is in the text layer: approved without a person.
         assert document.content_kind is ContentKind.TEXT
-        assert document.source_text is not None
-        assert expected["number"] in document.source_text
-    else:
-        assert (document.content_kind, document.source_text) == (ContentKind.IMAGE, None)
         assert document.page_count == 1
+        assert validate.status is DocumentStatus.APPROVED
+        assert set(states.values()) == {FieldState.CONFIRMED}
+        return
+    # Images: Tesseract may misread a line name (example 0002: `g/m²` as `g/m?`), which
+    # is then uncertain, and so are the short values of its row (quantity, rate), which
+    # only a grounded row vouches for; never a rule failure, never another field.
+    assert document.content_kind is ContentKind.IMAGE
+    assert document.page_count == 1
+    assert set(states.values()) <= {FieldState.CONFIRMED, FieldState.UNCERTAIN}
+    uncertain = [path for path, state in states.items() if state is FieldState.UNCERTAIN]
+    rows = {path.split(".", 1)[0] for path in uncertain}
+    assert len(rows) <= 1, uncertain
+    for row in rows:
+        assert row.startswith("lines["), uncertain
+        assert states[f"{row}.name"] is FieldState.UNCERTAIN, uncertain
+    assert validate.status is (
+        DocumentStatus.NEEDS_REVIEW if uncertain else DocumentStatus.APPROVED
+    )
 
 
 @needs_examples
@@ -476,7 +495,7 @@ async def test_the_stored_content_type_decides_the_kind(pipeline: Pipeline, tmp_
 async def test_pdf_page_count_includes_pages_beyond_the_text_budget(
     pipeline: Pipeline, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(text_stage, "MAX_PDF_TEXT_PAGES", 1)
+    monkeypatch.setattr(pdf_layer, "MAX_PDF_TEXT_PAGES", 1)
     pdf = pypdfium2.PdfDocument.new()
     try:
         for _ in range(3):
@@ -506,7 +525,6 @@ async def test_a_pdf_page_pdfium_refuses_is_a_corrupt_file(
     # In process here (the monkeypatch does not reach a child process).
     read = pdf_text(make_pdf(["x"]))
     assert read[0] == "corrupt"
-    assert isinstance(read[1], str)
     assert read[1].startswith("PDF page 1 cannot be read")
 
 
@@ -554,26 +572,40 @@ async def test_missing_file_is_retried(pipeline: Pipeline, tmp_path: Path) -> No
     assert result.error_code == FILE_NOT_FOUND
 
 
-async def test_images_have_no_text_before_ocr(pipeline: Pipeline, tmp_path: Path) -> None:
+async def test_images_that_cannot_be_decoded_are_corrupt(
+    pipeline: Pipeline, tmp_path: Path
+) -> None:
+    """The signature is right, the rest is not an image: OCR cannot decode it."""
     for data, extension in ((b"\xff\xd8\xff\xe0rest", ".jpg"), (b"\x89PNG\r\n\x1a\nrest", ".png")):
         result = await pipeline.run(Stage.TEXT, store(tmp_path / "data", data, extension))
-        assert isinstance(result, Advance)
-        assert (result.updates.content_kind, result.updates.source_text) == (
-            ContentKind.IMAGE,
-            None,
-        )
+        assert isinstance(result, Fail)
+        assert result.error_code == CORRUPT_FILE
+
+
+def blank_jpeg() -> bytes:
+    """A valid JPEG without any text (OCR finds nothing)."""
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (400, 300), "white").save(buffer, format="JPEG")
+    return buffer.getvalue()
 
 
 # ------------------------------------------------------------ provider settings
 
 
-async def test_unimplemented_provider_fails_model_stages_only(tmp_path: Path) -> None:
-    pipeline = Pipeline(make_settings(tmp_path / "data", EXAMPLES, provider="lmstudio"))
+async def test_unreachable_model_server_retries_model_stages_only(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path / "data", EXAMPLES, provider="lmstudio").model_copy(
+        update={"lmstudio_base_url": "http://127.0.0.1:1/v1"}  # nothing listens there
+    )
+    pipeline = Pipeline(settings)
     pdf = store(tmp_path / "data", make_pdf(["Faktura VAT nr 1/2026 " * 4]), ".pdf")
     _, results = await pipeline.until_stop(pdf)
     result = results[Stage.CLASSIFY]
-    assert isinstance(result, Fail)
-    assert result.error_code == LLM_PROVIDER_NOT_CONFIGURED
+    assert isinstance(result, Retry)
+    assert result.error_code == LLM_PROVIDER_UNAVAILABLE
 
     xml = (OFFICIAL_DIR / "FA_3_Przyklad_1.xml").read_bytes()
     document, results = await pipeline.until_stop(store(tmp_path / "data", xml, ".xml"))
@@ -583,7 +615,7 @@ async def test_unimplemented_provider_fails_model_stages_only(tmp_path: Path) ->
 
 async def test_missing_manifest_fails_classification(tmp_path: Path) -> None:
     pipeline = Pipeline(make_settings(tmp_path / "data", tmp_path / "no-examples"))
-    document = store(tmp_path / "data", b"\xff\xd8\xff\xe0rest", ".jpg")
+    document = store(tmp_path / "data", blank_jpeg(), ".jpg")
     document, results = await pipeline.until_stop(document)
     result = results[Stage.CLASSIFY]
     assert isinstance(result, Fail)

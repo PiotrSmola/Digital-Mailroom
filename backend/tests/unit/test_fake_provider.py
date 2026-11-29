@@ -11,6 +11,7 @@ from digital_mailroom.domain.document import ContentKind, DocType
 from digital_mailroom.llm import (
     FakeProvider,
     ModelInput,
+    OpenAICompatibleProvider,
     ProviderNotConfigured,
     build_provider,
 )
@@ -131,9 +132,11 @@ def _settings(provider: LlmProvider, examples_dir: Path) -> Settings:
     )
 
 
-def test_build_provider(tmp_path: Path) -> None:
+async def test_build_provider(tmp_path: Path) -> None:
     assert isinstance(build_provider(_settings("fake", tmp_path)), FakeProvider)
+    # lmstudio and ollama: see test_llm_openai_provider.py.
     names: tuple[LlmProvider, ...] = ("lmstudio", "ollama")
     for name in names:
-        with pytest.raises(ProviderNotConfigured, match="stage 3"):
-            build_provider(_settings(name, tmp_path))
+        provider = build_provider(_settings(name, tmp_path))
+        assert isinstance(provider, OpenAICompatibleProvider)
+        await provider.aclose()

@@ -10,6 +10,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "fastapi>=0.165.0",
     "lxml>=6.1.3",
+    "openai>=3.57.0",
     "pillow>=13.0.0",
     "pwdlib[argon2]>=0.4.2",
     "pyjwt>=2.15.1,<3",
@@ -115,6 +116,7 @@ addopts = ["-ra", "--strict-markers"]
 # `scripts/check --all` runs everything, as the gate before merging a stage does.
 markers = [
     "slow: heavy test, skipped by the default (fast) scripts/check run; use --all",
+    "live_llm: needs a real model server; skipped unless LIVE_LLM=1 (tests/live)",
 ]
 # Un-awaited coroutines (e.g. a connection closed from __del__) fail the run.
 filterwarnings = [
