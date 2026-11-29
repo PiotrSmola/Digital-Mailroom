@@ -19,7 +19,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [['list']],
   use: {
-    baseURL: realBaseURL || `http://localhost:${String(port)}`,
+    baseURL: realBaseURL ?? `http://localhost:${String(port)}`,
     trace: 'retain-on-failure',
     serviceWorkers: realBaseURL ? 'block' : 'allow',
     locale: 'pl-PL',

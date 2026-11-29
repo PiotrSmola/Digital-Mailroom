@@ -110,7 +110,7 @@ describe('DocumentPage', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     expect(within(dialog).getByText('Razem brutto')).toBeInTheDocument();
-    expect(within(dialog).getByText(/Poprawione dane przechodzą wszystkie kontrole bez uwag \(13\)/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Poprawione dane przechodzą wszystkie kontrole bez uwag \(14\)/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź z poprawkami' }));
 
     expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();

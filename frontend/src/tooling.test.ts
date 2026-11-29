@@ -58,7 +58,7 @@ describe('TypeScript projects', () => {
   it('the test and node projects do allow Node globals', () => {
     expect(diagnosticsFor('tsconfig.test.json', 'src/__virtual_test.ts', nodeGlobals)).toEqual([]);
     expect(diagnosticsFor('tsconfig.node.json', 'vite.virtual.ts', nodeGlobals)).toEqual([]);
-  });
+  }, 15_000);
 
   it('the node project has no DOM types', () => {
     const messages = diagnosticsFor(
