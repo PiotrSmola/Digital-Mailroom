@@ -8,8 +8,8 @@ What a request looks like:
 - `temperature=0` and a fixed `seed`: the same document gives the same answer;
 - `response_format={"type": "json_schema", ...}` with the schema of `llm.schema`
   (classification: `{"doc_type": <enum>}`; extraction: the type's Pydantic model), which
-  the server enforces token by token. A server that refuses the schema (HTTP 400 naming
-  the schema or the grammar) is asked again with the schema written into the prompt
+  the server enforces token by token. A server that refuses the schema (HTTP 400 or 422
+  naming the schema or the grammar) is asked again with the schema written into the prompt
   instead, for that model from then on (logged as `llm_structured_output_unsupported`);
   an answer that is not plain JSON is still read (`answers.parse_answer`, logged as
   `llm_answer_not_plain_json`);
@@ -21,8 +21,8 @@ What a request looks like:
   with a known message (`_REASONING_REFUSED`: an older Ollama, or an effort other than
   "none" for a model that cannot think) is asked again without it, for that model for
   the next `NO_REASONING_SECONDS` (logged as `llm_reasoning_effort_unsupported` with the
-  effort). Any other HTTP 400 is a `RequestRejected` and changes nothing; a message that
-  matches both the schema and the reasoning refusal counts as a schema refusal.
+  effort). A message that matches both the schema and the reasoning refusal counts
+  as a schema refusal.
 - Context length: Ollama's `/v1/chat/completions` has no field for `num_ctx` (it builds
   the model options from the OpenAI fields only and ignores unknown ones), so the
   context is set on the Ollama server (`OLLAMA_CONTEXT_LENGTH`, or `num_ctx` in a
@@ -53,7 +53,6 @@ import asyncio
 import base64
 import dataclasses
 import re
-import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -125,9 +124,12 @@ _SCHEMA_REFUSED: Final = re.compile(r"response_format|json_schema|schema|grammar
 # support thinking`, `invalid reasoning value: ...`, older versions `invalid think
 # value`; other servers name the parameter). A message that also matches
 # `_SCHEMA_REFUSED` counts as a schema refusal.
+_REASONING_PARAMETER: Final = r"""['"`]?\breasoning_effort\b['"`]?"""
 _REASONING_REFUSED: Final = re.compile(
-    r"does not support thinking|invalid (reasoning|think) value|reasoning_effort"
-    r"|(unknown|unsupported|unrecognized|unexpected) (parameter|field|argument|key).*reasoning",
+    r"\b(?:does not support thinking|invalid (?:reasoning|think) value)\b"
+    rf"|\b(?:unknown|unsupported|unrecognized|unexpected)"
+    rf" (?:parameter|field|argument|key)\s*:?\s*{_REASONING_PARAMETER}"
+    rf"|{_REASONING_PARAMETER}\s+(?:is not supported|is unsupported|is not allowed)\b",
     re.IGNORECASE,
 )
 # How long a model is asked without `reasoning_effort` after its server refused it: a
@@ -215,10 +217,6 @@ class _Answer:
     reasoning_chars: int = 0
 
 
-def _detail(error: openai.APIStatusError) -> str:
-    return " ".join(str(error.message).split())[:MAX_DETAIL_LENGTH]
-
-
 def validation_problems(error: pydantic.ValidationError) -> list[str]:
     """Readable validation messages: `path: message (got <input>)`."""
     problems: list[str] = []
@@ -247,7 +245,7 @@ class OpenAICompatibleProvider:
         )
         # Models whose server refused `response_format: json_schema`.
         self._schemaless: set[str] = set()
-        # Models whose server refused `reasoning_effort`, until when (`time.monotonic`).
+        # Expiry of a model's `reasoning_effort` refusal on the event loop's clock.
         self._no_reasoning: dict[str, float] = {}
 
     @classmethod
@@ -444,6 +442,7 @@ class OpenAICompatibleProvider:
     ) -> _Answer:
         # Each refusal switches one request detail off for this model, so this asks at
         # most three times.
+        loop = asyncio.get_running_loop()
         while True:
             try:
                 return await self._request(
@@ -454,7 +453,7 @@ class OpenAICompatibleProvider:
                     max_tokens,
                     deadline,
                     structured=model not in self._schemaless,
-                    reasoning=self._no_reasoning.get(model, 0.0) <= time.monotonic(),
+                    reasoning=self._no_reasoning.get(model, 0.0) <= loop.time(),
                 )
             except _SchemaRefused as refused:
                 self._schemaless.add(model)
@@ -466,7 +465,7 @@ class OpenAICompatibleProvider:
                     attempt=attempt,
                 )
             except _ReasoningRefused as refused:
-                self._no_reasoning[model] = time.monotonic() + NO_REASONING_SECONDS
+                self._no_reasoning[model] = loop.time() + NO_REASONING_SECONDS
                 logger.warning(
                     "llm_reasoning_effort_unsupported",
                     model=model,
@@ -578,7 +577,7 @@ class OpenAICompatibleProvider:
                 f"{where} refused the request (HTTP {status}); check LLM_API_KEY",
                 model=model,
             )
-        detail = self._scrub(_detail(error))
+        detail = " ".join(self._scrub(str(error.message)).split())[:MAX_DETAIL_LENGTH]
         if status == 404 or _MISSING_MODEL.search(detail):
             return ProviderNotConfigured(
                 f"{where} has no model {model!r} (HTTP {status}: {detail}); load or pull it, "
@@ -587,10 +586,11 @@ class OpenAICompatibleProvider:
             )
         if status in (408, 409, 425, 429) or status >= 500:
             return ProviderUnavailable(f"{where}: HTTP {status}: {detail}", model=model)
-        if structured and _SCHEMA_REFUSED.search(detail):
-            return _SchemaRefused(f"HTTP {status}: {detail}", model=model)
-        if reasoning and _REASONING_REFUSED.search(detail):
-            return _ReasoningRefused(f"HTTP {status}: {detail}", model=model)
+        if status in (400, 422):
+            if structured and _SCHEMA_REFUSED.search(detail):
+                return _SchemaRefused(f"HTTP {status}: {detail}", model=model)
+            if reasoning and _REASONING_REFUSED.search(detail):
+                return _ReasoningRefused(f"HTTP {status}: {detail}", model=model)
         return RequestRejected(
             f"{where} refused the request (HTTP {status}: {detail})", model=model
         )
