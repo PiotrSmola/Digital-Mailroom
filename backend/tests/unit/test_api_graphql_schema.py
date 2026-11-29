@@ -200,7 +200,11 @@ def backend_stage_error_codes() -> set[str]:
                 "INVALID_STAGE_INPUT",
             ],
         )
-        | {LLM_REQUEST_REJECTED, export_stage.EXPORT_INVALID_DATA, export_stage.NO_EXPORTER_FOR_TYPE}
+        | {
+            LLM_REQUEST_REJECTED,
+            export_stage.EXPORT_INVALID_DATA,
+            export_stage.NO_EXPORTER_FOR_TYPE,
+        }
         | _module_codes(
             webhook,
             [
