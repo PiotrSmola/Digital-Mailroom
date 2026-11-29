@@ -44,7 +44,10 @@ services:
       - /var/lib/rabbitmq:uid=100,gid=101,mode=0700
     healthcheck:
       # Proves the AMQP listener accepts connections, not only that the node runs.
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      # Waits for the server's Erlang cookie and runs the CLI as the rabbitmq user: run as
+      # root before the server starts, the CLI would create a root-owned cookie and the
+      # server would exit with "Error when reading .../.erlang.cookie: eacces".
+      test: ["CMD-SHELL", "test -f /var/lib/rabbitmq/.erlang.cookie && su-exec rabbitmq rabbitmq-diagnostics -q check_port_connectivity"]
       <<: *test-healthcheck-timing
 
   # Backend: ruff, ruff format --check, mypy, migrations, pytest.
@@ -55,9 +58,14 @@ services:
     command: ["sh", "docker/check.sh"]
     # The committed example data set lives outside the backend build context; its tests
     # (tests/unit/test_fqa3_examples.py) look for it at /datasets and skip without it.
+    #
+    # The API contract (docs/api) is mounted too: the backend tests compare its code
+    # registries (ErrorCode, GraphQL enums) with the backend's own (tests/unit/test_s4_*).
     volumes:
       - ./datasets:/datasets:ro
+      - ./docs/api:/contract:ro
     environment:
+      CONTRACT_DIR: /contract
       LOG_LEVEL: WARNING
       DATA_DIR: /tmp/data
       POSTGRES_HOST: postgres

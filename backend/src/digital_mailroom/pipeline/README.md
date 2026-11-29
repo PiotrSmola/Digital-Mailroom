@@ -175,8 +175,17 @@ a NEEDS_REVIEW document): guarded update to CLASSIFIED with `doc_type`, `departm
 later stage; queue `extract` (attempt 1, new correlation id, `version=v+1`) and a status
 event.
 
-Deferred to stage 4: a sweeper for documents stuck in a processing status (a message
-lost for good, e.g. a purged queue).
+**Stuck documents** (`pipeline/actions.requeue_stuck_document`, an admin's "Retry" in
+stage 4): a document in RECEIVED, TEXT_READY, CLASSIFIED or EXTRACTED whose `updated_at`
+is older than the caller's threshold (15 minutes, `review.actions.STUCK_AFTER`) lost its
+message for good (e.g. a purged queue). Guarded update (same status, version+1,
+`updated_at` now), the status's stage queued with attempt 1 and a new correlation id, and
+a status event with the unchanged status. There is no automatic sweeper.
+
+All three actions take an optional `expected_version` (the version the person acted on;
+`DocumentVersionConflictError` when it differs) and fill the event's `version`,
+`previous_department` and `uploaded_by` (`messaging/events.py`). The REST endpoints call
+them through `review.actions`, which also checks the caller's scope and role.
 
 ## Retry policy
 
@@ -215,7 +224,8 @@ that the Compose healthcheck reads (`python -m digital_mailroom.liveness`).
    `reference_date=intake_reference_date(now)`), then
    `enqueue_stage(StageMessage(document_id, Stage.TEXT, attempt=1, correlation_id=uuid4(),
    version=1))`
-   and `enqueue_event(DocumentEvent(type=CREATED, status=RECEIVED, ...))`. A unique
+   and `enqueue_event(document_created(document_id, version=1, uploaded_by=...))`
+   (`uploaded_by`: the signed-in uploader, stored on the document too). A unique
    violation on `sha256` is the 409 (look up the existing id).
 
 The seed uploads every file listed in `settings.examples_dir / "manifest.jsonl"` through
@@ -251,6 +261,20 @@ With `LLM_PROVIDER=fake` no model is called; answers come from
 
 ## Events
 
-`DocumentEvent{type, document_id, status, department, at}` on `events` (topic), routing
-key = `type` (`document.created`, `document.status_changed`). The API (stage 4) binds an
-exclusive queue per instance with `document.#`.
+`DocumentEvent{type, document_id, status, department, at, version, previous_department,
+uploaded_by}` on `events` (topic), routing key = `type` (`document.created`,
+`document.status_changed`). The API binds an exclusive queue per instance with
+`document.#` and forwards each event to the WebSockets that may see it
+(`docs/api/events.md`).
+
+- `version`: the document's version after the change (what GraphQL then returns as
+  `Document.version`; the panel ignores events that are not newer than what it has).
+- `department`: the department after the change; `previous_department`: the department
+  right before it, set even when the change kept it (None means "it had none"). A
+  reviewer who could see the document before but not after gets `document.removed`.
+- `uploaded_by`: `documents.uploaded_by` (None for the seed), for the reviewer's "own
+  uploads without a department" rule (`api/scope.py`).
+
+Build events with `messaging/events.py`: `document_created(...)` (intake) and
+`status_changed(...)` (the runner, the review and retry actions), never by hand. Read
+`version`, `department` and `uploaded_by` from the guarded UPDATE's `RETURNING` clause.

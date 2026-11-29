@@ -44,8 +44,9 @@ overwritten; only missing keys are added), looks for LM Studio and Ollama and su
 
 Ports and all other settings live in `.env`; every key is documented in `.env.example`.
 Both ports are published on `127.0.0.1` only. To open the panel from another machine, change the
-`web` port mapping in `compose.yaml` and add the host name or IP you use to `EXTRA_ALLOWED_HOSTS`
-in `.env` (the API rejects unknown `Host` headers).
+`web` port mapping in `compose.yaml` and add the address you open it under to `ALLOWED_ORIGINS`
+in `.env`, e.g. `http://192.168.1.20:8080` (the API rejects unknown `Host` headers, and POST
+requests and the WebSocket from any other origin).
 
 ### Everyday commands
 

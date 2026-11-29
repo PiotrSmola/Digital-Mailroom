@@ -4,7 +4,7 @@ The type comes from the content (magic bytes), never from the client's Content-T
 PDF named `scan.jpg` is stored as a PDF. The file name's extension (or the declared
 content type) is only consulted where the content alone is ambiguous: an e-mail message
 has no magic number, so it also needs `.eml` or `message/rfc822`, and XML without an
-`<?xml` declaration needs `.xml`.
+`<?xml` declaration needs `.xml`. XML may be UTF-8 or UTF-16 (with its byte order mark).
 """
 
 import dataclasses
@@ -20,6 +20,7 @@ MAX_FILENAME_LENGTH: Final = 255
 FALLBACK_STEM: Final = "document"
 
 _UTF8_BOM: Final = b"\xef\xbb\xbf"
+_UTF16_BOMS: Final = ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
 _XML_ELEMENT_START: Final = re.compile(rb"<[A-Za-z_]")
 # RFC 5322: a header field name is printable US-ASCII except the colon.
 _FIRST_HEADER_LINE: Final = re.compile(rb"^[\x21-\x39\x3b-\x7e]+:")
@@ -63,6 +64,19 @@ def _looks_like_mail(text: bytes) -> bool:
     return _MAIL_HEADER.search(headers) is not None
 
 
+def _xml_text(head: bytes) -> bytes:
+    """The first bytes as UTF-8, for the XML and e-mail checks.
+
+    KSeF allows UTF-16 documents; XML in UTF-16 must start with a byte order mark (XML
+    1.0, section 4.3.3), so the BOM tells the encoding. The head may end in the middle of
+    a character; that part is dropped.
+    """
+    for bom, encoding in _UTF16_BOMS:
+        if head.startswith(bom):
+            return head[len(bom) :].decode(encoding, "ignore").encode("utf-8")
+    return head.removeprefix(_UTF8_BOM)
+
+
 def detect_file_type(
     head: bytes, *, filename: str | None = None, content_type: str | None = None
 ) -> FileType | None:
@@ -78,7 +92,7 @@ def detect_file_type(
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
         return PNG
 
-    text = head.removeprefix(_UTF8_BOM).lstrip(b" \t\r\n")
+    text = _xml_text(head).lstrip(b" \t\r\n")
     extension = _extension(filename)
     if text.startswith(b"<?xml") or (
         extension == ".xml" and _XML_ELEMENT_START.match(text) is not None

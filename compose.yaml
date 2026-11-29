@@ -29,8 +29,11 @@ x-backend-environment: &backend-environment
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   DATA_DIR: /data
   ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:${WEB_PORT:-8080},http://127.0.0.1:${WEB_PORT:-8080}}
-  # Added to the host names the API always accepts (127.0.0.1, localhost, api, web).
+  # Added to the host names the API always accepts (127.0.0.1, localhost, api, web and
+  # the hosts of ALLOWED_ORIGINS).
   EXTRA_ALLOWED_HOSTS: ${EXTRA_ALLOWED_HOSTS:-}
+  # `Secure` session cookie; true when the panel is served over HTTPS.
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
   POSTGRES_HOST: postgres
   POSTGRES_PORT: "5432"
   POSTGRES_DB: ${POSTGRES_DB:-mailroom}
@@ -78,8 +81,10 @@ services:
       - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     healthcheck:
       # Proves the listeners (AMQP 5672 included) accept TCP connections, not only that the
-      # Erlang node runs.
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      # Erlang node runs. Waits for the server's Erlang cookie and runs the CLI as the
+      # rabbitmq user: run as root before the server starts (first start on an empty
+      # volume), the CLI would create a root-owned cookie that the server cannot read.
+      test: ["CMD-SHELL", "test -f /var/lib/rabbitmq/.erlang.cookie && su-exec rabbitmq rabbitmq-diagnostics -q check_port_connectivity"]
       <<: *healthcheck-timing
 
   # One-shot: bring the database schema to the latest migration.
