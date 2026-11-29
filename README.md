@@ -8,10 +8,10 @@ it to the right department. People only handle the exceptions, in a live-updatin
 
 The demo organisation is a fictional training company, "Centrum Szkoleń Zawodowych Wektra".
 
-> Work in progress. In place: the Docker stack, database migrations, demo users, the API skeleton
-> with health checks, the panel shell (Polish/English, light/dark theme) and the processing pipeline
-> (text layer and OCR, a local language model, values checked against the document text and by
-> rules). Sign-in and the review screens are upcoming.
+The local stack includes PostgreSQL, RabbitMQ, the FastAPI and GraphQL API, a bilingual
+review panel with role-based sign-in, and a Laravel receiver for approved invoice webhooks.
+The sample dataset runs with the built-in fake provider. A configured model handles additional
+PDFs, scans and messages.
 
 ## Getting started
 
@@ -41,10 +41,11 @@ overwritten; only missing keys are added), looks for LM Studio and Ollama and su
 
 - the panel at <http://127.0.0.1:8080/> (the API is behind it: `/docs`, `/health`, `/api`),
 - the RabbitMQ management UI at <http://127.0.0.1:15672/>,
+- the accounting receiver at <http://127.0.0.1:8081/>,
 - the demo logins and their password.
 
 Ports and all other settings live in `.env`; every key is documented in `.env.example`.
-Both ports are published on `127.0.0.1` only. To open the panel from another machine, change the
+The ports are published on `127.0.0.1` only. To open the panel from another machine, change the
 `web` port mapping in `compose.yaml` and add the address you open it under to `ALLOWED_ORIGINS`
 in `.env`, e.g. `http://192.168.1.20:8080` (the API rejects unknown `Host` headers, and POST
 requests and the WebSocket from any other origin).
