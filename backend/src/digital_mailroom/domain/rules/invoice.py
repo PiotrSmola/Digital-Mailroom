@@ -3,6 +3,8 @@ have we seen it before.
 
 - `buyer_organization`: the buyer's NIP is the organisation's (`ORGANIZATION_NIP`); an
   invoice for somebody else does not belong in our books;
+- `external_seller`: an incoming cost invoice must have a seller distinct from both the
+  extracted buyer and the receiving organisation;
 - `issue_date`: the issue date is not after the reference date (the intake date in
   Europe/Warsaw; rules never read the clock, tests and the evaluation pass a fixed date);
 - `duplicate`: no other (not rejected) invoice has the same seller NIP and number. The
@@ -29,12 +31,15 @@ class InvoiceRule(StrEnum):
     """Codes of the invoice rules (stable: stored in rule results)."""
 
     BUYER_ORGANIZATION = "buyer_organization"
+    EXTERNAL_SELLER = "external_seller"
     ISSUE_DATE = "issue_date"
     DUPLICATE = "duplicate"
 
 
 class InvoiceRuleKind(StrEnum):
     NOT_ORGANIZATION = "not_organization"
+    SELLER_IS_BUYER = "seller_is_buyer"
+    SELLER_IS_ORGANIZATION = "seller_is_organization"
     AFTER_REFERENCE_DATE = "after_reference_date"
     ALREADY_RECEIVED = "already_received"
 
@@ -66,6 +71,21 @@ def buyer_problems(
             {"nip": nip, "expected": organization_nip},
         )
     ]
+
+
+def seller_problems(
+    invoice: Invoice, *, organization_nip: str = ORGANIZATION_NIP
+) -> list[InvoiceProblem]:
+    nip = normalize_nip(invoice.seller.nip)
+    if nip == normalize_nip(invoice.buyer.nip):
+        kind = InvoiceRuleKind.SELLER_IS_BUYER
+        message = "seller and buyer have the same NIP"
+    elif nip == normalize_nip(organization_nip):
+        kind = InvoiceRuleKind.SELLER_IS_ORGANIZATION
+        message = "the receiving organisation is listed as the seller"
+    else:
+        return []
+    return [InvoiceProblem(InvoiceRule.EXTERNAL_SELLER, kind, "seller.nip", message, {"nip": nip})]
 
 
 def issue_date_problems(invoice: Invoice, *, reference_date: date) -> list[InvoiceProblem]:
@@ -117,6 +137,7 @@ def invoice_rule_problems(
     """Every invoice-rule problem, in `InvoiceRule` order (empty when all rules pass)."""
     return [
         *buyer_problems(invoice, organization_nip=organization_nip),
+        *seller_problems(invoice, organization_nip=organization_nip),
         *issue_date_problems(invoice, reference_date=reference_date),
         *duplicate_problems(invoice, duplicates=duplicates),
     ]

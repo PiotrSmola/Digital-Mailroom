@@ -54,6 +54,17 @@ def test_buyer_other_than_the_organisation() -> None:
     assert problem.params == {"nip": "2222222222", "expected": ORGANIZATION_NIP}
 
 
+def test_seller_matching_the_configured_organisation_even_with_a_different_buyer() -> None:
+    invoice = _invoice()
+    problems = invoice_rule_problems(
+        invoice, reference_date=REFERENCE, organization_nip="PL 999-999-99-99"
+    )
+    assert [(p.code, p.kind, p.field) for p in problems] == [
+        (InvoiceRule.BUYER_ORGANIZATION, InvoiceRuleKind.NOT_ORGANIZATION, "buyer.nip"),
+        (InvoiceRule.EXTERNAL_SELLER, InvoiceRuleKind.SELLER_IS_ORGANIZATION, "seller.nip"),
+    ]
+
+
 def test_issue_date_after_the_reference_date() -> None:
     invoice = _invoice(issue_date="2026-11-24", sale_date="2026-11-24")
     (problem,) = invoice_rule_problems(invoice, reference_date=REFERENCE)
@@ -86,7 +97,7 @@ def test_problems_come_in_rule_order() -> None:
     invoice = _invoice(issue_date="2027-01-01", sale_date="2027-01-01")
     other = Invoice.model_validate(
         invoice.model_dump(mode="json")
-        | {"buyer": dict(invoice.buyer.model_dump(), nip="2222222222")}
+        | {"buyer": dict(invoice.buyer.model_dump(), nip=invoice.seller.nip)}
     )
     problems = invoice_rule_problems(other, reference_date=REFERENCE, duplicates=[uuid.uuid4()])
     assert [p.code for p in problems] == list(InvoiceRule)

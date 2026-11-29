@@ -342,6 +342,29 @@ async def test_committed_example_with_the_fake_provider(
 
 
 @needs_examples
+async def test_buyer_nip_read_as_seller_requires_review(pipeline: Pipeline, tmp_path: Path) -> None:
+    entry = next(e for e in _manifest() if e["form"] == "ksef_xml")
+    invoice = entry["expected"]
+    xml = (EXAMPLES / entry["path"]).read_bytes()
+    seller = f"<NIP>{invoice['seller']['nip']}</NIP>".encode()
+    buyer = f"<NIP>{invoice['buyer']['nip']}</NIP>".encode()
+    document = store(tmp_path / "data", xml.replace(seller, buyer, 1), ".xml")
+
+    _, results = await pipeline.until_stop(document)
+
+    validate = results[Stage.VALIDATE]
+    assert isinstance(validate, Advance)
+    assert validate.status is DocumentStatus.NEEDS_REVIEW
+    assert validate.updates.final is None
+    assert [(f.code, f.kind) for f in failed(validate.findings) if f.code != FIELD_STATE] == [
+        ("external_seller", "seller_is_buyer")
+    ]
+    states = field_states(validate.findings)
+    assert states["seller.nip"] is FieldState.RULE_FAILED
+    assert states["buyer.nip"] is FieldState.CONFIRMED
+
+
+@needs_examples
 async def test_duplicate_and_future_issue_date_on_an_example(tmp_path: Path) -> None:
     entry = next(e for e in _manifest() if e["form"] == "ksef_xml")
     other = uuid.uuid4()
