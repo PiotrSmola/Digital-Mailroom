@@ -245,7 +245,7 @@ def pdf_text(pdf: bytes) -> str:
     return pages[0]
 
 
-def expected_fragments(record: InvoiceRecord) -> tuple[list[str], list[str]]:
+def expected_fragments(record: InvoiceRecord, *, layout: str) -> tuple[list[str], list[str]]:
     """(strict, free): strings that must appear in the text layer.
 
     Strict ones are numbers, dates, ids and labels, compared with whitespace normalised
@@ -254,8 +254,6 @@ def expected_fragments(record: InvoiceRecord) -> tuple[list[str], list[str]]:
     """
     strict = [
         f"Faktura VAT nr {record.number}",
-        f"Data wystawienia: {date_text(record.issue_date)}",
-        f"Data sprzedaży: {date_text(record.sale_date)}",
         f"Termin płatności: {date_text(record.payment.due_date)}",
         f"NIP: {nip_text(record.seller.nip)}",
         f"NIP: {nip_text(record.buyer.nip)}",
@@ -263,6 +261,18 @@ def expected_fragments(record: InvoiceRecord) -> tuple[list[str], list[str]]:
         f"Razem {money(record.total_net)} {money(record.total_vat)} {money(record.total_gross)}",
         f"Razem do zapłaty: {money(record.total_gross)} PLN",
     ]
+    if layout == "date_grid":
+        strict.append(
+            f"Data wystawienia: Data sprzedaży: "
+            f"{date_text(record.issue_date)} {date_text(record.sale_date)}"
+        )
+    else:
+        strict += [
+            f"Data wystawienia: {date_text(record.issue_date)}",
+            f"Data sprzedaży: {date_text(record.sale_date)}",
+        ]
+    if layout == "party_columns":
+        strict += ["Nazwa:", "Adres:"]
     free = [
         f"Miejsce wystawienia:{record.place_of_issue}",
         record.seller.name,
@@ -290,10 +300,10 @@ def expected_fragments(record: InvoiceRecord) -> tuple[list[str], list[str]]:
     return strict, free
 
 
-def assert_text_layer(record: InvoiceRecord, pdf: bytes) -> str:
+def assert_text_layer(record: InvoiceRecord, pdf: bytes, *, layout: str = "basic") -> str:
     text = norm(pdf_text(pdf))
     squashed = squash(text)
-    strict, free = expected_fragments(record)
+    strict, free = expected_fragments(record, layout=layout)
     assert [f for f in strict if norm(f) not in text] == []
     assert [f for f in free if squash(f) not in squashed] == []
     if record.payment.bank_account is None:
@@ -838,7 +848,7 @@ def test_error_message_lists_the_valid_layouts() -> None:
 def test_every_layout_renders_the_same_values(sample_records: list[InvoiceRecord]) -> None:
     for layout in PDF_LAYOUTS:
         record = sample_records[3]
-        assert_text_layer(record, render_invoice_pdf(record, layout))
+        assert_text_layer(record, render_invoice_pdf(record, layout), layout=layout)
 
 
 def test_rendering_does_not_mutate_the_record(sample_records: list[InvoiceRecord]) -> None:

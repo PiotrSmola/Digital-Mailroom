@@ -1,0 +1,17 @@
+{#- A held-out invoice with date labels and values on separate rows. -#}
+{% extends "invoice_basic.html.j2" %}
+{% block layout_css %}{{ super() }}{{ stylesheet("date_grid.css") }}{% endblock %}
+
+{% block dates %}
+<table class="issue-details">
+  <thead>
+    <tr><th scope="col">Data wystawienia:</th><th scope="col">Data sprzedaży:</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>{{ record.issue_date | date_pl }}</td><td>{{ record.sale_date | date_pl }}</td></tr>
+  </tbody>
+</table>
+{% if record.place_of_issue is not none %}
+<div class="issue-place">Miejsce wystawienia: <span class="text">{{ record.place_of_issue | text }}</span></div>
+{% endif %}
+{% endblock %}

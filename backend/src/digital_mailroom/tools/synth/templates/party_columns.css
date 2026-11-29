@@ -1,0 +1,18 @@
+.parties {
+  column-gap: 0;
+  border: 0.5pt solid #959595;
+}
+
+.party + .party {
+  border-left: 0.5pt solid #959595;
+}
+
+.party {
+  padding: 1.5mm 3mm 2.5mm;
+}
+
+.party-title {
+  margin: -1.5mm -3mm 1.5mm;
+  padding: 1mm 3mm;
+  background: #e6e6e6;
+}

@@ -253,6 +253,31 @@ def with_number(record: InvoiceRecord, number: str) -> InvoiceRecord:
     return InvoiceRecord.model_validate({**record.model_dump(), "number": number})
 
 
+def with_evaluation_defect(record: InvoiceRecord, seed: int, index: int) -> InvoiceRecord:
+    """Add one of three schema-valid defects to roughly one record in five."""
+    first = seed % 5
+    if index % 5 != first:
+        return record
+    variant = (index // 5 + seed) % 3
+    data = record.model_dump()
+    if variant == 0:
+        data["total_gross"] = record.total_gross + Decimal("1.00")
+        defect = Defect.TOTALS
+    elif variant == 1:
+        nip = record.seller.nip
+        data["seller"]["nip"] = nip[:-1] + str((int(nip[-1]) + 1) % 10)
+        defect = Defect.SELLER_NIP
+    else:
+        rng = random.Random(f"invoice-foreign-buyer:{seed}:{index}")
+        nip = generate_nip(rng)
+        while nip in (record.seller.nip, ORGANIZATION_NIP):
+            nip = generate_nip(rng)
+        data["buyer"]["nip"] = nip
+        defect = Defect.FOREIGN_BUYER_NIP
+    data["defects"] = (defect,)
+    return InvoiceRecord.model_validate(data)
+
+
 def sibling_numbers(record: Invoice, count: int) -> tuple[str, ...]:
     """`count` distinct invoice numbers of the record's seller, the record's own first.
 
