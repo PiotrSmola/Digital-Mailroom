@@ -94,6 +94,7 @@ def fold(text: str) -> str:
     return "".join(out)
 
 
+@functools.lru_cache(maxsize=1024)
 def _normal_char(char: str, folded: bool) -> str:
     if char in _DASHES:
         return "-"
@@ -139,7 +140,8 @@ def _rewrite(
     return "".join(parts), new_origin
 
 
-_WHITESPACE_RUN: Final = re.compile(r"\s+")
+# A single separator is already normalised by _normal_char.
+_WHITESPACE_RUN: Final = re.compile(r"\s{2,}")
 
 
 def _constant(value: str, _: str) -> str:
@@ -222,6 +224,14 @@ type _Occurrences = list[tuple[int, int]]
 def word_occurrences(word: str, text: str) -> _Occurrences:
     """`(start, end)` of every whole occurrence of `word` in `text`, in order."""
     return [match.span() for match in _whole_word(word).finditer(text)]
+
+
+def word_index(text: str) -> dict[str, _Occurrences]:
+    """Index the whole words of normalised text for repeated OCR searches."""
+    words: dict[str, _Occurrences] = {}
+    for match in _WORD.finditer(text):
+        words.setdefault(match.group(), []).append(match.span())
+    return words
 
 
 def _near(occurrences: _Occurrences, windows: list[tuple[int, int]]) -> _Occurrences:
