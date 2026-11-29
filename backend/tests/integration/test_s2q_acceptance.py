@@ -352,7 +352,10 @@ class Stack:
 
 @pytest.fixture
 async def stack(
-    migrated_database: Settings, tmp_path: Path, amqp: AbstractRobustConnection
+    migrated_database: Settings,
+    tmp_path: Path,
+    amqp: AbstractRobustConnection,
+    admin_headers: dict[str, str],
 ) -> AsyncIterator[Stack]:
     settings = migrated_database.model_copy(
         update={"data_dir": tmp_path, "examples_dir": EXAMPLES_DIR, "llm_provider": "fake"}
@@ -363,7 +366,9 @@ async def stack(
     broker.start()
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", headers=admin_headers
+        ) as client:
             current = Stack(settings, create_session_factory(engine), client, broker, amqp)
             try:
                 yield current
@@ -390,8 +395,9 @@ async def running(stack: Stack) -> Stack:
     ids=lambda e: str(e["path"]),
 )
 async def test_example_uploads_end_to_end(running: Stack, entry: dict[str, Any]) -> None:
-    """The committed examples: KSeF XML is approved, PDFs and photos need a person (stage 2
-    cannot ground their fields in the text), nothing fails."""
+    """The committed examples: KSeF XML is approved, so are the PDFs (every value is in
+    their text layer); a photo is approved unless Tesseract misread a value, which is
+    then `uncertain` and goes to a person. Nothing fails."""
     expected = entry["expected"]
     document_id = await running.accept(Path(entry["path"]).name, _example(entry["path"]))
     document = await running.wait(document_id)
@@ -406,23 +412,23 @@ async def test_example_uploads_end_to_end(running: Stack, entry: dict[str, Any])
     assert [(stage, outcome) for stage, outcome, _ in runs] == [
         (stage, StageOutcome.OK) for stage in PIPELINE_STAGES
     ]
-    if entry["form"] == "ksef_xml":
+    failed = [row for row in await running.findings(document_id, Stage.VALIDATE) if not row.passed]
+    if entry["form"] in ("ksef_xml", "pdf"):
         assert document.status is DocumentStatus.APPROVED
-        assert document.content_kind is ContentKind.XML
-        assert document.final == document.extracted
-        validate = await running.findings(document_id, Stage.VALIDATE)
-        assert all(row.passed for row in validate)
-    else:
-        assert document.status is DocumentStatus.NEEDS_REVIEW
-        assert document.final is None
-        failed = [
-            row for row in await running.findings(document_id, Stage.VALIDATE) if not row.passed
-        ]
-        assert failed
-        assert {row.field_state for row in failed} == {FieldState.UNCERTAIN}
         assert document.content_kind is (
-            ContentKind.IMAGE if entry["form"] == "image" else ContentKind.TEXT
+            ContentKind.XML if entry["form"] == "ksef_xml" else ContentKind.TEXT
         )
+        assert document.final == document.extracted
+        assert failed == []
+    else:
+        assert document.content_kind is ContentKind.IMAGE
+        assert document.source_text is not None and expected["number"] in document.source_text
+        assert {row.field_state for row in failed} <= {FieldState.UNCERTAIN}
+        if failed:
+            assert document.status is DocumentStatus.NEEDS_REVIEW
+            assert document.final is None
+        else:
+            assert document.status is DocumentStatus.APPROVED
 
 
 @pytest.mark.parametrize(
@@ -582,7 +588,8 @@ async def test_pdf_naming_exactly_one_manifest_number_gets_that_answer(running: 
     document = await running.wait(document_id)
     assert document.doc_type is DocType.INVOICE
     assert document.extracted is not None and document.extracted["number"] == number
-    assert document.status is DocumentStatus.NEEDS_REVIEW  # PDF fields are uncertain
+    # Only the number is in this PDF's text: the other values are uncertain.
+    assert document.status is DocumentStatus.NEEDS_REVIEW
 
 
 async def test_pdf_naming_two_manifest_numbers_is_ambiguous_and_unknown(running: Stack) -> None:
@@ -980,8 +987,13 @@ async def test_two_relays_and_the_pipeline_process_each_message_once(stack: Stac
 
 
 async def test_reclassification_clears_later_findings_and_data(running: Stack) -> None:
+    # A PDF naming a manifest number but printing nothing else: the fake model extracts
+    # the record, whose values are not in the text, so it waits in NEEDS_REVIEW (the
+    # committed example PDF itself is approved since grounding).
     entry = next(e for e in _manifest() if e["path"] == "invoice/pdf/0000.pdf")
-    document_id = await running.accept("p.pdf", _example(entry["path"]))
+    number = entry["expected"]["number"]
+    data = minimal_pdf([f"Faktura nr {number}", "tekst bez pozostalych danych", "x" * 40])
+    document_id = await running.accept("p.pdf", data)
     document = await running.wait(document_id)
     assert document.status is DocumentStatus.NEEDS_REVIEW
     assert document.extracted is not None

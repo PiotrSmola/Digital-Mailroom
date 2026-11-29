@@ -43,11 +43,15 @@ def upload_settings(migrated_database: Settings, tmp_path: Path) -> Settings:
 
 
 @pytest.fixture
-async def http(upload_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+async def http(
+    upload_settings: Settings, admin_headers: dict[str, str]
+) -> AsyncIterator[httpx.AsyncClient]:
     application: FastAPI = create_app(upload_settings)
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", headers=admin_headers
+        ) as client:
             yield client
 
 
@@ -200,7 +204,10 @@ async def test_oversize_body_is_refused_without_reading_it_all(
         content=_multipart_stream(boundary, "big.pdf", counter.pieces()),
         headers={"content-type": f"multipart/form-data; boundary={boundary}"},
     )
-    assert (response.status_code, response.json()) == (413, {"code": "file_too_large"})
+    assert (response.status_code, response.json()) == (
+        413,
+        {"code": "file_too_large", "details": {"maxBytes": LIMIT}},
+    )
     # The limit is 4 KiB: reading stops within a couple of chunks, not at 200 MB.
     assert counter.pulled <= LIMIT + MULTIPART_OVERHEAD_BYTES + 2 * counter.chunk, counter.pulled
     assert await _documents(upload_settings) == []

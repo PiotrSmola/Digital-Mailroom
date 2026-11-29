@@ -3,6 +3,9 @@ have we seen it before.
 
 - `buyer_organization`: the buyer's NIP is the organisation's (`ORGANIZATION_NIP`); an
   invoice for somebody else does not belong in our books;
+- `seller_not_buyer`: the seller's NIP is neither the buyer's nor the organisation's; a
+  reading that put the buyer's NIP (printed in the same document) in the seller's place
+  would otherwise pass every checksum;
 - `issue_date`: the issue date is not after the reference date (the intake date in
   Europe/Warsaw; rules never read the clock, tests and the evaluation pass a fixed date);
 - `duplicate`: no other (not rejected) invoice has the same seller NIP and number. The
@@ -29,12 +32,15 @@ class InvoiceRule(StrEnum):
     """Codes of the invoice rules (stable: stored in rule results)."""
 
     BUYER_ORGANIZATION = "buyer_organization"
+    SELLER_NOT_BUYER = "seller_not_buyer"
     ISSUE_DATE = "issue_date"
     DUPLICATE = "duplicate"
 
 
 class InvoiceRuleKind(StrEnum):
     NOT_ORGANIZATION = "not_organization"
+    SAME_AS_BUYER = "same_as_buyer"
+    ORGANIZATION_SELLER = "organization_seller"
     AFTER_REFERENCE_DATE = "after_reference_date"
     ALREADY_RECEIVED = "already_received"
 
@@ -66,6 +72,20 @@ def buyer_problems(
             {"nip": nip, "expected": organization_nip},
         )
     ]
+
+
+def seller_problems(
+    invoice: Invoice, *, organization_nip: str = ORGANIZATION_NIP
+) -> list[InvoiceProblem]:
+    nip = normalize_nip(invoice.seller.nip)
+    if nip == normalize_nip(invoice.buyer.nip):
+        kind, message = InvoiceRuleKind.SAME_AS_BUYER, f"seller NIP {nip} is the buyer's NIP"
+    elif nip == normalize_nip(organization_nip):
+        kind = InvoiceRuleKind.ORGANIZATION_SELLER
+        message = f"seller NIP {nip} is the organisation's NIP"
+    else:
+        return []
+    return [InvoiceProblem(InvoiceRule.SELLER_NOT_BUYER, kind, "seller.nip", message, {"nip": nip})]
 
 
 def issue_date_problems(invoice: Invoice, *, reference_date: date) -> list[InvoiceProblem]:
@@ -117,6 +137,7 @@ def invoice_rule_problems(
     """Every invoice-rule problem, in `InvoiceRule` order (empty when all rules pass)."""
     return [
         *buyer_problems(invoice, organization_nip=organization_nip),
+        *seller_problems(invoice, organization_nip=organization_nip),
         *issue_date_problems(invoice, reference_date=reference_date),
         *duplicate_problems(invoice, duplicates=duplicates),
     ]

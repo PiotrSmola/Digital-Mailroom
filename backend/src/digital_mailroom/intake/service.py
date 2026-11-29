@@ -50,7 +50,8 @@ from digital_mailroom.intake.filetypes import (
     display_filename,
 )
 from digital_mailroom.log import get_logger
-from digital_mailroom.messaging.messages import DocumentEvent, DocumentEventType, StageMessage
+from digital_mailroom.messaging.events import document_created
+from digital_mailroom.messaging.messages import StageMessage
 from digital_mailroom.messaging.outbox import enqueue_event, enqueue_stage
 from digital_mailroom.pipeline.contracts import (
     DOCUMENTS_DIR,
@@ -185,13 +186,16 @@ async def ingest(
     content_type: str | None,
     now: datetime,
     max_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
+    uploaded_by: uuid.UUID | None = None,
 ) -> IngestResult:
     """Receive one file and start the pipeline for it (see the module docstring).
 
     `filename` and `content_type` are what the client sent: the name is stored for
     display only (sanitised, never used as a path), the declared type only helps where
     the content is ambiguous. `now` (time-zone aware) sets `reference_date` and the
-    event time.
+    event time. `uploaded_by` is the signed-in user of an API upload (None for the
+    seed); it is stored on the new document and in its `document.created` event (a
+    duplicate keeps the original uploader).
 
     Owns the transaction: `session` must have none in progress; `ingest` commits on
     success and rolls back otherwise. Raises an `IntakeError` subclass for a refused
@@ -216,6 +220,7 @@ async def ingest(
             original_filename=display_filename(filename, file_type),
             reference_date=reference_date,
             now=now,
+            uploaded_by=uploaded_by,
         )
     finally:
         with contextlib.suppress(OSError):
@@ -231,6 +236,7 @@ async def _store(
     original_filename: str,
     reference_date: date,
     now: datetime,
+    uploaded_by: uuid.UUID | None,
 ) -> IngestResult:
     stored_path = stored_path_for(received.sha256, file_type.extension)
     target = resolve_stored_path(data_dir, stored_path)
@@ -249,6 +255,7 @@ async def _store(
                 status=DocumentStatus.RECEIVED,
                 reference_date=reference_date,
                 version=INITIAL_VERSION,
+                uploaded_by=uploaded_by,
             )
             .on_conflict_do_nothing(index_elements=[Document.sha256])
             .returning(Document.id)
@@ -284,13 +291,7 @@ async def _store(
         )
         await enqueue_event(
             session,
-            DocumentEvent(
-                type=DocumentEventType.CREATED,
-                document_id=document_id,
-                status=DocumentStatus.RECEIVED,
-                department=None,
-                at=now,
-            ),
+            document_created(document_id, version=INITIAL_VERSION, uploaded_by=uploaded_by, at=now),
         )
         # Last step before the commit, while this transaction holds the row: no other
         # intake of these bytes can get past its INSERT until we commit or roll back, so

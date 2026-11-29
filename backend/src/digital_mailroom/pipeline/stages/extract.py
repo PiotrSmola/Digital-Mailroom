@@ -5,9 +5,13 @@ Strategy by (type, content kind):
 - invoice, KSeF XML -> `KsefXmlExtractor`: deterministic, no model. A variant `Invoice`
   cannot hold goes to a person with `unsupported_variant` (kind = the reason), a
   schema-invalid document with `ksef_schema_invalid`;
-- invoice, anything else -> the language model (`fake` in stage 2), its answer validated
-  as `Invoice`; a file the fake provider does not know -> `fake_provider_unknown_file`,
-  data `Invoice` refuses -> `invalid_extraction`;
+- invoice, anything else -> the language model (`LLM_PROVIDER`), its answer validated as
+  `Invoice`. The provider already sent invalid answers back for correction
+  (`llm.openai_compatible`); what is still wrong goes to a person: data `Invoice`
+  refuses -> `invalid_extraction` (kind `model`, the messages in the params), an answer
+  that is not JSON at all -> `invalid_model_answer`, a file the fake provider does not
+  know -> `fake_provider_unknown_file`. Provider failures map as in the classify stage
+  (`classify.ask_model`);
 - trainee request, customer e-mail (any content kind but XML) -> the language model,
   its answer validated as the type's model from `domain.registry` (`TraineeRequest`,
   `CustomerEmail`), with the same review codes as an invoice;
@@ -33,7 +37,6 @@ from digital_mailroom.extraction.ksef import (
     Unmappable,
     Unsupported,
 )
-from digital_mailroom.llm.provider import ProviderNotConfigured, ProviderUnavailable
 from digital_mailroom.pipeline.contracts import (
     FAKE_PROVIDER_UNKNOWN_FILE,
     NO_EXTRACTOR_FOR_TYPE,
@@ -47,14 +50,12 @@ from digital_mailroom.pipeline.contracts import (
     StageContext,
     StageResult,
 )
-from digital_mailroom.pipeline.stages.classify import ProviderFactory, model_input
+from digital_mailroom.pipeline.stages.classify import ProviderFactory, ask_model
 from digital_mailroom.pipeline.stages.codes import (
     CORRUPT_FILE,
     FILE_NOT_FOUND,
     INVALID_EXTRACTION,
     KSEF_SCHEMA_INVALID,
-    LLM_PROVIDER_NOT_CONFIGURED,
-    LLM_PROVIDER_UNAVAILABLE,
 )
 
 # `Finding.kind` of `invalid_extraction`: where the refused data came from.
@@ -156,19 +157,18 @@ class ExtractStage:
         doc_type: DocType,
         model: type[pydantic.BaseModel],
     ) -> StageResult:
-        try:
-            provider = self._provider()
-        except ProviderNotConfigured as error:
-            return Fail(LLM_PROVIDER_NOT_CONFIGURED, str(error))
-        try:
-            answer = await provider.extract(doc_type, model_input(ctx, document))
-        except ProviderNotConfigured as error:
-            return Fail(LLM_PROVIDER_NOT_CONFIGURED, str(error), model=provider.name)
-        except ProviderUnavailable as error:
-            return Retry(LLM_PROVIDER_UNAVAILABLE, str(error), model=provider.name)
+        answer = await ask_model(
+            ctx,
+            document,
+            self._provider,
+            lambda provider, given: provider.extract(doc_type, given),
+        )
+        if isinstance(answer, Retry | Fail):
+            return answer
         if answer.data is None:
             code = answer.review_code or FAKE_PROVIDER_UNKNOWN_FILE
-            return review(Finding(code=code, passed=False), answer.model)
+            params = problems_params(answer.problems) if answer.problems else {}
+            return review(Finding(code=code, passed=False, params=params), answer.model)
         try:
             record = model.model_validate(answer.data)
         except pydantic.ValidationError as error:

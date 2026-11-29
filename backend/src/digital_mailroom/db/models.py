@@ -23,12 +23,14 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    literal_column,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.sql.elements import ColumnElement
 
-from digital_mailroom.domain.document import ContentKind, DocType, FieldState
+from digital_mailroom.domain.document import ContentKind, DocType, FieldState, FindingTarget
 from digital_mailroom.domain.status import DocumentStatus, Stage, StageOutcome
 
 # Deterministic constraint names, so Alembic migrations stay reproducible.
@@ -121,6 +123,27 @@ SHA256_HEX_LENGTH = 64
 CODE_LENGTH = 64  # error, rule and review codes (snake_case English)
 
 
+# The data a document's invoice rules look at: as approved, else as extracted.
+_INVOICE_DATA = "coalesce(final, extracted)"
+# Indexes on expressions: Alembic cannot compare them with the database, so
+# `alembic/env.py` leaves them out of autogenerate; the migrations create them by hand.
+EXPRESSION_INDEXES: frozenset[str] = frozenset({"ix_documents_invoice_duplicate_key"})
+
+
+def invoice_seller_nip() -> ColumnElement[str]:
+    """`coalesce(final, extracted) -> 'seller' ->> 'nip'`, as the duplicate index has it.
+
+    Literal keys (not bound parameters), so every plan of the query, generic ones
+    included, can use `ix_documents_invoice_duplicate_key`.
+    """
+    return literal_column(f"({_INVOICE_DATA} -> 'seller' ->> 'nip')", String)
+
+
+def invoice_number() -> ColumnElement[str]:
+    """`coalesce(final, extracted) ->> 'number'`, as the duplicate index has it."""
+    return literal_column(f"({_INVOICE_DATA} ->> 'number')", String)
+
+
 class Document(Base):
     """One received file and everything the pipeline learned about it.
 
@@ -134,6 +157,7 @@ class Document(Base):
     __table_args__ = (
         CheckConstraint("size_bytes >= 0", name="size_not_negative"),
         CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("page_count >= 0", name="page_count_not_negative"),
         CheckConstraint(
             "(status = 'FAILED') = (failed_stage IS NOT NULL)",
             name="failed_stage_iff_failed",
@@ -141,7 +165,22 @@ class Document(Base):
         # Panel lists: by status or department, newest first.
         Index("ix_documents_status_created_at", "status", "created_at"),
         Index("ix_documents_department_created_at", "department", "created_at"),
+        # A reviewer's inbox: their department, filtered by status, newest first.
+        Index("ix_documents_department_status_created_at", "department", "status", "created_at"),
         Index("ix_documents_created_at", "created_at"),
+        # A reviewer's own uploads that have no department yet (`api/scope.py`).
+        Index(
+            "ix_documents_uploaded_by_no_department",
+            "uploaded_by",
+            postgresql_where=text("department IS NULL"),
+        ),
+        # The `duplicate` rule's lookup (`pipeline/runner.py`, `invoice_duplicates`): the
+        # same expressions as `invoice_seller_nip()` and `invoice_number()`.
+        Index(
+            "ix_documents_invoice_duplicate_key",
+            text(f"({_INVOICE_DATA} -> 'seller' ->> 'nip')"),
+            text(f"({_INVOICE_DATA} ->> 'number')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -181,6 +220,15 @@ class Document(Base):
     final: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # The "today" of every rule: the intake date (fixed in tests and the evaluation).
     reference_date: Mapped[date] = mapped_column(Date)
+
+    # Who uploaded the file through the API; NULL for the seed and older rows. A reviewer
+    # sees their own uploads while they have no department yet (`api/scope.py`).
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # Number of page previews (`/api/documents/{id}/pages/{n}.png`) for PDFs and images,
+    # set by the text stage; NULL until then and for XML and e-mails.
+    page_count: Mapped[int | None] = mapped_column(Integer)
 
     reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
@@ -232,14 +280,25 @@ class ValidationResult(Base):
     `fake_provider_unknown_file`), `kind` the case of that code (e.g. a `ProblemKind`),
     `field` a path into the extracted data (`lines[0].net_value`) or NULL for the whole
     document. The panel turns (code, kind, params) into a sentence in the user's language.
-    A stage that runs again replaces its own rows (`stage`).
+    A stage that runs again replaces its own rows (`stage`) of target `extracted`.
+
+    `target` says which data the row describes: `extracted` (the pipeline's findings) or
+    `final` (the validate-stage rules re-run on data a person approved with corrections;
+    paths then address `final`). The pipeline never touches `final` rows.
     """
 
     __tablename__ = "validation_results"
-    __table_args__ = (Index("ix_validation_results_document_id_stage", "document_id", "stage"),)
+    __table_args__ = (
+        Index("ix_validation_results_document_id_target_stage", "document_id", "target", "stage"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    target: Mapped[FindingTarget] = mapped_column(
+        _code_enum(FindingTarget, "target"),
+        default=FindingTarget.EXTRACTED,
+        server_default=FindingTarget.EXTRACTED.value,
+    )
     stage: Mapped[Stage] = mapped_column(_code_enum(Stage, "stage"))
     code: Mapped[str] = mapped_column(String(CODE_LENGTH))
     kind: Mapped[str | None] = mapped_column(String(CODE_LENGTH))
@@ -335,3 +394,24 @@ class OutboxMessage(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class LoginFailure(Base):
+    """One failed sign-in attempt, for the rate limit of `api/ratelimit.py`.
+
+    Rows older than the limit's window are useless and are deleted as new failures come
+    in. `email` is the normalised address that was tried (it need not exist), `address`
+    the client IP the API saw.
+    """
+
+    __tablename__ = "login_failures"
+    __table_args__ = (
+        Index("ix_login_failures_email_attempted_at", "email", "attempted_at"),
+        Index("ix_login_failures_address_attempted_at", "address", "attempted_at"),
+        Index("ix_login_failures_attempted_at", "attempted_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    email: Mapped[str] = mapped_column(String(320))
+    address: Mapped[str] = mapped_column(String(64))
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -1,0 +1,28 @@
+# Production panel and API on a disposable network, with no host ports.
+# docker compose --env-file frontend/e2e/real.env -f compose.yaml -f compose.e2e.real.yaml run --build --rm e2e-real
+services:
+  rabbitmq:
+    ports: !reset []
+  api:
+    environment:
+      ALLOWED_ORIGINS: http://web:8080
+      COOKIE_SECURE: "false"
+  web:
+    ports: !reset []
+  e2e-real:
+    build:
+      context: ./frontend
+      target: e2e
+    init: true
+    environment:
+      E2E_BASE_URL: http://web:8080
+      E2E_DEMO_PASSWORD: ${DEMO_USER_PASSWORD:?Set a disposable demo password}
+    depends_on:
+      web:
+        condition: service_healthy
+      worker-io:
+        condition: service_healthy
+      worker-llm:
+        condition: service_healthy
+      relay:
+        condition: service_healthy

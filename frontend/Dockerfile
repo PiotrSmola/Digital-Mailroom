@@ -2,7 +2,9 @@
 #
 # Targets:
 #   runtime  nginx (unprivileged) serving the built panel and proxying the API (default)
-#   dev      Vite dev server; used by compose.dev.yaml and compose.test.yaml
+#   dev      Vite dev server; used by compose.dev.yaml, compose.mock.yaml, compose.test.yaml
+#   e2e      Playwright with its browsers; runs the end-to-end tests against the panel on
+#            mocks, started inside the same container (compose.test.yaml, profile e2e)
 #
 # Layout inside the image:
 #   /workspace/node_modules   dependencies (a named volume in dev mode)
@@ -12,6 +14,8 @@
 
 ARG NODE_IMAGE=node:26.13-alpine
 ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:1.30-alpine
+# Must match the exact @playwright/test version in package.json (tooling.test.ts checks).
+ARG PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v1.65.1-noble
 
 # ---------------------------------------------------------------------------- deps
 FROM ${NODE_IMAGE} AS deps
@@ -36,6 +40,26 @@ COPY --chown=node:node . .
 EXPOSE 8080
 ENTRYPOINT ["dev-entrypoint"]
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080", "--strictPort"]
+
+# ----------------------------------------------------------------------------- e2e
+# The browsers and their system libraries come from the image; the npm packages (the
+# same lockfile as everywhere) are installed for its own user. Source is copied in, the
+# API contract is mounted at /workspace/docs/api (the mocks read the fixtures).
+FROM ${PLAYWRIGHT_IMAGE} AS e2e
+# Real UI fonts for the screenshots (see docker/e2e-fonts.conf).
+USER root
+RUN apt-get update     && apt-get install -y --no-install-recommends fonts-noto-core     && rm -rf /var/lib/apt/lists/*
+COPY docker/e2e-fonts.conf /etc/fonts/local.conf
+RUN fc-cache -f
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false     NPM_CONFIG_FUND=false     NPM_CONFIG_AUDIT=false     VITE_DEPS_DIR=/workspace/node_modules     CI=1
+RUN mkdir -p /workspace/app /workspace/node_modules /workspace/out     && chown -R pwuser:pwuser /workspace
+USER pwuser
+WORKDIR /workspace
+COPY --chown=pwuser:pwuser package.json package-lock.json ./
+RUN --mount=type=cache,target=/home/pwuser/.npm,uid=1001,gid=1001     npm ci
+WORKDIR /workspace/app
+COPY --chown=pwuser:pwuser . .
+CMD ["npx", "playwright", "test"]
 
 # --------------------------------------------------------------------------- build
 # Only what the bundle is made of, so editing nginx.conf, tests tooling or the Docker

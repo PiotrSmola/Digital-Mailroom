@@ -214,7 +214,7 @@ def test_csv_encoding_separator_and_line_ends() -> None:
     assert not data.startswith(b"\xef\xbb\xbf")
     assert data.count(b"\r\n") == data.count(b"\n")
     assert data.split(b"\r\n", 1)[0].decode() == ",".join(COLUMNS)
-    assert "Biuro Serwis Sp. z o.o.".encode() in data
+    assert b"Biuro Serwis Sp. z o.o." in data
 
 
 def test_csv_has_one_row_per_invoice_in_receipt_order() -> None:
@@ -252,7 +252,7 @@ def test_csv_neutralises_formula_injection() -> None:
     rows = _csv_rows(render_csv(sample_invoices()))
     attack = dict(zip(COLUMNS, rows[1], strict=True))
     assert attack["document_id"] == str(DOC_B)
-    assert attack["seller_name"] == "'=HYPERLINK(\"http://evil.example\";\"Kliknij\")"
+    assert attack["seller_name"] == '\'=HYPERLINK("http://evil.example";"Kliknij")'
     assert attack["number"] == "'-KOR/1/2026"
     assert attack["total_net"] == "-12.00"
     assert attack["total_gross"] == "-12.96"
