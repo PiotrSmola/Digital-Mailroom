@@ -1,0 +1,166 @@
+/* Trainee request form: a plain office form, black on white, thin rules, grey labels. */
+
+h1 {
+  margin: 8mm 0 1mm;
+  font-size: 16pt;
+  font-weight: bold;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 1pt;
+}
+
+.lead {
+  margin: 0 0 6mm;
+  font-size: 8pt;
+  color: #555;
+  text-align: center;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th {
+  font-weight: normal;
+  text-align: left;
+}
+
+/* ---- header: the office on the left, the form number on the right */
+
+.form-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 10mm;
+  align-items: start;
+  padding-bottom: 3mm;
+  border-bottom: 1pt solid #1c1c1c;
+}
+
+.org {
+  font-size: 8.5pt;
+  line-height: 1.4;
+}
+
+.org-name {
+  font-size: 10pt;
+  font-weight: bold;
+}
+
+.form-meta th {
+  padding: 0.8mm 2.5mm 0.8mm 0;
+  color: #555;
+  text-align: right;
+}
+
+.form-meta td {
+  min-width: 34mm;
+  padding: 0.8mm 1.5mm;
+  border: 0.5pt solid #9a9a9a;
+}
+
+.form-meta td.blank {
+  height: 4.5mm;
+}
+
+/* ---- boxes */
+
+.box {
+  margin-bottom: 5mm;
+  border: 0.6pt solid #6a6a6a;
+}
+
+.box-title {
+  padding: 1.2mm 2mm;
+  background: #ececec;
+  border-bottom: 0.6pt solid #6a6a6a;
+  font-size: 8.5pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.4pt;
+}
+
+.hint {
+  font-weight: normal;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #555;
+}
+
+.fields {
+  width: 100%;
+}
+
+.fields th {
+  width: 36mm;
+  padding: 2mm 2mm;
+  color: #555;
+  vertical-align: top;
+}
+
+.fields td.value {
+  padding: 2mm 2mm;
+  border-bottom: 0.5pt dotted #8a8a8a;
+  font-size: 10pt;
+}
+
+.kinds {
+  margin: 0;
+  padding: 2mm 3mm;
+  list-style: none;
+}
+
+.kinds li {
+  padding: 0.9mm 0;
+}
+
+.check {
+  font-family: "DejaVu Sans";
+  font-size: 11pt;
+  margin-right: 1.5mm;
+}
+
+.justification {
+  min-height: 34mm;
+  padding: 2.5mm 3mm;
+  font-size: 10pt;
+  line-height: 1.55;
+}
+
+/* ---- place, date, signature */
+
+.sign {
+  display: grid;
+  grid-template-columns: 1fr 70mm;
+  column-gap: 20mm;
+  align-items: end;
+  margin: 10mm 4mm 0;
+}
+
+.place-date {
+  font-size: 10pt;
+}
+
+.signature {
+  padding-top: 1.2mm;
+  border-top: 0.5pt dotted #555;
+  font-size: 7pt;
+  color: #666;
+  text-align: center;
+}
+
+/* ---- office use */
+
+.office {
+  margin-top: 12mm;
+  border: 0.5pt dashed #8a8a8a;
+}
+
+.office .box-title {
+  background: none;
+  border-bottom: 0.5pt dashed #8a8a8a;
+  color: #666;
+}
+
+.office-lines {
+  height: 18mm;
+}

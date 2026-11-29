@@ -48,8 +48,14 @@ NS = {"fa": "http://crd.gov.pl/wzor/2025/06/25/13775/"}
 
 
 @pytest.fixture(scope="module")
-def entries() -> list[ManifestEntry]:
+def all_entries() -> list[ManifestEntry]:
     return read_manifest(EXAMPLES / MANIFEST_NAME)
+
+
+@pytest.fixture(scope="module")
+def entries(all_entries: list[ManifestEntry]) -> list[ManifestEntry]:
+    """The invoice examples (trainee requests and e-mails: test_s6_types_generator.py)."""
+    return [entry for entry in all_entries if entry.doc_type.value == "invoice"]
 
 
 # ------------------------------------------------------------------ manifest
@@ -83,12 +89,12 @@ def test_expected_records_round_trip_and_are_consistent(entries: list[ManifestEn
 
 
 def test_sha256_values_match_the_files_and_no_file_is_unlisted(
-    entries: list[ManifestEntry],
+    all_entries: list[ManifestEntry],
 ) -> None:
-    for entry in entries:
+    for entry in all_entries:
         assert hashlib.sha256((EXAMPLES / entry.path).read_bytes()).hexdigest() == entry.sha256
     on_disk = {p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob("*") if p.is_file()}
-    assert on_disk == {e.path for e in entries} | {MANIFEST_NAME}
+    assert on_disk == {e.path for e in all_entries} | {MANIFEST_NAME}
 
 
 def test_each_file_agrees_with_its_expected_record(entries: list[ManifestEntry]) -> None:
@@ -155,13 +161,13 @@ def regenerated(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def test_examples_preset_reproduces_the_committed_xml_and_metadata(
-    regenerated: Path, entries: list[ManifestEntry]
+    regenerated: Path, all_entries: list[ManifestEntry]
 ) -> None:
     again = read_manifest(regenerated / MANIFEST_NAME)
-    assert [e.path for e in again] == [e.path for e in entries]
-    for new, old in zip(again, entries, strict=True):
+    assert [e.path for e in again] == [e.path for e in all_entries]
+    for new, old in zip(again, all_entries, strict=True):
         assert new.model_dump(exclude={"sha256"}) == old.model_dump(exclude={"sha256"})
-        if old.form is DocForm.KSEF_XML:
+        if old.form in (DocForm.KSEF_XML, DocForm.EML):
             assert (regenerated / new.path).read_bytes() == (EXAMPLES / old.path).read_bytes()
             assert new.sha256 == old.sha256
 
@@ -184,6 +190,7 @@ def test_gitattributes_text_rules_cover_the_xml_and_jsonl() -> None:
     ]
     assert ["examples/**/*.xml", "-text"] in lines
     assert ["examples/**/*.jsonl", "-text"] in lines
+    assert ["examples/**/*.eml", "-text"] in lines
 
 
 def test_editorconfig_turns_the_repository_rules_off_for_the_examples() -> None:
@@ -208,6 +215,7 @@ def test_git_check_attr_shows_text_unset_for_xml_and_jsonl() -> None:
     paths = [
         *(f"datasets/examples/invoice/ksef_xml/000{i}.xml" for i in range(3)),
         "datasets/examples/manifest.jsonl",
+        "datasets/examples/customer_email/eml/0000.eml",
         "datasets/examples/invoice/pdf/0000.pdf",
         "datasets/examples/invoice/image/0000-scan.jpg",
     ]

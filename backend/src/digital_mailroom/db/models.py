@@ -254,6 +254,61 @@ class ValidationResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ExportStatus(enum.StrEnum):
+    """Where the delivery of one document to the accounting system is (`exports.status`)."""
+
+    PENDING = "pending"  # queued for the `export` stage, not attempted yet
+    RETRYING = "retrying"  # the last attempt failed in a way worth retrying
+    DELIVERED = "delivered"  # the receiver accepted it (the document is EXPORTED)
+    FAILED = "failed"  # refused for good, or retries exhausted (the document is FAILED)
+
+
+class Export(Base):
+    """The webhook delivery of one document to the accounting system, and its attempts.
+
+    One row per document, created when the document is queued for `export` (`pending`)
+    and updated in the stage runner's transaction after every attempt. `delivery_id` is
+    the `X-Mailroom-Delivery` header: the same for every attempt (scheduled retries and a
+    manual "retry" alike), so the receiver can tell a repeat from a new invoice.
+    """
+
+    __tablename__ = "exports"
+    __table_args__ = (
+        CheckConstraint("attempts >= 0", name="attempts_not_negative"),
+        CheckConstraint(
+            "http_status IS NULL OR http_status BETWEEN 100 AND 599", name="http_status_range"
+        ),
+        CheckConstraint(
+            "(status = 'delivered') = (delivered_at IS NOT NULL)",
+            name="delivered_at_iff_delivered",
+        ),
+        Index("ix_exports_status_updated_at", "status", "updated_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), unique=True
+    )
+    delivery_id: Mapped[uuid.UUID] = mapped_column(unique=True)
+    status: Mapped[ExportStatus] = mapped_column(
+        _code_enum(ExportStatus, "status"),
+        default=ExportStatus.PENDING,
+        server_default=ExportStatus.PENDING.value,
+    )
+    # HTTP status of the last answer; NULL before the first attempt and when the last
+    # attempt got no answer (timeout, connection refused).
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    last_error_code: Mapped[str | None] = mapped_column(String(CODE_LENGTH))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class OutboxMessage(Base):
     """A message to publish, written in the same transaction as the change it announces.
 

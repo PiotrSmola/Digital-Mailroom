@@ -1,8 +1,12 @@
 """Load demo data. Idempotent: running it again changes nothing that is already correct.
 
 Usage:
-    python -m digital_mailroom.tools.seed           # upsert demo users, upload examples
+    python -m digital_mailroom.tools.seed           # demo users and trainees, upload examples
     python -m digital_mailroom.tools.seed --list    # print demo logins, no database access
+
+The demo trainees (`tools/synth/trainees.py`: about 30 fictional trainees and their
+courses, written out, so every run gives the same rows) go into the `trainees` table
+before the examples, so the trainee requests among them are checked against them.
 
 The example documents (`settings.examples_dir / "manifest.jsonl"`, the committed
 `datasets/examples` mounted read-only at /datasets/examples) go through the same intake
@@ -27,10 +31,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from digital_mailroom.config import Settings, get_settings
 from digital_mailroom.db.models import Department, User, UserRole
 from digital_mailroom.db.session import create_engine, create_session_factory, session_scope
+from digital_mailroom.db.trainees import Trainee
 from digital_mailroom.domain.organization import ORGANIZATION_EMAIL_DOMAIN
 from digital_mailroom.intake import IntakeError, ingest
 from digital_mailroom.log import configure_logging, get_logger
 from digital_mailroom.tools.synth.manifest import MANIFEST_NAME, ManifestEntry, read_manifest
+from digital_mailroom.tools.synth.trainees import ROSTER_ROWS, RosterRow
 
 MIN_DEMO_PASSWORD_LENGTH = 12
 
@@ -108,6 +114,54 @@ async def seed_users(
             existing.password_hash = new_hash
             changed = True
 
+        if changed:
+            summary.updated += 1
+        else:
+            summary.unchanged += 1
+    return summary
+
+
+async def seed_trainees(
+    session: AsyncSession, rows: tuple[RosterRow, ...] = ROSTER_ROWS
+) -> SeedSummary:
+    """Insert missing roster rows and bring changed ones back to the roster.
+
+    A row is one enrolment, keyed by (trainee number, course code). Rows that are not in
+    the roster are left alone: they may be real data.
+    """
+    summary = SeedSummary()
+    existing = {
+        (row.trainee_number, row.course_code): row
+        for row in await session.scalars(
+            select(Trainee).where(
+                Trainee.trainee_number.in_(sorted({row.trainee_number for row in rows}))
+            )
+        )
+    }
+    for row in rows:
+        current = existing.get((row.trainee_number, row.course_code))
+        if current is None:
+            statement = (
+                insert(Trainee)
+                .values(
+                    trainee_number=row.trainee_number,
+                    full_name=row.full_name,
+                    email=row.email,
+                    course_code=row.course_code,
+                    course_name=row.course_name,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[Trainee.trainee_number, Trainee.course_code]
+                )
+            )
+            await session.execute(statement)
+            summary.created += 1
+            continue
+        changed = False
+        for name in ("full_name", "email", "course_name"):
+            if getattr(current, name) != getattr(row, name):
+                setattr(current, name, getattr(row, name))
+                changed = True
         if changed:
             summary.updated += 1
         else:
@@ -212,6 +266,14 @@ async def run(settings: Settings) -> SeedSummary:
             created=summary.created,
             updated=summary.updated,
             unchanged=summary.unchanged,
+        )
+        async with session_scope(factory) as session:
+            trainees = await seed_trainees(session)
+        logger.info(
+            "seed_trainees_done",
+            created=trainees.created,
+            updated=trainees.updated,
+            unchanged=trainees.unchanged,
         )
         examples = await seed_examples(
             factory,

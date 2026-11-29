@@ -30,12 +30,13 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Final, Protocol
+from typing import Any, Final, Protocol, runtime_checkable
 from zoneinfo import ZoneInfo
 
 from digital_mailroom.config import Settings
 from digital_mailroom.db.models import CODE_LENGTH, Department, Document
 from digital_mailroom.domain.document import ContentKind, DocType, FieldState
+from digital_mailroom.domain.rules.trainee_request import TraineeEnrolment
 from digital_mailroom.domain.status import DocumentStatus, Stage
 
 # ------------------------------------------------------------------------------- codes
@@ -224,6 +225,40 @@ class DocumentLookups(Protocol):
         """
         ...
 
+    async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
+        """The `trainees` rows of this trainee number (exact match), one per course."""
+        ...
+
+    async def course_known(self, *, course_code: str) -> bool:
+        """Whether any `trainees` row has this course code (exact match)."""
+        ...
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Approval:
+    approved_at: datetime
+    approved_by: str | None
+
+
+@runtime_checkable
+class ApprovalLookups(Protocol):
+    """The read-only query of the `export` stage; the runner's lookups implement it too.
+
+    Separate from `DocumentLookups`, so the lookup stubs of the other stages' tests need
+    not implement it; the export stage checks for it at run time.
+    """
+
+    async def approval(self, document_id: uuid.UUID) -> Approval:
+        """When and by whom the document was approved (the `export` stage sends it).
+
+        `approved_at`: when it was queued for export, i.e. the transaction that wrote
+        APPROVED (`exports.created_at`); for a row without one, the review time or the
+        last successful `validate` run, else the last change. `approved_by`: the
+        reviewer's e-mail, None for an automatic approval. Raises LookupError for a
+        document that does not exist.
+        """
+        ...
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class StageContext:
@@ -248,10 +283,20 @@ def _check_model(model: str | None) -> None:
             raise ValueError(f"model must be 1 to {MAX_MODEL_LENGTH} characters")
 
 
-def _check_error(error_code: str, message: str, model: str | None) -> None:
+def _check_http_status(http_status: int | None) -> None:
+    if http_status is not None and (
+        isinstance(http_status, bool)
+        or not isinstance(http_status, int)
+        or not 100 <= http_status <= 599
+    ):
+        raise ValueError(f"http_status must be an HTTP status code, got {http_status!r}")
+
+
+def _check_error(error_code: str, message: str, model: str | None, http_status: int | None) -> None:
     check_code(error_code, "error_code")
     check_text(message, "message")
     _check_model(model)
+    _check_http_status(http_status)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -335,6 +380,8 @@ class Advance:
     # with these; an empty tuple just clears them.
     findings: tuple[Finding, ...] = ()
     model: str | None = None  # the language model used, for `stage_runs.model`
+    # The answer of the HTTP call the stage made, if any (export: `exports.http_status`).
+    http_status: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, DocumentStatus):
@@ -344,6 +391,7 @@ class Advance:
         if not all(isinstance(finding, Finding) for finding in self.findings):
             raise ValueError("findings must be Finding objects")
         _check_model(self.model)
+        _check_http_status(self.http_status)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -353,9 +401,21 @@ class Retry:
     error_code: str
     message: str
     model: str | None = None
+    http_status: int | None = None  # the answer of the stage's HTTP call, if any
+    # Wait at least this many seconds before the next attempt (an HTTP `Retry-After`).
+    # The runner picks the first retry delay that is long enough, at most the longest
+    # one; the attempt still counts against the limit.
+    retry_after: float | None = None
 
     def __post_init__(self) -> None:
-        _check_error(self.error_code, self.message, self.model)
+        _check_error(self.error_code, self.message, self.model, self.http_status)
+        if self.retry_after is not None and (
+            isinstance(self.retry_after, bool)
+            or not isinstance(self.retry_after, int | float)
+            or not math.isfinite(self.retry_after)
+            or self.retry_after < 0
+        ):
+            raise ValueError(f"retry_after must be a number of seconds, got {self.retry_after!r}")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -365,9 +425,10 @@ class Fail:
     error_code: str
     message: str
     model: str | None = None
+    http_status: int | None = None  # the answer of the stage's HTTP call, if any
 
     def __post_init__(self) -> None:
-        _check_error(self.error_code, self.message, self.model)
+        _check_error(self.error_code, self.message, self.model, self.http_status)
 
 
 StageResult = Advance | Retry | Fail

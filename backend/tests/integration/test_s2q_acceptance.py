@@ -384,7 +384,11 @@ async def running(stack: Stack) -> Stack:
 # ------------------------------------------------------------- the plan's acceptance
 
 
-@pytest.mark.parametrize("entry", _manifest(), ids=lambda e: str(e["path"]))
+@pytest.mark.parametrize(
+    "entry",
+    [e for e in _manifest() if e["doc_type"] == "invoice"],
+    ids=lambda e: str(e["path"]),
+)
 async def test_example_uploads_end_to_end(running: Stack, entry: dict[str, Any]) -> None:
     """The committed examples: KSeF XML is approved, PDFs and photos need a person (stage 2
     cannot ground their fields in the text), nothing fails."""
@@ -593,7 +597,7 @@ async def test_pdf_naming_two_manifest_numbers_is_ambiguous_and_unknown(running:
     }
 
 
-async def test_eml_is_a_customer_email_without_extractor_review(running: Stack) -> None:
+async def test_eml_unknown_to_the_fake_provider_goes_to_a_person(running: Stack) -> None:
     eml = (
         b"From: Jan Kowalski <jan@klient.example>\r\nTo: biuro@wektra.example\r\n"
         b"Subject: Pytanie o fakture\r\nDate: Mon, 23 Nov 2026 10:00:00 +0100\r\n"
@@ -605,8 +609,9 @@ async def test_eml_is_a_customer_email_without_extractor_review(running: Stack) 
     assert document.doc_type is DocType.CUSTOMER_EMAIL
     assert document.department is Department.CUSTOMER_SERVICE
     assert document.status is DocumentStatus.NEEDS_REVIEW
+    # Extracted since stage 6; the fake provider does not know this message.
     assert {r.code for r in await running.findings(document_id) if not r.passed} == {
-        "no_extractor_for_type"
+        "fake_provider_unknown_file"
     }
     assert document.source_text is not None and "duplikat" in document.source_text
 
@@ -719,7 +724,11 @@ async def test_duplicate_and_stale_stage_messages_do_not_change_state(running: S
     assert done.status is DocumentStatus.APPROVED
 
     stage_rows = [row for row in await running.outbox() if row.exchange == PIPELINE_EXCHANGE]
-    assert [row.payload["stage"] for row in stage_rows] == [s.value for s in PIPELINE_STAGES]
+    # An approved invoice is also queued for `export` (stage 6), not consumed here.
+    assert [row.payload["stage"] for row in stage_rows] == [
+        *(s.value for s in PIPELINE_STAGES),
+        Stage.EXPORT.value,
+    ]
     findings_before = [
         (r.stage, r.code, r.field, r.passed) for r in await running.findings(document_id)
     ]
@@ -817,7 +826,8 @@ async def test_relay_killed_after_each_committed_success_loses_nothing(
         (DocumentStatus.TEXT_READY, Stage.CLASSIFY),
         (DocumentStatus.CLASSIFIED, Stage.EXTRACT),
         (DocumentStatus.EXTRACTED, Stage.VALIDATE),
-        (DocumentStatus.APPROVED, None),
+        # An approved invoice is queued for `export` (stage 6); no export consumer here.
+        (DocumentStatus.APPROVED, Stage.EXPORT),
     ]
     for status, next_stage in steps:
         await stack.relay_pass()  # a new relay process, killed right after its pass
@@ -1008,8 +1018,10 @@ async def test_reclassification_clears_later_findings_and_data(running: Stack) -
     assert document.extracted is None
     assert document.final is None
     rows = await running.findings(document_id)
+    # Trainee requests are extracted since stage 6: the fake provider knows this file as an
+    # invoice and has no trainee request answer for it.
     assert [(r.stage, r.code, r.passed) for r in rows] == [
-        (Stage.EXTRACT, "no_extractor_for_type", False)
+        (Stage.EXTRACT, "fake_provider_unknown_file", False)
     ]
 
 

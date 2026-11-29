@@ -160,6 +160,11 @@ async def test_repository_examples_are_all_accepted(
     documents = await _documents(factory)
     assert {document.sha256 for document in documents} == {entry.sha256 for entry in entries}
     by_form = {entry.sha256: entry.form.value for entry in entries}
-    expected_type = {"ksef_xml": "application/xml", "pdf": "application/pdf", "image": "image/jpeg"}
+    expected_type = {
+        "ksef_xml": "application/xml",
+        "pdf": "application/pdf",
+        "image": "image/jpeg",
+        "eml": "message/rfc822",
+    }
     for document in documents:
         assert document.content_type == expected_type[by_form[document.sha256]]
