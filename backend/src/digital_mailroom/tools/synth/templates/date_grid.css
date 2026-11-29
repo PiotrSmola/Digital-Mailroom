@@ -1,0 +1,24 @@
+.doc-head {
+  display: block;
+}
+
+.issue-details {
+  width: 100%;
+  margin-top: 3mm;
+  table-layout: fixed;
+}
+
+.issue-details th,
+.issue-details td {
+  padding: 0.8mm 2mm;
+  text-align: left;
+  border: 0.5pt solid #a5a5a5;
+}
+
+.issue-details th {
+  background: #ececec;
+}
+
+.issue-place {
+  margin-top: 1mm;
+}

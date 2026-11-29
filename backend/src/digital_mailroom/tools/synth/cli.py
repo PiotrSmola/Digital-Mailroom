@@ -15,7 +15,9 @@ values drawn for it (`pdf_to_image_with_params`).
 
 The output depends only on the arguments: records, numbers, image seeds, profiles and the
 dev/test split all derive from `(seed, record index)`; the image seed does not depend on
-the profile, so `phone` and `phone_hard` sets of one seed show the same scenes.
+the profile, so `phone` and `phone_hard` sets of one seed show the same scenes. With
+`--vary-invoice-layouts`, PDF and image records rotate through different layout pools
+for the two splits.
 
 Trainee requests (`--trainee-requests`) and customer e-mails (`--emails`) follow the
 invoices in the manifest. Each trainee request is one file, PDF and scanned image in turn
@@ -75,7 +77,12 @@ from digital_mailroom.tools.synth.records import (
     sibling_numbers,
     with_number,
 )
-from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf, render_trainee_request_pdf
+from digital_mailroom.tools.synth.render_pdf import (
+    DEV_PDF_LAYOUTS,
+    TEST_PDF_LAYOUTS,
+    render_invoice_pdf,
+    render_trainee_request_pdf,
+)
 from digital_mailroom.tools.synth.trainee_requests import (
     TraineeDefect,
     TraineeRequestDocument,
@@ -112,6 +119,10 @@ EXAMPLES_EMAIL_HTML: Final[tuple[bool, ...]] = (False, True, False)
 EXAMPLES_SEED: Final = 20261101
 PDF_LAYOUT: Final = "basic"
 XML_LAYOUT: Final = "fa3"
+_INVOICE_LAYOUTS: Final[dict[Split, tuple[str, ...]]] = {
+    Split.DEV: DEV_PDF_LAYOUTS,
+    Split.TEST: TEST_PDF_LAYOUTS,
+}
 DEV_SHARE_PERCENT: Final = 70
 # Default image profiles (the stage-1 data set), used in turn; `--image-profiles` picks
 # others, e.g. `phone_hard` for the stage-7 evaluation set.
@@ -209,6 +220,7 @@ class Options:
     emails: int = 0
     # Use the committed examples' defect plan (`EXAMPLES_*`) for the first records.
     example_plan: bool = False
+    vary_invoice_layouts: bool = False
 
     def __post_init__(self) -> None:
         check_image_profiles(self.image_profiles)
@@ -259,14 +271,20 @@ def file_path(
 
 
 def _render(
-    record: InvoiceRecord, form: DocForm, *, seed: int, index: int, profile: str | None
+    record: InvoiceRecord,
+    form: DocForm,
+    *,
+    seed: int,
+    index: int,
+    profile: str | None,
+    layout: str,
 ) -> tuple[bytes, DegradationParams | None]:
     """The file's bytes, plus the degradation values drawn for an image (else None)."""
     if form is DocForm.KSEF_XML:
         # Schema-valid by contract: the renderer validates its own output and raises
         # `ValueError` for an invoice FA(3) cannot express.
         return render_ksef_xml(record), None
-    pdf = render_invoice_pdf(record, PDF_LAYOUT)
+    pdf = render_invoice_pdf(record, layout)
     if form is DocForm.PDF:
         return pdf, None
     if profile is None:
@@ -304,9 +322,13 @@ def _invoices(options: Options) -> list[ManifestEntry]:
     except (ValueError, RuntimeError, OverflowError) as error:
         raise GenerationError(f"cannot generate the records: {error}") from error
     entries: list[ManifestEntry] = []
+    split_counts: Counter[Split] = Counter()
     for index, record in enumerate(records):
         numbers = sibling_numbers(record, len(_NUMBER_SLOT))
         split = split_for(options.seed, index)
+        pool = _INVOICE_LAYOUTS[split] if options.vary_invoice_layouts else (PDF_LAYOUT,)
+        layout = pool[split_counts[split] % len(pool)]
+        split_counts[split] += 1
         for form in forms:
             profile = profile_for(index, options.image_profiles) if form is DocForm.IMAGE else None
             relative = file_path(form, index, profile)
@@ -320,7 +342,12 @@ def _invoices(options: Options) -> list[ManifestEntry]:
                 ) from error
             try:
                 data, degradation = _render(
-                    file_record, form, seed=options.seed, index=index, profile=profile
+                    file_record,
+                    form,
+                    seed=options.seed,
+                    index=index,
+                    profile=profile,
+                    layout=layout,
                 )
             except (ValueError, OverflowError) as error:
                 raise GenerationError(
@@ -333,7 +360,7 @@ def _invoices(options: Options) -> list[ManifestEntry]:
                     data=data,
                     record=file_record,
                     form=form,
-                    layout=XML_LAYOUT if form is DocForm.KSEF_XML else PDF_LAYOUT,
+                    layout=XML_LAYOUT if form is DocForm.KSEF_XML else layout,
                     split=split,
                     seed=options.seed,
                     profile=profile,
@@ -581,6 +608,12 @@ def _parser() -> argparse.ArgumentParser:
         + ")",
     )
     parser.add_argument(
+        "--vary-invoice-layouts",
+        action="store_true",
+        help="rotate invoice PDF and image layouts by split, using "
+        f"{', '.join(DEV_PDF_LAYOUTS)} for dev and {', '.join(TEST_PDF_LAYOUTS)} for test",
+    )
+    parser.add_argument(
         "--reference-date",
         type=date.fromisoformat,
         default=REFERENCE_DATE,
@@ -608,6 +641,8 @@ def options_from_args(argv: Sequence[str] | None = None) -> Options:
     parser = _parser()
     args = parser.parse_args(argv)
     examples: bool = args.examples
+    if examples and args.vary_invoice_layouts:
+        parser.error("--vary-invoice-layouts cannot be used with --examples")
     default_seed = EXAMPLES_SEED if examples else DEFAULT_SEED
     default_count = EXAMPLES_COUNT if examples else DEFAULT_COUNT
     default_out = EXAMPLES_DIR if examples else GENERATED_DIR
@@ -630,6 +665,7 @@ def options_from_args(argv: Sequence[str] | None = None) -> Options:
         ),
         emails=args.emails if args.emails is not None else default_emails,
         example_plan=examples,
+        vary_invoice_layouts=args.vary_invoice_layouts,
     )
 
 
