@@ -2,6 +2,9 @@
 # See backend/src/digital_mailroom/tools/eval/README.md for the command.
 services:
   worker-io:
+    environment:
+      # Keep this evaluation project isolated from configured webhook destinations.
+      WEBHOOK_URL: http://127.0.0.1:9/
     volumes:
       - ./datasets/${EVAL_DATASET_DIR:-generated}:/datasets/examples:ro
 

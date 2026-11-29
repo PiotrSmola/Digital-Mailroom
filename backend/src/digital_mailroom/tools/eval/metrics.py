@@ -41,7 +41,10 @@ def _normalized(path: str, value: object) -> object:
             return Decimal(value)
         except InvalidOperation:
             return value
-    return " ".join(unicodedata.normalize("NFC", value).casefold().split())
+    normalized = " ".join(unicodedata.normalize("NFC", value).split())
+    return (
+        normalized if path in ("number", "course_code", "trainee_number") else normalized.casefold()
+    )
 
 
 def _same(path: str, expected: object, actual: object) -> bool:
@@ -62,12 +65,18 @@ class Observation:
 
     @property
     def fields(self) -> tuple[int, int]:
-        expected = dict(_leaves({k: v for k, v in self.manifest.expected.items() if k != "defects"}))
+        expected = dict(
+            _leaves({k: v for k, v in self.manifest.expected.items() if k != "defects"})
+        )
         actual = dict(_leaves(self.extracted)) if self.extracted is not None else {}
         if self.doc_type != self.manifest.doc_type.value:
             return 0, len(expected.keys() | actual.keys())
         return (
-            sum(_same(path, value, actual[path]) for path, value in expected.items() if path in actual),
+            sum(
+                _same(path, value, actual[path])
+                for path, value in expected.items()
+                if path in actual
+            ),
             len(expected.keys() | actual.keys()),
         )
 
