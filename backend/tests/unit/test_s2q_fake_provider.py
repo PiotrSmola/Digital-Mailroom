@@ -177,8 +177,12 @@ async def test_the_manifest_is_read_once_and_cached(tmp_path: Path) -> None:
 @pytest.mark.skipif(not EXAMPLES_MANIFEST.exists(), reason="examples are not mounted")
 def test_every_committed_example_is_found_by_its_number_and_by_its_digest() -> None:
     answers = read_answers(EXAMPLES_MANIFEST)
-    assert len(answers) == 9
+    assert len(answers) == 15
     for answer in answers:
+        if answer.doc_type is DocType.CUSTOMER_EMAIL:
+            assert answer.number is None  # e-mails are found by their digest
+            assert find_answer(answers, _doc(None, answer.sha256)) is answer
+            continue
         assert answer.number is not None
         by_number = find_answer(answers, _doc(f"Faktura VAT nr {answer.number}\nSprzedawca"))
         assert by_number is answer
@@ -189,7 +193,8 @@ def test_every_committed_example_is_found_by_its_number_and_by_its_digest() -> N
 
 @pytest.mark.skipif(not EXAMPLES_MANIFEST.exists(), reason="examples are not mounted")
 def test_committed_example_numbers_are_unique_and_not_substrings_of_each_other() -> None:
-    numbers = [a.number for a in read_answers(EXAMPLES_MANIFEST)]
+    answers = read_answers(EXAMPLES_MANIFEST)
+    numbers = [a.number for a in answers if a.doc_type is not DocType.CUSTOMER_EMAIL]
     assert len(set(numbers)) == len(numbers)
     for number in numbers:
         assert number is not None

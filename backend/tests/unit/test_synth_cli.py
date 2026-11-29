@@ -15,6 +15,7 @@ from digital_mailroom.tools.synth.cli import (
     EXAMPLES_SEED,
     GENERATOR_EARLIEST_REFERENCE_DATE,
     GENERATOR_LATEST_REFERENCE_DATE,
+    INVOICE_FORMS,
     LATEST_REFERENCE_DATE,
     PDF_LAYOUT,
     GenerationError,
@@ -67,12 +68,12 @@ def generated(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_every_record_gets_three_files_with_their_own_numbers(generated: Path) -> None:
     entries = read_manifest(generated / MANIFEST_NAME)
     assert len(entries) == 3 * COUNT
-    assert Counter(entry.form for entry in entries) == dict.fromkeys(DocForm, COUNT)
+    assert Counter(entry.form for entry in entries) == dict.fromkeys(INVOICE_FORMS, COUNT)
     numbers = [entry.expected["number"] for entry in entries]
     assert len(set(numbers)) == len(numbers)
     for index in range(COUNT):
         xml, pdf, image = entries[3 * index : 3 * index + 3]
-        assert (xml.form, pdf.form, image.form) == tuple(DocForm)
+        assert (xml.form, pdf.form, image.form) == INVOICE_FORMS
         assert xml.path == f"invoice/ksef_xml/{index:04d}.xml"
         assert pdf.path == f"invoice/pdf/{index:04d}.pdf"
         assert image.path == f"invoice/image/{index:04d}-{image.profile}.jpg"
@@ -129,7 +130,7 @@ def test_same_arguments_give_an_identical_manifest(generated: Path, tmp_path: Pa
 def test_image_profiles_option_gives_phone_hard_images(generated: Path, tmp_path: Path) -> None:
     options = options_from_args(
         ["--out", str(tmp_path), "--seed", "7", "--count", "2", "--forms", "image",
-         "--image-profiles", "phone_hard"]
+         "--image-profiles", "phone_hard", "--trainee-requests", "0"]
     )  # fmt: skip
     assert options.image_profiles == ("phone_hard",)
     entries = generate_dataset(options)
@@ -259,7 +260,7 @@ def test_clean_only_inside_datasets(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 def test_options_defaults_and_examples_preset() -> None:
     options = options_from_args([])
-    assert options == Options(out=GENERATED_DIR)
+    assert options == Options(out=GENERATED_DIR, trainee_requests=20, emails=20)
     assert (options.seed, options.count, options.forms) == (DEFAULT_SEED, 30, tuple(DocForm))
     assert options.reference_date == REFERENCE_DATE
     assert not options.clean
@@ -279,6 +280,8 @@ def test_options_defaults_and_examples_preset() -> None:
         reference_date=date(2026, 3, 1),
         clean=True,
         image_profiles=("phone", "phone_hard"),
+        trainee_requests=20,
+        emails=20,
     )
 
 

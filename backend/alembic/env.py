@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from digital_mailroom.config import get_settings
 from digital_mailroom.db.models import Base
+from digital_mailroom.db.trainees import Trainee  # noqa: F401  (registers the table on Base)
 from digital_mailroom.log import configure_logging
 
 # Same JSON log format as the rest of the backend.

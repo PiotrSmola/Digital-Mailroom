@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, HttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -21,6 +21,8 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 MIN_SECRET_LENGTH = 32
 DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+# The invoice receiver of the Compose stack (`accounting-mock`, a Laravel app).
+DEFAULT_WEBHOOK_URL = "http://accounting-mock:8080/api/invoices"
 
 # Host names the API always accepts: the browser on this machine, and the Compose service
 # names used inside the network: `api` (healthcheck, direct calls) and `web` (requests
@@ -108,9 +110,17 @@ class Settings(BaseSettings):
     rabbitmq_password: SecretStr
     rabbitmq_vhost: str = "/"
 
-    # Secrets used by later stages (authentication and outgoing webhooks).
+    # Secret for signing the API's session tokens (stage 4).
     jwt_secret: SecretStr
+
+    # Outgoing invoice webhook (stage `export`, contract in docs/webhook.md). The body is
+    # signed with HMAC-SHA256 under `WEBHOOK_HMAC_SECRET`, which the receiver shares.
+    webhook_url: HttpUrl = HttpUrl(DEFAULT_WEBHOOK_URL)
     webhook_hmac_secret: SecretStr
+    # Seconds one webhook request may take in total (connect, send, wait for the answer);
+    # an expired request is retried like a connection error. Keep it well below
+    # `stage_timeout_export`.
+    webhook_timeout: float = Field(default=10.0, gt=0, le=60)
 
     # Language model. Both base URLs are OpenAI-compatible endpoints including the /v1
     # suffix, so one OpenAI client works for either provider.
@@ -168,6 +178,16 @@ class Settings(BaseSettings):
         """Every Host the API accepts: the built-in names plus `extra_allowed_hosts`."""
         extras = [host for host in self.extra_allowed_hosts if host not in BUILTIN_ALLOWED_HOSTS]
         return [*BUILTIN_ALLOWED_HOSTS, *extras]
+
+    @field_validator("webhook_url")
+    @classmethod
+    def _plain_webhook_url(cls, value: HttpUrl) -> HttpUrl:
+        # Credentials in the URL would end up in logs and error messages.
+        if value.username or value.password:
+            raise ValueError("must not contain credentials; the body is signed instead")
+        if value.fragment:
+            raise ValueError("must not contain a fragment")
+        return value
 
     @field_validator("jwt_secret", "webhook_hmac_secret")
     @classmethod

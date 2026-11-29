@@ -1,0 +1,49 @@
+Return-Path: <tomasz.kaminski@poczta.example>
+Received: from smtp.poczta.example (smtp.poczta.example [192.0.2.24]) by
+ mx.wektra.example with ESMTPS; Wed, 04 Nov 2026 10:59:51 +0100
+Message-ID: <5f36c33444d3b6fe.1@poczta.example>
+Date: Wed, 04 Nov 2026 10:59:53 +0100
+From: Tomasz =?utf-8?q?Kami=C5=84ski?= <tomasz.kaminski@poczta.example>
+To: Centrum =?utf-8?q?Szkole=C5=84_Zawodowych_Wektra_=E2=80=93_Obs=C5=82uga?=
+ Klienta <kontakt@wektra.example>
+Subject: Nie =?utf-8?q?mog=C4=99_zalogowa=C4=87_si=C4=99_na_platform=C4=99?=
+User-Agent: Poczta.example Webmail/4.2
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="=_alt_5f36c33444d3b6fe"
+
+--=_alt_5f36c33444d3b6fe
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Dzie=C5=84 dobry,
+
+od wczoraj nie mog=C4=99 zalogowa=C4=87 si=C4=99 na platform=C4=99 kursu Oper=
+ator w=C3=B3zk=C3=B3w jezdniowych podno=C5=9Bnikowych: po wpisaniu has=C5=82a=
+ strona wraca do ekranu logowania. W pi=C4=85tek mam test ko=C5=84cowy.
+
+Resetowanie has=C5=82a nie pomog=C5=82o.
+
+Pozdrawiam
+Tomasz Kami=C5=84ski
+
+--=_alt_5f36c33444d3b6fe
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<!DOCTYPE html>
+<html lang=3D"pl">
+<head><meta charset=3D"utf-8"></head>
+<body style=3D"font-family: Arial, sans-serif; font-size: 14px;">
+<p>Dzie=C5=84 dobry,</p>
+<p>od wczoraj nie mog=C4=99 zalogowa=C4=87 si=C4=99 na platform=C4=99 kursu O=
+perator w=C3=B3zk=C3=B3w jezdniowych podno=C5=9Bnikowych: po wpisaniu has=C5=
+=82a strona wraca do ekranu logowania. W pi=C4=85tek mam test ko=C5=84cowy.</=
+p>
+<p>Resetowanie has=C5=82a nie pomog=C5=82o.</p>
+<p>Pozdrawiam<br>
+Tomasz Kami=C5=84ski</p>
+</body>
+</html>
+
+--=_alt_5f36c33444d3b6fe--

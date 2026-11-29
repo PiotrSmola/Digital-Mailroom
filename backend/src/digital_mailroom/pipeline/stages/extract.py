@@ -8,9 +8,12 @@ Strategy by (type, content kind):
 - invoice, anything else -> the language model (`fake` in stage 2), its answer validated
   as `Invoice`; a file the fake provider does not know -> `fake_provider_unknown_file`,
   data `Invoice` refuses -> `invalid_extraction`;
-- other types -> `no_extractor_for_type` until their extractors exist (stage 6).
+- trainee request, customer e-mail (any content kind but XML) -> the language model,
+  its answer validated as the type's model from `domain.registry` (`TraineeRequest`,
+  `CustomerEmail`), with the same review codes as an invoice;
+- any other type (`unknown`) -> `no_extractor_for_type`.
 
-`extracted` is `Invoice.model_dump(mode="json")`: amounts and dates as strings.
+`extracted` is the model's `model_dump(mode="json")`: amounts and dates as strings.
 """
 
 import asyncio
@@ -19,6 +22,7 @@ from typing import Final
 import pydantic
 
 from digital_mailroom.domain.document import ContentKind, DocType
+from digital_mailroom.domain.registry import spec_for
 from digital_mailroom.domain.status import DocumentStatus
 from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.extraction.ksef import (
@@ -64,10 +68,10 @@ def review(finding: Finding, model: str | None = None) -> Advance:
     return Advance(DocumentStatus.NEEDS_REVIEW, findings=(finding,), model=model)
 
 
-def extracted(invoice: Invoice, model: str | None = None) -> Advance:
+def extracted(record: pydantic.BaseModel, model: str | None = None) -> Advance:
     return Advance(
         DocumentStatus.EXTRACTED,
-        updates=DocumentUpdates(extracted=invoice.model_dump(mode="json")),
+        updates=DocumentUpdates(extracted=record.model_dump(mode="json")),
         model=model,
     )
 
@@ -100,10 +104,13 @@ class ExtractStage:
 
     async def __call__(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult:
         if document.doc_type is not DocType.INVOICE:
-            return no_extractor_for_type(document.doc_type)
+            spec = spec_for(document.doc_type)
+            if spec is None or document.content_kind is ContentKind.XML:
+                return no_extractor_for_type(document.doc_type)
+            return await self._from_model(ctx, document, spec.doc_type, spec.model)
         if document.content_kind is ContentKind.XML:
             return await self._from_xml(ctx, document)
-        return await self._from_model(ctx, document)
+        return await self._from_model(ctx, document, DocType.INVOICE, Invoice)
 
     async def _from_xml(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult:
         try:
@@ -142,13 +149,19 @@ class ExtractStage:
                 # The text stage saw a KSeF invoice here; the bytes no longer are one.
                 return Fail(CORRUPT_FILE, "not a KSeF invoice: " + "; ".join(problems))
 
-    async def _from_model(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult:
+    async def _from_model(
+        self,
+        ctx: StageContext,
+        document: DocumentSnapshot,
+        doc_type: DocType,
+        model: type[pydantic.BaseModel],
+    ) -> StageResult:
         try:
             provider = self._provider()
         except ProviderNotConfigured as error:
             return Fail(LLM_PROVIDER_NOT_CONFIGURED, str(error))
         try:
-            answer = await provider.extract(DocType.INVOICE, model_input(ctx, document))
+            answer = await provider.extract(doc_type, model_input(ctx, document))
         except ProviderNotConfigured as error:
             return Fail(LLM_PROVIDER_NOT_CONFIGURED, str(error), model=provider.name)
         except ProviderUnavailable as error:
@@ -157,7 +170,7 @@ class ExtractStage:
             code = answer.review_code or FAKE_PROVIDER_UNKNOWN_FILE
             return review(Finding(code=code, passed=False), answer.model)
         try:
-            invoice = Invoice.model_validate(answer.data)
+            record = model.model_validate(answer.data)
         except pydantic.ValidationError as error:
             return review(
                 Finding(
@@ -168,4 +181,4 @@ class ExtractStage:
                 ),
                 answer.model,
             )
-        return extracted(invoice, answer.model)
+        return extracted(record, answer.model)

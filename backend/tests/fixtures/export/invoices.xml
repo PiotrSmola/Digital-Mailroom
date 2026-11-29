@@ -1,0 +1,144 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<InvoiceExport xmlns="urn:digital-mailroom:invoice-export:1" version="1" dateFrom="2026-03-01" dateTo="2026-03-31" count="3">
+  <Invoice documentId="00000000-0000-4000-8000-00000000000c">
+    <Number>1/03/2026</Number>
+    <IssueDate>2026-03-02</IssueDate>
+    <SaleDate>2026-03-02</SaleDate>
+    <Currency>PLN</Currency>
+    <Seller>
+      <Name>Biuro Serwis Sp. z o.o.</Name>
+      <Nip>7792433421</Nip>
+      <AddressLine1>ul. Głogowska 12</AddressLine1>
+      <CountryCode>PL</CountryCode>
+    </Seller>
+    <Buyer>
+      <Name>Centrum Szkoleń Zawodowych Wektra</Name>
+      <Nip>5832741092</Nip>
+      <AddressLine1>ul. Wektorowa 12</AddressLine1>
+      <AddressLine2>90-361 Łódź</AddressLine2>
+      <CountryCode>PL</CountryCode>
+    </Buyer>
+    <Lines>
+      <Line position="1">
+        <Name>Woda mineralna 0 % VAT</Name>
+        <NetValue>20.00</NetValue>
+        <VatRate>0 KR</VatRate>
+      </Line>
+    </Lines>
+    <RateTotals>
+      <RateTotal rate="0 KR">
+        <Net>20.00</Net>
+        <Vat>0.00</Vat>
+      </RateTotal>
+    </RateTotals>
+    <TotalNet>20.00</TotalNet>
+    <TotalVat>0.00</TotalVat>
+    <TotalGross>20.00</TotalGross>
+    <Payment>
+      <Form>2</Form>
+      <Paid>true</Paid>
+      <PaymentDate>2026-03-02</PaymentDate>
+    </Payment>
+  </Invoice>
+  <Invoice documentId="00000000-0000-4000-8000-00000000000b">
+    <Number>-KOR/1/2026</Number>
+    <IssueDate>2026-03-12</IssueDate>
+    <SaleDate>2026-03-12</SaleDate>
+    <Currency>PLN</Currency>
+    <Seller>
+      <Name>=HYPERLINK("http://evil.example";"Kliknij")</Name>
+      <Nip>7792433421</Nip>
+      <AddressLine1>ul. Głogowska 12</AddressLine1>
+      <AddressLine2>60-101 Poznań</AddressLine2>
+      <CountryCode>PL</CountryCode>
+    </Seller>
+    <Buyer>
+      <Name>Centrum Szkoleń Zawodowych Wektra</Name>
+      <Nip>5832741092</Nip>
+      <AddressLine1>ul. Wektorowa 12</AddressLine1>
+      <AddressLine2>90-361 Łódź</AddressLine2>
+      <CountryCode>PL</CountryCode>
+    </Buyer>
+    <Lines>
+      <Line position="1">
+        <Name>@SUM(1+1) korekta</Name>
+        <Unit>+szt.</Unit>
+        <Quantity>2.5</Quantity>
+        <UnitNetPrice>0.125</UnitNetPrice>
+        <NetValue>-12.00</NetValue>
+        <VatRate>8</VatRate>
+      </Line>
+    </Lines>
+    <RateTotals>
+      <RateTotal rate="8">
+        <Net>-12.00</Net>
+        <Vat>-0.96</Vat>
+      </RateTotal>
+    </RateTotals>
+    <TotalNet>-12.00</TotalNet>
+    <TotalVat>-0.96</TotalVat>
+    <TotalGross>-12.96</TotalGross>
+    <Payment>
+      <DueDate>2026-03-26</DueDate>
+      <Form>6</Form>
+      <BankAccount>61109010140000071219812874</BankAccount>
+      <Paid>false</Paid>
+    </Payment>
+  </Invoice>
+  <Invoice documentId="00000000-0000-4000-8000-00000000000a">
+    <Number>FV/2026/03/0153</Number>
+    <IssueDate>2026-03-12</IssueDate>
+    <SaleDate>2026-03-10</SaleDate>
+    <PlaceOfIssue>Poznań</PlaceOfIssue>
+    <Currency>PLN</Currency>
+    <Seller>
+      <Name>Biuro Serwis Sp. z o.o.</Name>
+      <Nip>7792433421</Nip>
+      <AddressLine1>ul. Głogowska 12</AddressLine1>
+      <AddressLine2>60-101 Poznań</AddressLine2>
+      <CountryCode>PL</CountryCode>
+    </Seller>
+    <Buyer>
+      <Name>Centrum Szkoleń Zawodowych Wektra</Name>
+      <Nip>5832741092</Nip>
+      <AddressLine1>ul. Wektorowa 12</AddressLine1>
+      <AddressLine2>90-361 Łódź</AddressLine2>
+      <CountryCode>PL</CountryCode>
+    </Buyer>
+    <Lines>
+      <Line position="1">
+        <Name>Papier ksero A4; karton "Premium"</Name>
+        <Unit>szt.</Unit>
+        <Quantity>4</Quantity>
+        <UnitNetPrice>112.50</UnitNetPrice>
+        <NetValue>450.00</NetValue>
+        <VatRate>23</VatRate>
+      </Line>
+      <Line position="2">
+        <Name>Szkolenie BHP – zwolnione</Name>
+        <NetValue>1000.00</NetValue>
+        <VatRate>zw</VatRate>
+      </Line>
+    </Lines>
+    <RateTotals>
+      <RateTotal rate="23">
+        <Net>450.00</Net>
+        <Vat>103.50</Vat>
+      </RateTotal>
+      <RateTotal rate="zw">
+        <Net>1000.00</Net>
+        <Vat>0.00</Vat>
+      </RateTotal>
+    </RateTotals>
+    <TotalNet>1450.00</TotalNet>
+    <TotalVat>103.50</TotalVat>
+    <TotalGross>1553.50</TotalGross>
+    <Payment>
+      <DueDate>2026-03-26</DueDate>
+      <Form>6</Form>
+      <BankAccount>61109010140000071219812874</BankAccount>
+      <Paid>false</Paid>
+    </Payment>
+    <ExemptionBasis>art. 43 ust. 1 pkt 29 ustawy o VAT</ExemptionBasis>
+  </Invoice>
+</InvoiceExport>

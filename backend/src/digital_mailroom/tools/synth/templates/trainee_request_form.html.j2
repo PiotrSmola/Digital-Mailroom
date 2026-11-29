@@ -1,0 +1,65 @@
+{#- Trainee request: the plain office form of the trainee office, filled in on a computer.
+    `doc` is a TraineeRequestDocument, `record` its record, `kinds` the (code, label)
+    pairs of the request kinds in form order, `org` the organisation's name and address.
+    Every value goes through `text`/`nobreak`, so the text layer holds it unchanged. -#}
+{% extends "_base.html.j2" %}
+
+{% block title %}Wniosek kursanta {{ doc.reference }}{% endblock %}
+
+{% block layout_css %}
+{{ stylesheet("form.css") }}
+{% endblock %}
+
+{% block content %}
+<header class="form-head">
+  <div class="org">
+    <div class="org-name text">{{ org.name | text }}</div>
+    <div class="text">Biuro Obsługi Kursanta</div>
+    <div class="text">{{ org.address_line1 | text }}, {{ org.address_line2 | text }}</div>
+    <div class="text">{{ org.email | text }}</div>
+  </div>
+  <table class="form-meta">
+    <tr><th>Nr wniosku:</th><td class="nowrap">{{ doc.reference | nobreak }}</td></tr>
+    <tr><th>Wpłynęło:</th><td class="blank"></td></tr>
+  </table>
+</header>
+
+<h1>Wniosek kursanta</h1>
+<p class="lead">Wypełniony wniosek prosimy złożyć w Biurze Obsługi Kursanta albo przesłać pocztą.</p>
+
+<section class="box">
+  <div class="box-title">1. Dane kursanta</div>
+  <table class="fields">
+    <tr><th>Imię i nazwisko:</th><td class="value text">{{ record.full_name | text }}</td></tr>
+    <tr><th>Numer kursanta:</th><td class="value nowrap">{{ record.trainee_number | nobreak }}</td></tr>
+    <tr><th>Kod kursu:</th><td class="value nowrap">{{ record.course_code | nobreak }}</td></tr>
+    {% if doc.course_name is not none %}
+    <tr><th>Nazwa kursu:</th><td class="value text">{{ doc.course_name | text }}</td></tr>
+    {% endif %}
+  </table>
+</section>
+
+<section class="box">
+  <div class="box-title">2. Rodzaj wniosku <span class="hint">(zaznaczyć właściwy)</span></div>
+  <ul class="kinds">
+    {% for code, label in kinds %}
+    <li><span class="check">{% if code == record.request_kind %}☒{% else %}☐{% endif %}</span> {{ label | text }}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section class="box">
+  <div class="box-title">3. Uzasadnienie</div>
+  <div class="justification text">{{ record.justification | text }}</div>
+</section>
+
+<section class="sign">
+  <div class="place-date">{{ doc.place | text }}, dnia <span class="nowrap">{{ record.request_date | date_pl }}</span></div>
+  <div class="signature">czytelny podpis kursanta</div>
+</section>
+
+<section class="office">
+  <div class="box-title">Adnotacje Biura Obsługi Kursanta</div>
+  <div class="office-lines"></div>
+</section>
+{% endblock %}

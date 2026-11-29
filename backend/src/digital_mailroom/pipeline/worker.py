@@ -5,8 +5,7 @@
 
 Pools separate the slow model calls from the quick work: `llm` handles one message at a
 time (one request to the model at once, so its memory is never shared), `io` up to ten.
-Only stages with a handler (`pipeline.stages.build_handlers`) are consumed; in stage 2
-there is no exporter yet, so `export` is skipped.
+Only stages with a handler (`pipeline.stages.build_handlers`) are consumed.
 
 Shutdown (SIGTERM from `docker stop`, SIGINT): the consumers are cancelled, messages
 already prefetched but not started are requeued, and the messages being processed are

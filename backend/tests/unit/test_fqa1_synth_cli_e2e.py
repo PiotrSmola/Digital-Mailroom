@@ -13,7 +13,8 @@ SEED = "11"
 
 
 def _run(*argv: str) -> int:
-    return cli.main(list(argv))
+    """The command line with invoices only (the stage-6 types: test_s6_types_generator.py)."""
+    return cli.main([*argv, "--trainee-requests", "0", "--emails", "0"])
 
 
 @pytest.fixture(scope="module")

@@ -1,4 +1,4 @@
-"""Command line of the generator: records -> KSeF XML, PDF and image files + manifest.
+"""Command line of the generator: records -> KSeF XML, PDF, image and .eml files + manifest.
 
     docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
     ... python -m digital_mailroom.tools.synth --count 30 --clean
@@ -16,6 +16,14 @@ values drawn for it (`pdf_to_image_with_params`).
 The output depends only on the arguments: records, numbers, image seeds, profiles and the
 dev/test split all derive from `(seed, record index)`; the image seed does not depend on
 the profile, so `phone` and `phone_hard` sets of one seed show the same scenes.
+
+Trainee requests (`--trainee-requests`) and customer e-mails (`--emails`) follow the
+invoices in the manifest. Each trainee request is one file, PDF and scanned image in turn
+(`trainee_request/pdf/0000.pdf`, `trainee_request/image/0001-scan.jpg`, ...), each with
+its own printed form number (the manifest `key`); each e-mail one `.eml`
+(`customer_email/eml/0000.eml`). About a quarter of the trainee requests and a sixth of
+the e-mails carry a deliberate defect, listed in `defects`; `--examples` uses a fixed plan
+instead (`EXAMPLES_TRAINEE_DEFECTS`, `EXAMPLES_EMAIL_DEFECTS`, `EXAMPLES_EMAIL_HTML`).
 """
 
 import argparse
@@ -33,18 +41,28 @@ from typing import Final
 from pydantic import ValidationError
 
 from digital_mailroom.tools.synth.degrade import IMAGE_PROFILES, pdf_to_image_with_params
+from digital_mailroom.tools.synth.emails import (
+    EmailDefect,
+    generate_customer_emails,
+    render_eml,
+)
+from digital_mailroom.tools.synth.emails import defect_for as email_defect_for
+from digital_mailroom.tools.synth.emails import html_for as email_html_for
 from digital_mailroom.tools.synth.ksef_xml import render_ksef_xml
 from digital_mailroom.tools.synth.manifest import (
     DATASETS_DIR,
     EXAMPLES_DIR,
     GENERATED_DIR,
     MANIFEST_NAME,
+    TYPE_FORMS,
     DegradationParams,
     DocForm,
     DocType,
     ManifestEntry,
     Split,
+    customer_email_entry,
     invoice_entry,
+    trainee_request_entry,
     write_manifest,
 )
 from digital_mailroom.tools.synth.records import (
@@ -57,10 +75,37 @@ from digital_mailroom.tools.synth.records import (
     sibling_numbers,
     with_number,
 )
-from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf
+from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf, render_trainee_request_pdf
+from digital_mailroom.tools.synth.trainee_requests import (
+    TraineeDefect,
+    TraineeRequestDocument,
+    generate_trainee_requests,
+)
+from digital_mailroom.tools.synth.trainee_requests import defect_for as trainee_defect_for
 
 DEFAULT_COUNT: Final = 30
 EXAMPLES_COUNT: Final = 3
+# Trainee requests and customer e-mails of a command-line run (`Options` itself defaults
+# to none, so a library call renders invoices only unless it asks for more).
+DEFAULT_TRAINEE_REQUESTS: Final = 20
+DEFAULT_EMAILS: Final = 20
+EXAMPLES_TRAINEE_REQUESTS: Final = 3
+EXAMPLES_EMAILS: Final = 3
+# The committed examples show each case once: a clean trainee request PDF, a scan with a
+# malformed trainee number, a PDF naming a course the trainee is not enrolled in; a plain
+# e-mail, one with an HTML alternative, one with an unusable sender address. Records past
+# the plan (a larger count) draw their defects as usual.
+EXAMPLES_TRAINEE_DEFECTS: Final[tuple[TraineeDefect | None, ...]] = (
+    None,
+    TraineeDefect.TRAINEE_NUMBER_FORMAT,
+    TraineeDefect.TRAINEE_COURSE_MISMATCH,
+)
+EXAMPLES_EMAIL_DEFECTS: Final[tuple[EmailDefect | None, ...]] = (
+    None,
+    None,
+    EmailDefect.INVALID_SENDER_ADDRESS,
+)
+EXAMPLES_EMAIL_HTML: Final[tuple[bool, ...]] = (False, True, False)
 # The committed examples have a seed of their own: with the default seed they would be
 # records 0-2 of every default data set (record i does not depend on the count), so a demo
 # loading both would see byte-identical files and duplicate invoice numbers.
@@ -75,7 +120,13 @@ GENERATOR_PROFILES: Final = ("scan", "phone")
 # Which of a record's sibling numbers each form carries (fixed, so a form's file does not
 # depend on which other forms are generated).
 _NUMBER_SLOT: Final = {DocForm.KSEF_XML: 0, DocForm.PDF: 1, DocForm.IMAGE: 2}
-_EXTENSION: Final = {DocForm.KSEF_XML: "xml", DocForm.PDF: "pdf", DocForm.IMAGE: "jpg"}
+_EXTENSION: Final = {
+    DocForm.KSEF_XML: "xml",
+    DocForm.PDF: "pdf",
+    DocForm.IMAGE: "jpg",
+    DocForm.EML: "eml",
+}
+INVOICE_FORMS: Final = TYPE_FORMS[DocType.INVOICE]
 
 _WRITE_HINT: Final = (
     "The tools container runs as TOOLS_UID:TOOLS_GID (default 10001) and must be allowed "
@@ -152,10 +203,18 @@ class Options:
     clean: bool = False
     # Used in turn by record index (scan, phone, scan, ...); repeat one to weight it.
     image_profiles: tuple[str, ...] = GENERATOR_PROFILES
+    # Trainee requests (each one file: PDF and image in turn, from `forms`) and customer
+    # e-mails (`.eml`, when `eml` is in `forms`).
+    trainee_requests: int = 0
+    emails: int = 0
+    # Use the committed examples' defect plan (`EXAMPLES_*`) for the first records.
+    example_plan: bool = False
 
     def __post_init__(self) -> None:
         check_image_profiles(self.image_profiles)
         check_reference_date(self.reference_date, self.forms)
+        if self.count < 0 or self.trainee_requests < 0 or self.emails < 0:
+            raise ValueError("counts must not be negative")
 
 
 # ------------------------------------------------------------------ derivations
@@ -166,14 +225,20 @@ def _digest(*parts: object) -> bytes:
     return hashlib.sha256(text.encode("utf-8")).digest()
 
 
-def split_for(seed: int, index: int) -> Split:
-    """About 70 % dev, 30 % test, fixed per (seed, record index)."""
-    bucket = int.from_bytes(_digest("split", seed, index)[:4], "big") % 100
+def _type_tag(doc_type: DocType) -> tuple[str, ...]:
+    """Digest prefix of a type; none for invoices (their values predate the other types)."""
+    return () if doc_type is DocType.INVOICE else (doc_type.value,)
+
+
+def split_for(seed: int, index: int, doc_type: DocType = DocType.INVOICE) -> Split:
+    """About 70 % dev, 30 % test, fixed per (type, seed, record index)."""
+    digest = _digest("split", *_type_tag(doc_type), seed, index)
+    bucket = int.from_bytes(digest[:4], "big") % 100
     return Split.DEV if bucket < DEV_SHARE_PERCENT else Split.TEST
 
 
-def image_seed_for(seed: int, index: int) -> int:
-    return int.from_bytes(_digest("image", seed, index)[:8], "big")
+def image_seed_for(seed: int, index: int, doc_type: DocType = DocType.INVOICE) -> int:
+    return int.from_bytes(_digest("image", *_type_tag(doc_type), seed, index)[:8], "big")
 
 
 def profile_for(index: int, profiles: Sequence[str] = GENERATOR_PROFILES) -> str:
@@ -181,10 +246,13 @@ def profile_for(index: int, profiles: Sequence[str] = GENERATOR_PROFILES) -> str
     return profiles[index % len(profiles)]
 
 
-def file_path(form: DocForm, index: int, profile: str | None = None) -> str:
-    """Path relative to the output directory, e.g. `invoice/image/0001-phone.jpg`."""
+def file_path(
+    form: DocForm, index: int, profile: str | None = None, doc_type: DocType = DocType.INVOICE
+) -> str:
+    """Path relative to the output directory, e.g. `invoice/image/0001-phone.jpg`,
+    `customer_email/eml/0002.eml`."""
     stem = f"{index:04d}" if profile is None else f"{index:04d}-{profile}"
-    return f"{DocType.INVOICE.value}/{form.value}/{stem}.{_EXTENSION[form]}"
+    return f"{doc_type.value}/{form.value}/{stem}.{_EXTENSION[form]}"
 
 
 # --------------------------------------------------------------------- rendering
@@ -218,6 +286,18 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
     if options.clean:
         _clean(out)
     _prepare(out)
+    entries = _invoices(options)
+    entries += _trainee_requests(options)
+    entries += _emails(options)
+    write_manifest(out / MANIFEST_NAME, entries)
+    return entries
+
+
+def _invoices(options: Options) -> list[ManifestEntry]:
+    out = options.out
+    forms = [form for form in options.forms if form in INVOICE_FORMS]
+    if not forms or not options.count:
+        return []
     try:
         records = generate_invoice_records(options.seed, options.count, options.reference_date)
     # A ValidationError is a ValueError; OverflowError: a date beyond `date.min`/`date.max`.
@@ -227,7 +307,7 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
     for index, record in enumerate(records):
         numbers = sibling_numbers(record, len(_NUMBER_SLOT))
         split = split_for(options.seed, index)
-        for form in options.forms:
+        for form in forms:
             profile = profile_for(index, options.image_profiles) if form is DocForm.IMAGE else None
             relative = file_path(form, index, profile)
             number = numbers[_NUMBER_SLOT[form]]
@@ -262,7 +342,102 @@ def generate_dataset(options: Options) -> list[ManifestEntry]:
             )
         if (index + 1) % 10 == 0 and index + 1 < len(records):
             print(f"  {index + 1}/{len(records)} records", file=sys.stderr, flush=True)
-    write_manifest(out / MANIFEST_NAME, entries)
+    return entries
+
+
+def _planned[T](plan: Sequence[T], index: int, default: T) -> T:
+    return plan[index] if index < len(plan) else default
+
+
+def _trainee_requests(options: Options) -> list[ManifestEntry]:
+    """Each request is one file: PDF and image in turn (of the forms asked for); the n-th
+    image uses `image_profiles[n % len]`."""
+    forms = [form for form in options.forms if form in TYPE_FORMS[DocType.TRAINEE_REQUEST]]
+    count = options.trainee_requests
+    if not forms or not count:
+        return []
+    seed, doc_type = options.seed, DocType.TRAINEE_REQUEST
+    plan = EXAMPLES_TRAINEE_DEFECTS if options.example_plan else ()
+    defects = [_planned(plan, i, trainee_defect_for(seed, i)) for i in range(count)]
+    try:
+        documents = generate_trainee_requests(seed, count, options.reference_date, defects=defects)
+    except (ValueError, RuntimeError, OverflowError) as error:
+        raise GenerationError(f"cannot generate the trainee requests: {error}") from error
+    entries: list[ManifestEntry] = []
+    images = 0
+    for index, document in enumerate(documents):
+        form = forms[index % len(forms)]
+        profile = None
+        if form is DocForm.IMAGE:
+            profile = options.image_profiles[images % len(options.image_profiles)]
+            images += 1
+        relative = file_path(form, index, profile, doc_type)
+        try:
+            data, degradation = _render_trainee_request(document, form, seed, index, profile)
+        except (ValueError, OverflowError) as error:
+            raise GenerationError(
+                f"trainee request {index} ({document.reference}): cannot render {relative}: {error}"
+            ) from error
+        _write(options.out / relative, data)
+        entries.append(
+            trainee_request_entry(
+                path=relative,
+                data=data,
+                document=document,
+                form=form,
+                split=split_for(seed, index, doc_type),
+                seed=seed,
+                profile=profile,
+                degradation=degradation,
+            )
+        )
+    return entries
+
+
+def _render_trainee_request(
+    document: TraineeRequestDocument, form: DocForm, seed: int, index: int, profile: str | None
+) -> tuple[bytes, DegradationParams | None]:
+    pdf = render_trainee_request_pdf(document)
+    if form is DocForm.PDF:
+        return pdf, None
+    if profile is None:
+        raise ValueError("an image needs a profile")
+    image_seed = image_seed_for(seed, index, DocType.TRAINEE_REQUEST)
+    jpeg, params = pdf_to_image_with_params(pdf, seed=image_seed, profile=profile)
+    return jpeg, {**params}
+
+
+def _emails(options: Options) -> list[ManifestEntry]:
+    count = options.emails
+    if DocForm.EML not in options.forms or not count:
+        return []
+    seed, doc_type = options.seed, DocType.CUSTOMER_EMAIL
+    defect_plan = EXAMPLES_EMAIL_DEFECTS if options.example_plan else ()
+    html_plan = EXAMPLES_EMAIL_HTML if options.example_plan else ()
+    try:
+        documents = generate_customer_emails(
+            seed,
+            count,
+            options.reference_date,
+            defects=[_planned(defect_plan, i, email_defect_for(seed, i)) for i in range(count)],
+            html=[_planned(html_plan, i, email_html_for(seed, i)) for i in range(count)],
+        )
+    except (ValueError, RuntimeError, OverflowError) as error:
+        raise GenerationError(f"cannot generate the e-mails: {error}") from error
+    entries: list[ManifestEntry] = []
+    for index, document in enumerate(documents):
+        relative = file_path(DocForm.EML, index, doc_type=doc_type)
+        data = render_eml(document)
+        _write(options.out / relative, data)
+        entries.append(
+            customer_email_entry(
+                path=relative,
+                data=data,
+                document=document,
+                split=split_for(seed, index, doc_type),
+                seed=seed,
+            )
+        )
     return entries
 
 
@@ -339,11 +514,19 @@ def _count(value: str) -> int:
     return count
 
 
+def _optional_count(value: str) -> int:
+    count = int(value)
+    if count < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
+    return count
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m digital_mailroom.tools.synth",
-        description="Generate synthetic cost invoices (KSeF XML, PDF, scan/photo JPEG) "
-        "with a manifest of the expected extraction results.",
+        description="Generate synthetic cost invoices (KSeF XML, PDF, scan/photo JPEG), "
+        "trainee requests (PDF, scan) and customer e-mails (.eml) with a manifest of the "
+        "expected extraction results.",
     )
     parser.add_argument(
         "--seed",
@@ -355,7 +538,22 @@ def _parser() -> argparse.ArgumentParser:
         "--count",
         type=_count,
         default=None,
-        help=f"number of records (default: {DEFAULT_COUNT}, with --examples {EXAMPLES_COUNT})",
+        help=f"number of invoice records (default: {DEFAULT_COUNT}, with --examples "
+        f"{EXAMPLES_COUNT})",
+    )
+    parser.add_argument(
+        "--trainee-requests",
+        type=_optional_count,
+        default=None,
+        help=f"number of trainee requests, PDF and image in turn (default: "
+        f"{DEFAULT_TRAINEE_REQUESTS}, with --examples {EXAMPLES_TRAINEE_REQUESTS})",
+    )
+    parser.add_argument(
+        "--emails",
+        type=_optional_count,
+        default=None,
+        help=f"number of customer e-mails (default: {DEFAULT_EMAILS}, with --examples "
+        f"{EXAMPLES_EMAILS})",
     )
     parser.add_argument(
         "--out",
@@ -367,7 +565,10 @@ def _parser() -> argparse.ArgumentParser:
         "--forms",
         type=_forms,
         default=tuple(DocForm),
-        help="comma-separated subset of " + ",".join(form.value for form in DocForm),
+        help="comma-separated subset of "
+        + ",".join(form.value for form in DocForm)
+        + " (a type is rendered to the forms it has: invoices ksef_xml,pdf,image; trainee "
+        "requests pdf,image; e-mails eml)",
     )
     parser.add_argument(
         "--image-profiles",
@@ -396,8 +597,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--examples",
         action="store_true",
-        help=f"small committed preset: {EXAMPLES_COUNT} records of seed {EXAMPLES_SEED} into "
-        f"{EXAMPLES_DIR}, cleaned first",
+        help=f"small committed preset: {EXAMPLES_COUNT} invoice records, "
+        f"{EXAMPLES_TRAINEE_REQUESTS} trainee requests and {EXAMPLES_EMAILS} e-mails of seed "
+        f"{EXAMPLES_SEED} (with a fixed defect plan) into {EXAMPLES_DIR}, cleaned first",
     )
     return parser
 
@@ -409,6 +611,8 @@ def options_from_args(argv: Sequence[str] | None = None) -> Options:
     default_seed = EXAMPLES_SEED if examples else DEFAULT_SEED
     default_count = EXAMPLES_COUNT if examples else DEFAULT_COUNT
     default_out = EXAMPLES_DIR if examples else GENERATED_DIR
+    default_requests = EXAMPLES_TRAINEE_REQUESTS if examples else DEFAULT_TRAINEE_REQUESTS
+    default_emails = EXAMPLES_EMAILS if examples else DEFAULT_EMAILS
     try:
         check_reference_date(args.reference_date, args.forms)
     except ValueError as error:
@@ -421,28 +625,37 @@ def options_from_args(argv: Sequence[str] | None = None) -> Options:
         reference_date=args.reference_date,
         clean=args.clean or examples,
         image_profiles=args.image_profiles,
+        trainee_requests=(
+            args.trainee_requests if args.trainee_requests is not None else default_requests
+        ),
+        emails=args.emails if args.emails is not None else default_emails,
+        example_plan=examples,
     )
 
 
 def summary(entries: Sequence[ManifestEntry], records: int, out: Path, elapsed: float) -> str:
-    by_form = Counter(entry.form.value for entry in entries)
+    """`records`: the number of invoice records (each gives one file per invoice form)."""
+    by_form = Counter(f"{entry.doc_type.value}/{entry.form.value}" for entry in entries)
     by_split = Counter(entry.split.value for entry in entries)
     by_profile = Counter(entry.profile for entry in entries if entry.profile is not None)
-    files_per_record = max(1, len(by_form))
+    defects = Counter(defect for entry in entries for defect in entry.defects)
     lines = [
-        f"Wrote {len(entries)} files for {records} records to {out} "
+        f"Wrote {len(entries)} files ({records} invoice records) to {out} "
         f"(+ {MANIFEST_NAME}) in {elapsed:.1f} s",
         "  files per form:   "
         + ", ".join(f"{form} {count}" for form, count in sorted(by_form.items())),
-        "  records by split: "
-        + ", ".join(
-            f"{name} {count // files_per_record}" for name, count in sorted(by_split.items())
-        ),
+        "  files by split:   "
+        + ", ".join(f"{name} {count}" for name, count in sorted(by_split.items())),
     ]
     if by_profile:
         lines.append(
             "  image profiles:   "
             + ", ".join(f"{name} {count}" for name, count in sorted(by_profile.items()))
+        )
+    if defects:
+        lines.append(
+            "  defects:          "
+            + ", ".join(f"{name} {count}" for name, count in sorted(defects.items()))
         )
     return "\n".join(lines)
 
