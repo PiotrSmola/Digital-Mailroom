@@ -4,7 +4,24 @@
     "skipToContent": "Skip to content"
   },
   "header": {
-    "settings": "Display settings"
+    "settings": "Display settings",
+    "openMenu": "Open menu",
+    "closeMenu": "Close menu",
+    "menuTitle": "Menu"
+  },
+  "nav": {
+    "label": "Main navigation",
+    "inbox": "Inbox",
+    "failed": "Errors",
+    "stats": "Statistics",
+    "toReview_one": "{{count}} to review",
+    "toReview_few": "{{count}} to review",
+    "toReview_many": "{{count}} to review",
+    "toReview_other": "{{count}} to review",
+    "failedCount_one": "{{count}} failed",
+    "failedCount_few": "{{count}} failed",
+    "failedCount_many": "{{count}} failed",
+    "failedCount_other": "{{count}} failed"
   },
   "theme": {
     "label": "Theme",
@@ -15,22 +32,80 @@
   "language": {
     "label": "Language"
   },
-  "inbox": {
-    "title": "Inbox",
-    "description": "Incoming documents: invoices, trainee requests and customer messages.",
-    "empty": {
-      "title": "No documents yet",
-      "body": "When new documents arrive in the mailroom, they will appear here together with their processing status."
-    }
+  "user": {
+    "menu": "Account: {{name}}",
+    "role": "Role",
+    "department": "Department",
+    "allDepartments": "All departments",
+    "signOut": "Sign out"
+  },
+  "auth": {
+    "title": "Sign in",
+    "intro": "The panel for checking incoming documents.",
+    "email": "E-mail",
+    "password": "Password",
+    "submit": "Sign in",
+    "submitting": "Signing in…",
+    "expired": "Your session has ended. Sign in again to continue.",
+    "signedOut": "Signed out.",
+    "checking": "Checking the session…",
+    "sessionCheckFailed": "The session could not be checked",
+    "mockTitle": "Preview without a server",
+    "mockBody": "The data comes from a mock API and is reset when the page reloads. Accounts: {{admin}} (administrator) and {{reviewer}} (accounting), password: {{password}}."
+  },
+  "validation": {
+    "emailRequired": "Enter your e-mail address.",
+    "emailInvalid": "Enter an e-mail address like name@company.com.",
+    "passwordRequired": "Enter your password.",
+    "tooLong": "This text is too long (at most {{max}} characters)."
+  },
+  "live": {
+    "unavailable": "Live updates are unavailable. The data is correct but does not refresh by itself.",
+    "offline": "No network connection. Live updates resume once it is back."
+  },
+  "actions": {
+    "retry": "Try again",
+    "close": "Close",
+    "cancel": "Cancel",
+    "dismiss": "Dismiss"
+  },
+  "states": {
+    "loading": "Loading…",
+    "loadFailed": "The data could not be loaded",
+    "empty": "No data"
+  },
+  "pagination": {
+    "label": "Result pages",
+    "previous": "Previous page",
+    "previousShort": "Previous",
+    "next": "Next page",
+    "nextShort": "Next",
+    "page": "Page {{page}}",
+    "range": "{{from}}–{{to}} of {{total}}"
+  },
+  "table": {
+    "sortBy": "Sort by {{column}}",
+    "scrollHint": "The table scrolls sideways"
+  },
+  "toast": {
+    "label": "Notification",
+    "region": "Notifications ({{hotkey}})",
+    "close": "Close notification"
+  },
+  "document": {
+    "changed": "The document changed in the meantime"
+  },
+  "placeholder": {
+    "body": "This view is being built."
   },
   "notFound": {
     "title": "Page not found",
-    "body": "There is no page at this address, or it has been moved.",
+    "body": "There is no page at this address, or it has moved.",
     "backToInbox": "Back to the inbox"
   },
   "error": {
     "title": "Something went wrong",
-    "body": "This page could not be displayed. Reload it or go back to the inbox. If the problem persists, report it to your administrator.",
+    "body": "This page could not be displayed. Reload it or go back to the inbox. If the error keeps coming back, report it to the administrator.",
     "reload": "Reload the page",
     "home": "Back to the inbox"
   }

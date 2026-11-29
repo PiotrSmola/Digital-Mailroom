@@ -1,0 +1,255 @@
+{
+  "range": {
+    "from": "2026-10-25",
+    "to": "2026-11-23"
+  },
+  "received": 348,
+  "throughput": [
+    {
+      "date": "2026-10-25",
+      "received": 3,
+      "approved": 1,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-10-26",
+      "received": 10,
+      "approved": 9,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-10-27",
+      "received": 20,
+      "approved": 18,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-10-28",
+      "received": 10,
+      "approved": 7,
+      "rejected": 0,
+      "failed": 1
+    },
+    {
+      "date": "2026-10-29",
+      "received": 16,
+      "approved": 15,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-10-30",
+      "received": 18,
+      "approved": 17,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-10-31",
+      "received": 0,
+      "approved": 0,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-01",
+      "received": 3,
+      "approved": 1,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-02",
+      "received": 15,
+      "approved": 12,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-03",
+      "received": 11,
+      "approved": 9,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-04",
+      "received": 20,
+      "approved": 18,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-05",
+      "received": 9,
+      "approved": 7,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-06",
+      "received": 24,
+      "approved": 23,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-07",
+      "received": 0,
+      "approved": 0,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-08",
+      "received": 3,
+      "approved": 1,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-09",
+      "received": 15,
+      "approved": 13,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-10",
+      "received": 24,
+      "approved": 21,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-11",
+      "received": 13,
+      "approved": 11,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-12",
+      "received": 13,
+      "approved": 13,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-13",
+      "received": 16,
+      "approved": 13,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-14",
+      "received": 1,
+      "approved": 0,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-15",
+      "received": 2,
+      "approved": 0,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-16",
+      "received": 18,
+      "approved": 16,
+      "rejected": 1,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-17",
+      "received": 14,
+      "approved": 13,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-18",
+      "received": 15,
+      "approved": 13,
+      "rejected": 1,
+      "failed": 1
+    },
+    {
+      "date": "2026-11-19",
+      "received": 15,
+      "approved": 13,
+      "rejected": 1,
+      "failed": 1
+    },
+    {
+      "date": "2026-11-20",
+      "received": 20,
+      "approved": 19,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-21",
+      "received": 1,
+      "approved": 0,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-22",
+      "received": 2,
+      "approved": 0,
+      "rejected": 0,
+      "failed": 0
+    },
+    {
+      "date": "2026-11-23",
+      "received": 17,
+      "approved": 15,
+      "rejected": 1,
+      "failed": 0
+    }
+  ],
+  "stageDurations": [
+    {
+      "stage": "text",
+      "runs": 348,
+      "meanMs": 612
+    },
+    {
+      "stage": "classify",
+      "runs": 346,
+      "meanMs": 1874
+    },
+    {
+      "stage": "extract",
+      "runs": 343,
+      "meanMs": 9420
+    },
+    {
+      "stage": "validate",
+      "runs": 341,
+      "meanMs": 34
+    },
+    {
+      "stage": "export",
+      "runs": 295,
+      "meanMs": 388
+    }
+  ],
+  "failureRate": {
+    "count": 3,
+    "total": 348
+  },
+  "manualReviewRate": {
+    "count": 128,
+    "total": 341
+  },
+  "meanTimeToDecisionMs": 9663412
+}

@@ -40,8 +40,7 @@ from typing import Any, Final
 import pydantic
 import structlog
 from aio_pika.abc import AbstractIncomingMessage
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import (
     DataError,
     DBAPIError,
@@ -63,9 +62,11 @@ from digital_mailroom.db.models import (
     StageRun,
     User,
     ValidationResult,
+    invoice_number,
+    invoice_seller_nip,
 )
 from digital_mailroom.db.trainees import Trainee
-from digital_mailroom.domain.document import DocType
+from digital_mailroom.domain.document import DocType, FindingTarget
 from digital_mailroom.domain.rules.trainee_request import TraineeEnrolment
 from digital_mailroom.domain.status import (
     STAGE_INPUT,
@@ -79,12 +80,11 @@ from digital_mailroom.export import has_exporter
 from digital_mailroom.export.data import APPROVAL_TIME
 from digital_mailroom.export.schedule import enqueue_export, record_export_attempt
 from digital_mailroom.log import get_logger
+from digital_mailroom.messaging.events import status_changed
 from digital_mailroom.messaging.messages import (
     DocumentEvent,
-    DocumentEventType,
     StageMessage,
     parse_stage_message,
-    utc_now,
 )
 from digital_mailroom.messaging.outbox import enqueue, enqueue_event, enqueue_stage
 from digital_mailroom.messaging.topology import (
@@ -105,6 +105,7 @@ from digital_mailroom.pipeline.contracts import (
     Retry,
     StageContext,
     StageHandler,
+    StageInterrupted,
     StageResult,
 )
 
@@ -147,6 +148,7 @@ class Disposition(enum.Enum):
     ACK = "ack"  # done (processed, skipped as a duplicate, or lost a race)
     REJECT = "reject"  # unusable body: reject without requeue, the queue dead-letters it
     REQUEUE = "requeue"  # nothing was written (database unavailable): deliver it again
+    RELEASE = "release"  # the worker is stopping: nothing was written, deliver it again now
 
 
 class _StaleWrite(Exception):
@@ -279,15 +281,14 @@ class DatabaseLookups:
     async def invoice_duplicates(
         self, *, seller_nip: str, number: str, exclude: uuid.UUID
     ) -> Sequence[uuid.UUID]:
-        data = func.coalesce(Document.final, Document.extracted, type_=JSONB)
         statement = (
             select(Document.id)
             .where(
                 Document.id != exclude,
                 Document.doc_type == DocType.INVOICE,
                 Document.status != DocumentStatus.REJECTED,
-                data["seller"]["nip"].astext == seller_nip,
-                data["number"].astext == number,
+                invoice_seller_nip() == seller_nip,
+                invoice_number() == number,
             )
             .order_by(Document.created_at, Document.id)
         )
@@ -340,6 +341,15 @@ class _Run:
         return self.message.version + 1
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Written:
+    """The document right after a guarded update: what its status event carries."""
+
+    version: int
+    department: Department | None
+    uploaded_by: uuid.UUID | None
+
+
 class StageRunner:
     """Runs stage handlers for deliveries and records their results (see module doc)."""
 
@@ -372,6 +382,15 @@ class StageRunner:
         """The stages this runner has a handler for."""
         return frozenset(self._handlers)
 
+    def begin_shutdown(self) -> None:
+        """The worker is stopping: tell the handlers that can give up waiting work
+        (`begin_shutdown()`, e.g. the text stage's OCR queue). A handler that gives a
+        message up raises `StageInterrupted`, and the message goes back to the queue."""
+        for handler in self._handlers.values():
+            stop = getattr(handler, "begin_shutdown", None)
+            if callable(stop):
+                stop()
+
     def requeue_pause(self) -> float:
         """How long to wait before requeueing after the current run of database errors."""
         if self._database_errors == 0 or self._requeue_delay <= 0:
@@ -392,6 +411,8 @@ class StageRunner:
                     await delivery.reject(requeue=False)
                 case Disposition.REQUEUE:
                     await asyncio.sleep(self.requeue_pause())
+                    await delivery.nack(requeue=True)
+                case Disposition.RELEASE:
                     await delivery.nack(requeue=True)
         except Exception as exc:
             # The channel went away: the broker redelivers the message, and the status
@@ -435,7 +456,7 @@ class StageRunner:
             disposition = await self._process(message)
         if disposition is Disposition.REQUEUE:
             self._database_errors += 1
-        else:
+        elif disposition is not Disposition.RELEASE:
             self._database_errors = 0
         return disposition
 
@@ -461,7 +482,11 @@ class StageRunner:
             return await self._skip(message, started_at, "version_mismatch", snapshot)
 
         run = _Run(message=message, snapshot=snapshot, started_at=started_at)
-        result = await self._call(handler, run)
+        try:
+            result = await self._call(handler, run)
+        except StageInterrupted:
+            logger.info("stage_released", reason="worker_stopping")
+            return Disposition.RELEASE
         try:
             outcome = await self._record(run, result)
         except _StaleWrite:
@@ -567,6 +592,8 @@ class StageRunner:
         except _StageTimeout:
             logger.error("stage_timed_out", timeout_seconds=limit)
             return Retry(STAGE_TIMEOUT, f"the stage took longer than {limit:g} s")
+        except StageInterrupted:
+            raise
         except Exception as exc:
             # The traceback is rendered without frame locals (see digital_mailroom.log).
             logger.error("stage_handler_raised", error=type(exc).__name__, exc_info=exc)
@@ -636,8 +663,8 @@ class StageRunner:
 
     async def _guarded_update(
         self, session: AsyncSession, run: _Run, values: Mapping[str, Any]
-    ) -> Department | None:
-        """UPDATE the document if it is still as read; return its department after it."""
+    ) -> _Written:
+        """UPDATE the document if it is still as read; return what the event needs."""
         statement = (
             update(Document)
             .where(
@@ -646,23 +673,25 @@ class StageRunner:
                 Document.version == run.message.version,
             )
             .values(**values, version=Document.version + 1)
-            .returning(Document.id, Document.department)
+            .returning(Document.version, Document.department, Document.uploaded_by)
             .execution_options(synchronize_session=False)
         )
         row = (await session.execute(statement)).one_or_none()
         if row is None:
             raise _StaleWrite
-        department: Department | None = row.department
-        return department
+        return _Written(version=row.version, department=row.department, uploaded_by=row.uploaded_by)
 
     @staticmethod
-    def _event(run: _Run, status: DocumentStatus, department: Department | None) -> DocumentEvent:
-        return DocumentEvent(
-            type=DocumentEventType.STATUS_CHANGED,
-            document_id=run.message.document_id,
+    def _event(run: _Run, status: DocumentStatus, written: _Written) -> DocumentEvent:
+        # The guarded UPDATE matched the version the snapshot was read at, so the
+        # snapshot's department is the one the document had right before this change.
+        return status_changed(
+            run.message.document_id,
             status=status,
-            department=department,
-            at=utc_now(),
+            version=written.version,
+            department=written.department,
+            previous_department=run.snapshot.department,
+            uploaded_by=written.uploaded_by,
         )
 
     async def _record_advance(self, run: _Run, result: Advance) -> dict[str, Any]:
@@ -671,13 +700,15 @@ class StageRunner:
         if "source_text" in values:  # text layers and OCR output may carry NUL characters
             values["source_text"] = values["source_text"].replace("\x00", "")
         async with self._session_factory() as session, session.begin():
-            department = await self._guarded_update(
+            written = await self._guarded_update(
                 session, run, {**values, "status": result.status, "failed_stage": None}
             )
-            # Findings of later stages describe data this run may have replaced.
+            # Findings of later stages describe data this run may have replaced. Only the
+            # pipeline's own rows: findings about approved `final` data are kept.
             await session.execute(
                 delete(ValidationResult).where(
                     ValidationResult.document_id == message.document_id,
+                    ValidationResult.target == FindingTarget.EXTRACTED,
                     ValidationResult.stage.in_(_stage_and_later(message.stage)),
                 )
             )
@@ -699,7 +730,7 @@ class StageRunner:
                 await self._record_export(
                     session, run, ExportStatus.DELIVERED, http_status=result.http_status
                 )
-            await enqueue_event(session, self._event(run, result.status, department))
+            await enqueue_event(session, self._event(run, result.status, written))
             doc_type = result.updates.doc_type or run.snapshot.doc_type
             following = next_stage(result.status, has_exporter=has_exporter(doc_type))
             if following is Stage.EXPORT:
@@ -768,7 +799,7 @@ class StageRunner:
         message = run.message
         error_message = _clean(result.message)
         async with self._session_factory() as session, session.begin():
-            department = await self._guarded_update(
+            written = await self._guarded_update(
                 session,
                 run,
                 {
@@ -796,7 +827,7 @@ class StageRunner:
                     error_code=_code(result.error_code),
                     error_message=error_message,
                 )
-            await enqueue_event(session, self._event(run, DocumentStatus.FAILED, department))
+            await enqueue_event(session, self._event(run, DocumentStatus.FAILED, written))
             await enqueue(
                 session,
                 exchange=DEAD_EXCHANGE,

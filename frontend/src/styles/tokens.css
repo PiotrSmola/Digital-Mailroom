@@ -7,15 +7,17 @@
  *
  * Contrast targets (WCAG 2.2 AA), checked for both themes against canvas and surface:
  *   text, text-muted, accent, status colours ......... >= 4.5:1
+ *   status colours on their own -subtle background .... >= 4.5:1
  *   border-strong, focus (UI component boundaries) ... >= 3:1
  *   on-accent on accent ............................... >= 4.5:1
- * `border` is decorative (card edges, dividers) and is not used as a sole affordance.
+ * `border` and the status `-border` tokens are decorative (card edges, badge outlines)
+ * and are never the only thing that tells two states apart.
  */
 
 :root {
   color-scheme: light dark;
 
-  /* Neutrals */
+  /* Neutrals: a slate with a trace of the accent hue, so greys and blue sit together. */
   --dm-color-canvas: light-dark(#f5f6f8, #111418);
   --dm-color-surface: light-dark(#ffffff, #191d23);
   --dm-color-surface-muted: light-dark(#eef0f3, #222831);
@@ -37,15 +39,56 @@
    */
   --dm-color-focus: light-dark(#163f73, #c6dcff);
 
-  /* Status (always paired with an icon and text, never colour alone) */
+  /*
+   * Status tones (always paired with an icon and text, never colour alone).
+   *
+   * The set is built around the accent blue (hue ~212deg) so that only the states that
+   * ask for something stand out:
+   *   neutral   the accent's slate at low chroma: waiting, received, rejected (closed)
+   *   progress  teal (~195deg), an analogous neighbour of the accent: the system is
+   *             working, nothing to do; close enough to the accent to stay calm, far
+   *             enough not to look like a link or a selected item
+   *   warning   amber (~38deg), opposite the accent on the wheel: the one state that
+   *             waits for a person (needs review) gets the strongest hue contrast
+   *   success   green (~145deg): approved, exported, confirmed
+   *   danger    red (~5deg): failed, a rule that does not hold
+   * Each tone has a foreground (text and icon), a subtle background and a border.
+   */
+  --dm-color-neutral: light-dark(#4a5263, #b4bcc8);
+  --dm-color-neutral-subtle: light-dark(#eef0f3, #232932);
+  --dm-color-neutral-border: light-dark(#c3c9d2, #3d4652);
+
+  --dm-color-progress: light-dark(#0d5f73, #6ec6dc);
+  --dm-color-progress-subtle: light-dark(#e4f2f6, #11272d);
+  --dm-color-progress-border: light-dark(#a6d0dc, #23505b);
+
   --dm-color-success: light-dark(#1d6b3a, #5cc98a);
   --dm-color-success-subtle: light-dark(#e6f3eb, #15291e);
+  --dm-color-success-border: light-dark(#a9d4b8, #2b5a3c);
+
   --dm-color-warning: light-dark(#8a5300, #e8b04b);
   --dm-color-warning-subtle: light-dark(#fbf0dd, #2e2410);
+  --dm-color-warning-border: light-dark(#e3c189, #5c4620);
+
   --dm-color-danger: light-dark(#b42318, #ff8a80);
   --dm-color-danger-subtle: light-dark(#fbe9e7, #351a18);
+  --dm-color-danger-border: light-dark(#eeb2ab, #6e302b);
+  /* Hover of a filled danger button. */
+  --dm-color-danger-hover: light-dark(#931c13, #ffa59d);
+  --dm-color-on-danger: light-dark(#ffffff, #2a0c09);
+
   --dm-color-info: var(--dm-color-accent);
   --dm-color-info-subtle: var(--dm-color-accent-subtle);
+  --dm-color-info-border: light-dark(#b7cde8, #2f4a6e);
+
+  /* Layers: dialogs and menus float above the page; a dim backdrop behind dialogs. */
+  --dm-color-backdrop: light-dark(rgb(17 20 24 / 0.45), rgb(0 0 0 / 0.6));
+  /* light-dark() takes colours only, so the shadow is built from two colour tokens. */
+  --dm-color-shadow-near: light-dark(rgb(17 20 24 / 0.06), rgb(0 0 0 / 0.4));
+  --dm-color-shadow-far: light-dark(rgb(17 20 24 / 0.12), rgb(0 0 0 / 0.5));
+  --dm-shadow-overlay: 0 1px 2px var(--dm-color-shadow-near), 0 8px 24px var(--dm-color-shadow-far);
+  /* Skeleton placeholders while data loads. */
+  --dm-color-skeleton: light-dark(#e4e7ec, #262c35);
 
   /* Typography: system fonts only, nothing is downloaded. */
   --dm-font-sans:
@@ -58,6 +101,10 @@
   --dm-radius-sm: 4px;
   --dm-radius-md: 6px;
   --dm-radius-lg: 8px;
+
+  /* Layout: the side navigation and the header share these sizes. */
+  --dm-sidebar-width: 15rem;
+  --dm-header-height: 3.75rem;
 }
 
 :root[data-theme='light'] {

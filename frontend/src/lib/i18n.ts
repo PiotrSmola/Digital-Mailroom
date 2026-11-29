@@ -1,8 +1,18 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
-import en from '../locales/en/common.json';
-import pl from '../locales/pl/common.json';
+import enCommon from '../locales/en/common.json';
+import enContract from '../locales/en/contract.json';
+import enDocument from '../locales/en/document.json';
+import enFailed from '../locales/en/failed.json';
+import enInbox from '../locales/en/inbox.json';
+import enStats from '../locales/en/stats.json';
+import plCommon from '../locales/pl/common.json';
+import plContract from '../locales/pl/contract.json';
+import plDocument from '../locales/pl/document.json';
+import plFailed from '../locales/pl/failed.json';
+import plInbox from '../locales/pl/inbox.json';
+import plStats from '../locales/pl/stats.json';
 import { readStorage, writeStorage } from './storage';
 
 // Keep the key and values in sync with the inline script in index.html.
@@ -11,14 +21,37 @@ export const LANGUAGES = ['pl', 'en'] as const;
 export const DEFAULT_LANGUAGE = 'pl';
 export const DEFAULT_NAMESPACE = 'common';
 
+/**
+ * Namespaces, one JSON file per language each:
+ * - `common`: the shell, sign-in, shared components;
+ * - `contract`: every code of the API contract (enums, findings, error codes);
+ * - one per view (`inbox`, `document`, `failed`, `stats`), owned by that view.
+ */
+export const NAMESPACES = ['common', 'contract', 'inbox', 'document', 'failed', 'stats'] as const;
+
 export type Language = (typeof LANGUAGES)[number];
+export type Namespace = (typeof NAMESPACES)[number];
 
 // Polish is the source of truth for the key types. `satisfies` makes tsc fail when the
 // English file lacks a key that Polish has; it does not catch keys that exist only in
 // English. The parity test in i18n.test.tsx checks both directions.
 export const resources = {
-  pl: { common: pl },
-  en: { common: en satisfies typeof pl },
+  pl: {
+    common: plCommon,
+    contract: plContract,
+    inbox: plInbox,
+    document: plDocument,
+    failed: plFailed,
+    stats: plStats,
+  },
+  en: {
+    common: enCommon satisfies typeof plCommon,
+    contract: enContract satisfies typeof plContract,
+    inbox: enInbox satisfies typeof plInbox,
+    document: enDocument satisfies typeof plDocument,
+    failed: enFailed satisfies typeof plFailed,
+    stats: enStats satisfies typeof plStats,
+  },
 } as const;
 
 export function isLanguage(value: unknown): value is Language {
@@ -40,7 +73,7 @@ void i18n.use(initReactI18next).init({
   fallbackLng: DEFAULT_LANGUAGE,
   supportedLngs: LANGUAGES,
   defaultNS: DEFAULT_NAMESPACE,
-  ns: [DEFAULT_NAMESPACE],
+  ns: [...NAMESPACES],
   interpolation: { escapeValue: false }, // React escapes output already
   initAsync: false,
 });

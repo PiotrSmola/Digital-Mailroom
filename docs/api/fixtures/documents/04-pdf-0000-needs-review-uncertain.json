@@ -1,0 +1,707 @@
+{
+  "id": "90f3bbaf-7dc6-5bd7-a45e-56d29ef32cb7",
+  "version": 5,
+  "status": "NEEDS_REVIEW",
+  "docType": "invoice",
+  "department": "accounting",
+  "contentKind": "text",
+  "file": {
+    "filename": "invoice-pdf-0000.pdf",
+    "contentType": "application/pdf",
+    "sizeBytes": 37129,
+    "sha256": "17c137399343b1f4a177a3affea8d2876f376be57511fa0f230a41a33c6a4d88",
+    "url": "/api/documents/90f3bbaf-7dc6-5bd7-a45e-56d29ef32cb7/file",
+    "downloadUrl": "/api/documents/90f3bbaf-7dc6-5bd7-a45e-56d29ef32cb7/file?download=1"
+  },
+  "pages": [
+    {
+      "number": 1,
+      "url": "/api/documents/90f3bbaf-7dc6-5bd7-a45e-56d29ef32cb7/pages/1.png"
+    }
+  ],
+  "receivedAt": "2026-11-16T08:12:05.000Z",
+  "updatedAt": "2026-11-16T08:12:05.336Z",
+  "referenceDate": "2026-11-16",
+  "uploadedBy": null,
+  "summary": {
+    "reference": "014/09/26",
+    "counterpartyName": "Ubezpieczenia Budzyń S.A.",
+    "counterpartyNip": "3779358054",
+    "totalGross": "4010.00",
+    "currency": "PLN",
+    "issueDate": "2026-09-27"
+  },
+  "extracted": {
+    "__typename": "Invoice",
+    "number": "014/09/26",
+    "issueDate": "2026-09-27",
+    "saleDate": "2026-09-27",
+    "placeOfIssue": "Żywiec",
+    "currency": "PLN",
+    "seller": {
+      "name": "Ubezpieczenia Budzyń S.A.",
+      "nip": "3779358054",
+      "addressLine1": "plac Niepodległości 21",
+      "addressLine2": "17-340 Żywiec",
+      "countryCode": "PL"
+    },
+    "buyer": {
+      "name": "Centrum Szkoleń Zawodowych Wektra",
+      "nip": "5832741092",
+      "addressLine1": "ul. Wektorowa 12",
+      "addressLine2": "90-361 Łódź",
+      "countryCode": "PL"
+    },
+    "lines": [
+      {
+        "position": 1,
+        "name": "Ubezpieczenie sprzętu elektronicznego – polisa roczna",
+        "unit": "usł.",
+        "quantity": "1",
+        "unitNetPrice": "2060.00",
+        "netValue": "2060.00",
+        "vatRate": "zw"
+      },
+      {
+        "position": 2,
+        "name": "Ubezpieczenie NNW uczestników kursu",
+        "unit": "os.",
+        "quantity": "50",
+        "unitNetPrice": "19.00",
+        "netValue": "950.00",
+        "vatRate": "zw"
+      },
+      {
+        "position": 3,
+        "name": "Ubezpieczenie OC działalności – rata kwartalna",
+        "unit": "usł.",
+        "quantity": "1",
+        "unitNetPrice": "1000.00",
+        "netValue": "1000.00",
+        "vatRate": "zw"
+      }
+    ],
+    "rateTotals": [
+      {
+        "rate": "zw",
+        "net": "4010.00",
+        "vat": "0.00"
+      }
+    ],
+    "totalNet": "4010.00",
+    "totalVat": "0.00",
+    "totalGross": "4010.00",
+    "payment": {
+      "dueDate": "2026-10-07",
+      "form": "6",
+      "bankAccount": "65098128657135216173113632",
+      "paid": false,
+      "paymentDate": null
+    },
+    "exemptionBasis": "art. 43 ust. 1 pkt 37 ustawy o VAT"
+  },
+  "final": null,
+  "findings": [
+    {
+      "code": "line_positions",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "line_net_value",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "rate_totals",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "totals",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "due_date",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "payment",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "seller_nip",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "buyer_nip",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "bank_account",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "exemption_basis",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "buyer_organization",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "seller_not_buyer",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "issue_date",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "duplicate",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    }
+  ],
+  "fieldStates": [
+    {
+      "path": "number",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "issueDate",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "saleDate",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "placeOfIssue",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "currency",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.name",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.nip",
+      "state": "confirmed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "seller_nip",
+      "findings": []
+    },
+    {
+      "path": "seller.addressLine1",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.addressLine2",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "seller.countryCode",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.name",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.nip",
+      "state": "confirmed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "buyer_nip",
+      "findings": []
+    },
+    {
+      "path": "buyer.addressLine1",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.addressLine2",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "buyer.countryCode",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].position",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].name",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].unit",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].quantity",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].unitNetPrice",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].netValue",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[0].vatRate",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].position",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].name",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].unit",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].quantity",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].unitNetPrice",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].netValue",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[1].vatRate",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[2].position",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[2].name",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[2].unit",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[2].quantity",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[2].unitNetPrice",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[2].netValue",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "lines[2].vatRate",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "rateTotals[0].rate",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "rateTotals[0].net",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "rateTotals[0].vat",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "totalNet",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "totalVat",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "totalGross",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "payment.dueDate",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "payment.form",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "payment.bankAccount",
+      "state": "confirmed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "bank_account",
+      "findings": []
+    },
+    {
+      "path": "payment.paid",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "exemptionBasis",
+      "state": "uncertain",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    }
+  ],
+  "finalFindings": [],
+  "finalFieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4113",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-16T08:12:05.015Z",
+      "finishedAt": "2026-11-16T08:12:05.199Z",
+      "durationMs": 184,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "a0dda4a2-4586-5212-bba9-588710e56fd4"
+    },
+    {
+      "id": "4114",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-16T08:12:05.214Z",
+      "finishedAt": "2026-11-16T08:12:05.236Z",
+      "durationMs": 22,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "fake",
+      "correlationId": "a0dda4a2-4586-5212-bba9-588710e56fd4"
+    },
+    {
+      "id": "4115",
+      "stage": "extract",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-16T08:12:05.251Z",
+      "finishedAt": "2026-11-16T08:12:05.288Z",
+      "durationMs": 37,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "fake",
+      "correlationId": "a0dda4a2-4586-5212-bba9-588710e56fd4"
+    },
+    {
+      "id": "4116",
+      "stage": "validate",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-16T08:12:05.303Z",
+      "finishedAt": "2026-11-16T08:12:05.336Z",
+      "durationMs": 33,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "a0dda4a2-4586-5212-bba9-588710e56fd4"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": [
+    "approve",
+    "approve_with_corrections",
+    "reject",
+    "reclassify"
+  ]
+}

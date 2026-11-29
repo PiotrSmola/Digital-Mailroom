@@ -1,4 +1,5 @@
-"""Invoice rules beyond consistency: buyer is the organisation, issue date, duplicate."""
+"""Invoice rules beyond consistency: buyer is the organisation, the seller is another
+party, issue date, duplicate."""
 
 import re
 import uuid
@@ -86,7 +87,42 @@ def test_problems_come_in_rule_order() -> None:
     invoice = _invoice(issue_date="2027-01-01", sale_date="2027-01-01")
     other = Invoice.model_validate(
         invoice.model_dump(mode="json")
-        | {"buyer": dict(invoice.buyer.model_dump(), nip="2222222222")}
+        | {
+            "buyer": dict(invoice.buyer.model_dump(), nip="2222222222"),
+            "seller": dict(invoice.seller.model_dump(), nip="2222222222"),
+        }
     )
     problems = invoice_rule_problems(other, reference_date=REFERENCE, duplicates=[uuid.uuid4()])
     assert [p.code for p in problems] == list(InvoiceRule)
+
+
+def _with_seller_nip(nip: str) -> Invoice:
+    invoice = _invoice()
+    return Invoice.model_validate(
+        invoice.model_dump(mode="json") | {"seller": dict(invoice.seller.model_dump(), nip=nip)}
+    )
+
+
+def test_seller_with_the_buyers_nip() -> None:
+    # The buyer's NIP is printed in the same document: read into the seller's place, it
+    # passes every checksum, so a rule of its own catches it.
+    (problem,) = invoice_rule_problems(_with_seller_nip(ORGANIZATION_NIP), reference_date=REFERENCE)
+    assert (problem.code, problem.kind, problem.field) == (
+        InvoiceRule.SELLER_NOT_BUYER,
+        InvoiceRuleKind.SAME_AS_BUYER,
+        "seller.nip",
+    )
+    assert problem.params == {"nip": ORGANIZATION_NIP}
+
+
+def test_seller_with_the_organisations_nip() -> None:
+    invoice = _with_seller_nip(ORGANIZATION_NIP)
+    other = Invoice.model_validate(
+        invoice.model_dump(mode="json")
+        | {"buyer": dict(invoice.buyer.model_dump(), nip="2222222222")}
+    )
+    problems = invoice_rule_problems(other, reference_date=REFERENCE)
+    seller = [p for p in problems if p.code is InvoiceRule.SELLER_NOT_BUYER]
+    assert [(p.kind, p.field) for p in seller] == [
+        (InvoiceRuleKind.ORGANIZATION_SELLER, "seller.nip")
+    ]

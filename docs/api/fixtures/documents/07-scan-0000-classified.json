@@ -1,0 +1,72 @@
+{
+  "id": "7b504792-f0a2-5bbd-a6e1-ceee14789cea",
+  "version": 3,
+  "status": "CLASSIFIED",
+  "docType": "invoice",
+  "department": "accounting",
+  "contentKind": "image",
+  "file": {
+    "filename": "invoice-image-0000-scan.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 531870,
+    "sha256": "2456b62ab73c2ca4d446f0f07a0543960e58b0a436387b8b9eac73e2dfa4db2b",
+    "url": "/api/documents/7b504792-f0a2-5bbd-a6e1-ceee14789cea/file",
+    "downloadUrl": "/api/documents/7b504792-f0a2-5bbd-a6e1-ceee14789cea/file?download=1"
+  },
+  "pages": [
+    {
+      "number": 1,
+      "url": "/api/documents/7b504792-f0a2-5bbd-a6e1-ceee14789cea/pages/1.png"
+    }
+  ],
+  "receivedAt": "2026-11-23T10:02:18.000Z",
+  "updatedAt": "2026-11-23T10:02:22.530Z",
+  "referenceDate": "2026-11-23",
+  "uploadedBy": {
+    "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+    "email": "admin@wektra.example",
+    "displayName": "Tomasz Lewandowski",
+    "role": "admin",
+    "department": null
+  },
+  "summary": null,
+  "extracted": null,
+  "final": null,
+  "findings": [],
+  "fieldStates": [],
+  "finalFindings": [],
+  "finalFieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4125",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T10:02:18.015Z",
+      "finishedAt": "2026-11-23T10:02:19.645Z",
+      "durationMs": 1630,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "96cf8c76-5cf3-5385-b687-033959e27e1a"
+    },
+    {
+      "id": "4126",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T10:02:19.660Z",
+      "finishedAt": "2026-11-23T10:02:22.530Z",
+      "durationMs": 2870,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "96cf8c76-5cf3-5385-b687-033959e27e1a"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": [
+    "retry"
+  ]
+}

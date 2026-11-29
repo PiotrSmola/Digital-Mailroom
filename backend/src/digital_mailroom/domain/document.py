@@ -31,3 +31,16 @@ class FieldState(StrEnum):
     UNCERTAIN = "uncertain"  # could be grounded, but was not
     RULE_FAILED = "rule_failed"
     MODEL_JUDGEMENT = "model_judgement"  # not in the text by nature (category, summary)
+
+
+class FindingTarget(StrEnum):
+    """Which data a finding describes (`validation_results.target`).
+
+    The pipeline's findings describe `extracted`; when a person approves with corrected
+    data, the validate-stage rules are re-run on `final` and stored with target `final`
+    next to them (GraphQL `finalFindings` / `finalFieldStates`). The pipeline only ever
+    replaces its own (`extracted`) rows.
+    """
+
+    EXTRACTED = "extracted"
+    FINAL = "final"

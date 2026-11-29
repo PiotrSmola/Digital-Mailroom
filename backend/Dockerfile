@@ -2,7 +2,8 @@
 #
 # One backend image, several commands (api, migrate, seed and later the workers).
 # Targets:
-#   runtime  slim production image, non-root, no build tools (default for compose.yaml)
+#   runtime  slim production image, non-root, no build tools, Tesseract OCR with `pol`
+#            (default for compose.yaml)
 #   tools    runtime dependencies + the `synth` group (Faker, Jinja2, WeasyPrint) and the
 #            system libraries and fonts WeasyPrint needs; for the document generator and
 #            the evaluation (`--profile tools` in compose.yaml)
@@ -29,12 +30,25 @@ RUN groupadd --system --gid 10001 app \
     && chown app:app /opt/venv /data /app
 WORKDIR /app
 
+# ------------------------------------------------------------------------ ocr-base
+# base + the Tesseract command-line OCR engine with the Polish model (`pol`; Debian adds
+# `eng` and `osd`), which the text stage runs on photos and scanned PDFs
+# (`extraction/ocr.py`). Every backend image needs it: the api shares the runtime image
+# with the workers, and the tests and the OCR evaluation run in `dev` and `tools`.
+FROM base AS ocr-base
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        tesseract-ocr \
+        tesseract-ocr-pol \
+    && rm -rf /var/lib/apt/lists/*
+
 # --------------------------------------------------------------------- render-base
-# base + what WeasyPrint loads at run time (Pango, HarfBuzz subsetting, fontconfig) and
-# fonts with full Polish glyph coverage: DejaVu (Sans, Serif, Mono), Liberation (metric
-# compatible with Arial, Times New Roman, Courier New) and Carlito (metric compatible with
-# Calibri). Only `tools` and `dev` build on it, so the runtime image stays lean.
-FROM base AS render-base
+# ocr-base + what WeasyPrint loads at run time (Pango, HarfBuzz subsetting, fontconfig)
+# and fonts with full Polish glyph coverage: DejaVu (Sans, Serif, Mono), Liberation
+# (metric compatible with Arial, Times New Roman, Courier New) and Carlito (metric
+# compatible with Calibri). Only `tools` and `dev` build on it, so the runtime image
+# stays lean.
+FROM ocr-base AS render-base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libpango-1.0-0 \
@@ -72,7 +86,7 @@ RUN --mount=type=cache,target=/home/app/.cache/uv,uid=10001,gid=10001 \
     uv sync --frozen --no-default-groups --group synth --no-install-project --compile-bytecode
 
 # ------------------------------------------------------------------------- runtime
-FROM base AS runtime
+FROM ocr-base AS runtime
 COPY --from=deps-runtime /opt/venv /opt/venv
 COPY --chown=app:app alembic.ini ./
 COPY --chown=app:app alembic ./alembic
