@@ -850,6 +850,8 @@ async def test_reasoning_effort_and_the_token_budget_per_server(
         '"s3q/text-model" does not support thinking',  # Ollama, effort for a plain model
         'invalid reasoning value: "none" (must be "low", "medium" or "high")',
         "invalid think value",  # older Ollama
+        "Unknown parameter: 'reasoning_effort'",
+        "`reasoning_effort` is not supported by this model",
     ],
 )
 async def test_a_refused_reasoning_effort_is_dropped_for_that_model(
@@ -886,18 +888,20 @@ async def test_reasoning_and_schema_refusals_are_both_handled(
 
 
 @pytest.mark.parametrize(
-    "message",
+    ("status", "message"),
     [
-        "reasoning broke",  # names reasoning, but is not a known refusal of the parameter
-        "context length exceeded: think about a shorter prompt",
-        "the input length exceeds the context length",
+        (400, "reasoning broke"),
+        (400, "reasoning_effort cannot change once the context is initialized"),
+        (400, "context length exceeded: think about a shorter prompt"),
+        (400, "the input length exceeds the context length"),
+        (413, "request too large; context: unsupported parameter: reasoning_effort"),
     ],
 )
-async def test_an_unrelated_400_keeps_reasoning_and_is_a_rejection(
-    make_rig: Any, stub: Stub, events: Events, message: str
+async def test_an_unrelated_request_error_keeps_reasoning(
+    make_rig: Any, stub: Stub, events: Events, status: int, message: str
 ) -> None:
     rig: Rig = make_rig(stub.url, llm_provider="ollama")
-    stub.queue(Reply(status=400, error=message), INVOICE_ANSWER)
+    stub.queue(Reply(status=status, error=message), INVOICE_ANSWER)
     first = await rig.run_classify(rig.snapshot())
     second = await rig.run_classify(rig.snapshot())
 
@@ -926,7 +930,7 @@ async def test_a_message_matching_both_refusals_counts_as_a_schema_refusal(
 ) -> None:
     rig: Rig = make_rig(stub.url, llm_provider="ollama")
     stub.queue(
-        Reply(status=400, error="unknown parameter in response_format: reasoning_effort"),
+        Reply(status=400, error="response_format is invalid: unknown parameter: reasoning_effort"),
         INVOICE_ANSWER,
     )
     result = await rig.run_classify(rig.snapshot())
@@ -988,9 +992,10 @@ async def test_a_dropped_reasoning_effort_is_tried_again_after_its_time(
     rig: Rig = make_rig(stub.url, llm_provider="ollama", llm_reasoning_effort="low")
     stub.queue(Reply(status=400, error="invalid think value"), INVOICE_ANSWER, INVOICE_ANSWER)
     await rig.run_classify(rig.snapshot())
+    now = asyncio.get_running_loop().time()
     until = rig.provider._no_reasoning[TEXT_MODEL]
-    assert until - time.monotonic() > openai_compatible.NO_REASONING_SECONDS - 60
-    rig.provider._no_reasoning[TEXT_MODEL] = time.monotonic() - 1  # the time is up
+    assert until - now > openai_compatible.NO_REASONING_SECONDS - 60
+    rig.provider._no_reasoning[TEXT_MODEL] = now - 1  # the time is up
     await rig.run_classify(rig.snapshot())
 
     assert stub.requests[-1]["reasoning_effort"] == "low"
@@ -1021,7 +1026,9 @@ async def test_the_api_key_is_not_echoed_from_a_refusal(
     key = "sk-live-0123456789abcdef"
     settings = make_settings(tmp_path, stub.url, llm_api_key=SecretStr(key))
     provider = OpenAICompatibleProvider.from_settings(settings)
-    stub.queue(Reply(status=status, error=f"Incorrect API key provided: {key}"))
+    # A long error puts the key across the diagnostic length limit.
+    prefix = "x" * 220 if status == 400 else ""
+    stub.queue(Reply(status=status, error=f"{prefix} Incorrect API key provided: {key}"))
     target = tmp_path / "doc.pdf"
     target.write_bytes(b"%PDF-1.4")
     try:
@@ -1030,10 +1037,12 @@ async def test_the_api_key_is_not_echoed_from_a_refusal(
     finally:
         await provider.aclose()
     message = str(caught.value)
-    assert key not in message
+    assert key[:8] not in message
     assert f"HTTP {status}" in message
     if status in (401, 403):
         assert "Incorrect API key" not in message and "LLM_API_KEY" in message
+    else:
+        assert "Incorrect API key provided: ***" in message
 
 
 @pytest.mark.parametrize("server", ["lmstudio", "ollama"])
