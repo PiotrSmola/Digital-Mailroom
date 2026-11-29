@@ -82,6 +82,19 @@ reload. It uses its own Compose project (`<project>-mock`), so it runs next to t
 `docker compose -p digital-mailroom-mock -f compose.mock.yaml down`. Production builds never contain
 the mocks.
 
+### Browser smoke test with the real API
+
+The smoke test starts the production panel, PostgreSQL, RabbitMQ and the document workers
+with the fake LLM. It checks sign-in, document upload, details, live updates and sign-out.
+The test stack uses disposable data and has no published ports. From the repository root:
+
+```sh
+docker compose --env-file frontend/e2e/real.env -f compose.yaml -f compose.e2e.real.yaml run --build --rm e2e-real
+docker compose --env-file frontend/e2e/real.env -f compose.yaml -f compose.e2e.real.yaml down --volumes
+```
+
+If the test fails, inspect logs with the same Compose files before taking it down.
+
 ### Using a local model (optional)
 
 `LLM_PROVIDER` in `.env` selects the model backend: `fake` (default), `lmstudio` or `ollama`.
