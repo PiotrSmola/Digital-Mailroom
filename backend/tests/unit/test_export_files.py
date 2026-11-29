@@ -14,7 +14,7 @@ import io
 import os
 import uuid
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,7 @@ import pytest
 from lxml import etree
 
 from digital_mailroom.domain.types.invoice import Invoice
-from digital_mailroom.export.csv import BOM, COLUMNS, neutralise, render_csv
+from digital_mailroom.export.csv import COLUMNS, neutralise, render_csv
 from digital_mailroom.export.data import (
     ExportedInvoice,
     InvalidInvoiceData,
@@ -118,9 +118,20 @@ def invoice_data(**changes: Any) -> dict[str, Any]:
     return data
 
 
-def exported(document_id: uuid.UUID, **changes: Any) -> ExportedInvoice:
+def exported(
+    document_id: uuid.UUID,
+    *,
+    received_at: datetime = datetime(2026, 3, 16, 9, tzinfo=UTC),
+    approved_by: str | None = None,
+    **changes: Any,
+) -> ExportedInvoice:
     return ExportedInvoice(
-        document_id=document_id, invoice=Invoice.model_validate(invoice_data(**changes))
+        document_id=document_id,
+        invoice=Invoice.model_validate(invoice_data(**changes)),
+        received_date=received_at.date(),
+        received_at=received_at,
+        approved_at=received_at,
+        approved_by=approved_by,
     )
 
 
@@ -129,6 +140,8 @@ def sample_invoices() -> list[ExportedInvoice]:
     amounts and an injection attempt (B), a minimal paid one without optional values (C)."""
     attack = exported(
         DOC_B,
+        received_at=datetime(2026, 3, 16, 8, tzinfo=UTC),
+        approved_by="accounting@wektra.example",
         number="-KOR/1/2026",
         issue_date="2026-03-12",
         sale_date="2026-03-12",
@@ -153,6 +166,7 @@ def sample_invoices() -> list[ExportedInvoice]:
     )
     minimal = exported(
         DOC_C,
+        received_at=datetime(2026, 3, 31, 10, tzinfo=UTC),
         number="1/03/2026",
         issue_date="2026-03-02",
         sale_date="2026-03-02",
@@ -185,9 +199,7 @@ def _golden(path: Path, produced: bytes) -> None:
 
 
 def _csv_rows(data: bytes) -> list[list[str]]:
-    text = data.decode("utf-8")
-    assert text.startswith(BOM)
-    return list(csv.reader(io.StringIO(text[len(BOM) :], newline=""), delimiter=";"))
+    return list(csv.reader(io.StringIO(data.decode("utf-8"), newline="")))
 
 
 # ----------------------------------------------------------------------------- CSV
@@ -199,62 +211,51 @@ def test_csv_matches_the_golden_file() -> None:
 
 def test_csv_encoding_separator_and_line_ends() -> None:
     data = render_csv(sample_invoices())
-    assert data.startswith(b"\xef\xbb\xbf")  # UTF-8 byte order mark
-    body = data[3:]
-    assert body.count(b"\r\n") == body.count(b"\n")  # CRLF only
-    header = body.split(b"\r\n", 1)[0].decode()
-    assert header == ";".join(COLUMNS)
-    assert "Centrum Szkoleń".encode() in body  # UTF-8, not cp1250
+    assert not data.startswith(b"\xef\xbb\xbf")
+    assert data.count(b"\r\n") == data.count(b"\n")
+    assert data.split(b"\r\n", 1)[0].decode() == ",".join(COLUMNS)
+    assert "Biuro Serwis Sp. z o.o.".encode() in data
 
 
-def test_csv_has_one_row_per_line_in_export_order() -> None:
+def test_csv_has_one_row_per_invoice_in_receipt_order() -> None:
     rows = _csv_rows(render_csv(sample_invoices()))
     assert rows[0] == list(COLUMNS)
     body = [dict(zip(COLUMNS, row, strict=True)) for row in rows[1:]]
-    # C (2026-03-02) first; then A and B (both 2026-03-12) by number: "'-KOR..." is
-    # stored as "-KOR/1/2026", which sorts before "FV/...".
-    assert [(r["document_id"], r["line_position"]) for r in body] == [
-        (str(DOC_C), "1"),
-        (str(DOC_B), "1"),
-        (str(DOC_A), "1"),
-        (str(DOC_A), "2"),
-    ]
-    first_a = body[2]
-    assert first_a["invoice_total_gross"] == "1553.50"
-    assert first_a["line_quantity"] == "4"
-    assert first_a["issue_date"] == "2026-03-12"
-    assert first_a["payment_form"] == "6"
-    assert first_a["paid"] == "false"
-    second_a = body[3]
-    assert (second_a["line_unit"], second_a["line_quantity"], second_a["line_unit_net_price"]) == (
-        "",
-        "",
-        "",
-    )
-    assert second_a["line_vat_rate"] == "zw"
-    assert body[0]["line_vat_rate"] == "0 KR"
-    assert body[0]["paid"] == "true"
-    assert body[0]["payment_due_date"] == ""
+    assert [r["document_id"] for r in body] == [str(DOC_B), str(DOC_A), str(DOC_C)]
+    b, a, c = body
+    assert b["approved_by"] == "accounting@wektra.example"
+    assert (b["net_8"], b["vat_8"]) == ("-12.00", "-0.96")
+    assert a["approved_by"] == ""
+    assert a["approved_at"] == "2026-03-16T09:00:00+00:00"
+    assert a["received_date"] == "2026-03-16"
+    assert a["issue_date"] == "2026-03-12"
+    assert (a["net_23"], a["vat_23"], a["net_zw"]) == ("450.00", "103.50", "1000.00")
+    assert (a["net_8"], a["vat_8"], a["net_5"], a["vat_5"]) == ("", "", "", "")
+    assert a["total_gross"] == "1553.50"
+    assert a["payment_form"] == "6"
+    assert a["paid"] == "false"
+    assert c["received_date"] == "2026-03-31"
+    assert c["net_0"] == "20.00"
+    assert c["paid"] == "true"
+    assert c["due_date"] == ""
 
 
 def test_csv_quotes_separators_and_quotes_inside_fields() -> None:
-    rows = _csv_rows(render_csv([exported(DOC_A)]))
-    assert rows[1][COLUMNS.index("line_name")] == 'Papier ksero A4; karton "Premium"'
-    raw = render_csv([exported(DOC_A)]).decode("utf-8")
-    assert '"Papier ksero A4; karton ""Premium"""' in raw
+    name = 'Spółka, "Premium"'
+    item = exported(DOC_A, seller={**SELLER, "name": name})
+    data = render_csv([item])
+    assert _csv_rows(data)[1][COLUMNS.index("seller_name")] == name
+    assert '"Spółka, ""Premium"""' in data.decode()
 
 
 def test_csv_neutralises_formula_injection() -> None:
     rows = _csv_rows(render_csv(sample_invoices()))
-    attack = dict(zip(COLUMNS, rows[2], strict=True))
+    attack = dict(zip(COLUMNS, rows[1], strict=True))
     assert attack["document_id"] == str(DOC_B)
-    assert attack["seller_name"] == '\'=HYPERLINK("http://evil.example";"Kliknij")'
-    assert attack["line_name"] == "'@SUM(1+1) korekta"
-    assert attack["line_unit"] == "'+szt."
-    assert attack["invoice_number"] == "'-KOR/1/2026"
-    # Numbers stay numbers: a negative amount is not a formula.
-    assert attack["line_net_value"] == "-12.00"
-    assert attack["invoice_total_gross"] == "-12.96"
+    assert attack["seller_name"] == "'=HYPERLINK(\"http://evil.example\";\"Kliknij\")"
+    assert attack["number"] == "'-KOR/1/2026"
+    assert attack["total_net"] == "-12.00"
+    assert attack["total_gross"] == "-12.96"
 
 
 @pytest.mark.parametrize(
@@ -266,8 +267,8 @@ def test_csv_neutralises_formula_injection() -> None:
         ("@cmd", "'@cmd"),
         ("\t=1", "'\t=1"),
         ("\r=1", "'\r=1"),
-        ("-12.00", "-12.00"),
-        ("-7", "-7"),
+        ("-12.00", "'-12.00"),
+        ("-7", "'-7"),
         ("1234.50", "1234.50"),
         ("Faktura = 1", "Faktura = 1"),
         ("", ""),
@@ -280,7 +281,7 @@ def test_neutralise(value: str, expected: str) -> None:
 
 
 def test_csv_of_no_invoices_is_the_header_only() -> None:
-    assert render_csv([]) == (BOM + ";".join(COLUMNS) + "\r\n").encode()
+    assert render_csv([]) == (",".join(COLUMNS) + "\r\n").encode()
 
 
 # ----------------------------------------------------------------------------- XML
@@ -303,15 +304,15 @@ def test_xml_is_valid_against_the_documented_schema() -> None:
 @pytest.mark.parametrize(
     "mutate",
     [
-        lambda root: root.set("version", "2"),
-        lambda root: _first(root, "Number").__setattr__("text", " "),
-        lambda root: _first(root, "TotalGross").__setattr__("text", "12.5"),
-        lambda root: _first(root, "VatRate").__setattr__("text", "7"),
-        lambda root: _first(root, "Nip").__setattr__("text", "123"),
-        lambda root: _first(root, "Line").set("position", "0"),
-        lambda root: root.append(copy.deepcopy(_first(root, "Invoice"))),  # same documentId
+        lambda root: root.attrib.pop("from"),
+        lambda root: _first(root, "number").__setattr__("text", " "),
+        lambda root: _first(root, "total_gross").__setattr__("text", "12.5"),
+        lambda root: _first(root, "vat_rate").__setattr__("text", "7"),
+        lambda root: _first(root, "nip").__setattr__("text", "123"),
+        lambda root: _first(root, "position").__setattr__("text", "0"),
+        lambda root: root.append(copy.deepcopy(_first(root, "invoice"))),
     ],
-    ids=["version", "blank_text", "money_places", "rate", "nip", "position", "duplicate_document"],
+    ids=["from", "blank_text", "money_places", "rate", "nip", "position", "duplicate_document"],
 )
 def test_the_schema_refuses_what_the_format_excludes(mutate: Callable[[Any], None]) -> None:
     assert XSD_PATH is not None
@@ -330,32 +331,30 @@ def _first(root: Any, name: str) -> Any:
 def test_xml_content_and_order() -> None:
     root = etree.fromstring(render_xml(sample_invoices(), **RANGE))
     ns = {"e": NAMESPACE}
-    assert root.tag == f"{{{NAMESPACE}}}InvoiceExport"
-    assert (root.get("version"), root.get("dateFrom"), root.get("dateTo"), root.get("count")) == (
-        "1",
-        "2026-03-01",
-        "2026-03-31",
-        "3",
-    )
-    assert root.xpath("e:Invoice/@documentId", namespaces=ns) == [
-        str(DOC_C),
+    assert root.tag == f"{{{NAMESPACE}}}invoices"
+    assert (root.get("from"), root.get("to")) == ("2026-03-01", "2026-03-31")
+    assert root.xpath("e:invoice/@document-id", namespaces=ns) == [
         str(DOC_B),
         str(DOC_A),
+        str(DOC_C),
     ]
-    a = root.xpath("e:Invoice[@documentId=$id]", namespaces=ns, id=str(DOC_A))[0]
-    assert a.findtext("e:Seller/e:AddressLine1", namespaces=ns) == "ul. Głogowska 12"
-    assert a.xpath("e:Lines/e:Line/@position", namespaces=ns) == ["1", "2"]
-    assert a.findtext("e:Lines/e:Line[2]/e:VatRate", namespaces=ns) == "zw"
-    assert a.find("e:Lines/e:Line[2]/e:Quantity", namespaces=ns) is None  # absent: left out
-    assert a.findtext("e:TotalGross", namespaces=ns) == "1553.50"
-    assert a.findtext("e:Payment/e:Paid", namespaces=ns) == "false"
-    c = root.xpath("e:Invoice[@documentId=$id]", namespaces=ns, id=str(DOC_C))[0]
-    assert c.find("e:PlaceOfIssue", namespaces=ns) is None
-    assert c.find("e:Seller/e:AddressLine2", namespaces=ns) is None
-    assert c.findtext("e:Payment/e:PaymentDate", namespaces=ns) == "2026-03-02"
-    # XML needs no formula protection: the text is the data as approved.
-    b = root.xpath("e:Invoice[@documentId=$id]", namespaces=ns, id=str(DOC_B))[0]
-    assert b.findtext("e:Seller/e:Name", namespaces=ns).startswith("=HYPERLINK")
+    a = root.xpath("e:invoice[@document-id=$id]", namespaces=ns, id=str(DOC_A))[0]
+    assert a.get("received-date") == "2026-03-16"
+    assert a.get("approved-at") == "2026-03-16T09:00:00+00:00"
+    assert a.get("approved-by") is None
+    assert a.findtext("e:seller/e:address_line1", namespaces=ns) == "ul. Głogowska 12"
+    assert a.xpath("e:lines/e:line/e:position/text()", namespaces=ns) == ["1", "2"]
+    assert a.findtext("e:lines/e:line[2]/e:vat_rate", namespaces=ns) == "zw"
+    assert a.find("e:lines/e:line[2]/e:quantity", namespaces=ns) is None
+    assert a.findtext("e:total_gross", namespaces=ns) == "1553.50"
+    assert a.findtext("e:payment/e:paid", namespaces=ns) == "false"
+    c = root.xpath("e:invoice[@document-id=$id]", namespaces=ns, id=str(DOC_C))[0]
+    assert c.find("e:place_of_issue", namespaces=ns) is None
+    assert c.find("e:seller/e:address_line2", namespaces=ns) is None
+    assert c.findtext("e:payment/e:payment_date", namespaces=ns) == "2026-03-02"
+    b = root.xpath("e:invoice[@document-id=$id]", namespaces=ns, id=str(DOC_B))[0]
+    assert b.get("approved-by") == "accounting@wektra.example"
+    assert b.findtext("e:seller/e:name", namespaces=ns).startswith("=HYPERLINK")
 
 
 def test_xml_declaration_and_encoding() -> None:
@@ -368,7 +367,7 @@ def test_xml_replaces_characters_xml_cannot_hold() -> None:
     assert xml_text("a\x01b\x1fc￾d\te\nf") == "a�b�c�d\te\nf"
     item = exported(DOC_A, place_of_issue="Pozna\x07ń")
     root = etree.fromstring(render_xml([item], **RANGE))
-    assert root.findtext(f".//{{{NAMESPACE}}}PlaceOfIssue") == "Pozna�ń"
+    assert root.findtext(f".//{{{NAMESPACE}}}place_of_issue") == "Pozna�ń"
 
 
 def test_xml_refuses_an_empty_range() -> None:
@@ -387,9 +386,9 @@ def test_both_files_do_not_depend_on_the_input_order() -> None:
 
 
 def test_build_export_keeps_the_range_and_feeds_both_formats() -> None:
-    outside = exported(uuid.uuid4(), issue_date="2026-04-01", sale_date="2026-04-01")
+    outside = exported(uuid.uuid4(), received_at=datetime(2026, 4, 1, tzinfo=UTC))
     export = build_export([*sample_invoices(), outside], **RANGE)
-    assert [item.document_id for item in export.invoices] == [DOC_C, DOC_B, DOC_A]
+    assert [item.document_id for item in export.invoices] == [DOC_B, DOC_A, DOC_C]
     assert export_xml(export) == render_xml(sample_invoices(), **RANGE)
 
 

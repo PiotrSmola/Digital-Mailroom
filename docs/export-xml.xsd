@@ -1,52 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Digital Mailroom: XML export of approved invoices, format version 1.
-
-  Produced by backend/src/digital_mailroom/export/xml.py (GET /api/exports/invoices.xml).
-  A simple schema of this project, NOT KSeF FA(3): one Invoice element per approved
-  invoice whose issue date lies in [dateFrom, dateTo], ordered by issue date, number,
-  seller NIP and document id. The data is the invoice as approved (`final`, else
-  `extracted`), the same fields as the backend's `Invoice` model.
-
-  Conventions:
-  - amounts and quantities are decimal strings with a dot, exactly as stored:
-    money with 2 decimal places (1234.50, -12.00), unit prices with at least 2,
-    quantities without trailing zeros (2.5, 650);
-  - dates are xs:date (ISO 8601, 2026-03-12);
-  - an optional value that is absent is left out (no empty elements);
-  - text is whitespace-collapsed and never blank; a character XML 1.0 cannot hold is
-    written as U+FFFD;
-  - there is no generation timestamp: the same data always gives the same bytes.
-
-  A change that removes or renames anything is a new namespace version
-  (urn:digital-mailroom:invoice-export:2); adding optional elements is not.
+  REST invoice export, version 1. Each invoice was received during the inclusive range
+  and is approved or exported. Invoice data is in snake_case and optional values are
+  omitted when absent. Timestamps are ISO 8601 with a timezone.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
-           xmlns="urn:digital-mailroom:invoice-export:1"
-           xmlns:ie="urn:digital-mailroom:invoice-export:1"
-           targetNamespace="urn:digital-mailroom:invoice-export:1"
+           xmlns="urn:digital-mailroom:export:invoices:1"
+           xmlns:ie="urn:digital-mailroom:export:invoices:1"
+           targetNamespace="urn:digital-mailroom:export:invoices:1"
            elementFormDefault="qualified"
            attributeFormDefault="unqualified">
 
   <!-- ============================================================= root -->
 
-  <xs:element name="InvoiceExport">
+  <xs:element name="invoices">
     <xs:annotation>
-      <xs:documentation>The approved invoices issued in one date range.</xs:documentation>
+      <xs:documentation>The approved invoices received in one date range.</xs:documentation>
     </xs:annotation>
     <xs:complexType>
       <xs:sequence>
-        <xs:element name="Invoice" type="Invoice" minOccurs="0" maxOccurs="unbounded"/>
+        <xs:element name="invoice" type="Invoice" minOccurs="0" maxOccurs="unbounded"/>
       </xs:sequence>
-      <xs:attribute name="version" use="required" type="xs:string" fixed="1"/>
-      <xs:attribute name="dateFrom" use="required" type="xs:date"/>
-      <xs:attribute name="dateTo" use="required" type="xs:date"/>
-      <!-- The number of Invoice elements. -->
-      <xs:attribute name="count" use="required" type="xs:nonNegativeInteger"/>
+      <xs:attribute name="from" use="required" type="xs:date"/>
+      <xs:attribute name="to" use="required" type="xs:date"/>
     </xs:complexType>
     <xs:unique name="UniqueDocument">
-      <xs:selector xpath="ie:Invoice"/>
-      <xs:field xpath="@documentId"/>
+      <xs:selector xpath="ie:invoice"/>
+      <xs:field xpath="@document-id"/>
     </xs:unique>
   </xs:element>
 
@@ -55,95 +35,97 @@
   <xs:complexType name="Invoice">
     <xs:sequence>
       <!-- FA(3) P_2: the number exactly as printed. -->
-      <xs:element name="Number" type="Text256"/>
+      <xs:element name="number" type="Text256"/>
       <!-- P_1 -->
-      <xs:element name="IssueDate" type="xs:date"/>
+      <xs:element name="issue_date" type="xs:date"/>
       <!-- P_6: date of sale or delivery. -->
-      <xs:element name="SaleDate" type="xs:date"/>
+      <xs:element name="sale_date" type="xs:date"/>
       <!-- P_1M -->
-      <xs:element name="PlaceOfIssue" type="Text256" minOccurs="0"/>
-      <xs:element name="Currency" type="Currency"/>
-      <xs:element name="Seller" type="Party"/>
-      <xs:element name="Buyer" type="Party"/>
-      <xs:element name="Lines">
+      <xs:element name="place_of_issue" type="Text256" minOccurs="0"/>
+      <xs:element name="currency" type="Currency"/>
+      <xs:element name="seller" type="Party"/>
+      <xs:element name="buyer" type="Party"/>
+      <xs:element name="lines">
         <xs:complexType>
           <xs:sequence>
-            <xs:element name="Line" type="Line" maxOccurs="unbounded"/>
+            <xs:element name="line" type="Line" maxOccurs="unbounded"/>
           </xs:sequence>
         </xs:complexType>
         <xs:unique name="UniqueLinePosition">
-          <xs:selector xpath="ie:Line"/>
-          <xs:field xpath="@position"/>
+          <xs:selector xpath="ie:line"/>
+          <xs:field xpath="ie:position"/>
         </xs:unique>
       </xs:element>
-      <xs:element name="RateTotals">
+      <xs:element name="rate_totals">
         <xs:complexType>
           <xs:sequence>
-            <xs:element name="RateTotal" type="RateTotal" maxOccurs="unbounded"/>
+            <xs:element name="rate_total" type="RateTotal" maxOccurs="unbounded"/>
           </xs:sequence>
         </xs:complexType>
       </xs:element>
-      <xs:element name="TotalNet" type="Money"/>
-      <xs:element name="TotalVat" type="Money"/>
+      <xs:element name="total_net" type="Money"/>
+      <xs:element name="total_vat" type="Money"/>
       <!-- P_15 -->
-      <xs:element name="TotalGross" type="Money"/>
-      <xs:element name="Payment" type="Payment"/>
+      <xs:element name="total_gross" type="Money"/>
+      <xs:element name="payment" type="Payment"/>
       <!-- P_19A: legal basis of a VAT exemption, with exempt (zw) lines only. -->
-      <xs:element name="ExemptionBasis" type="Text256" minOccurs="0"/>
+      <xs:element name="exemption_basis" type="Text256" minOccurs="0"/>
     </xs:sequence>
     <!-- The id of the document in Digital Mailroom. -->
-    <xs:attribute name="documentId" use="required" type="Uuid"/>
+    <xs:attribute name="document-id" use="required" type="Uuid"/>
+    <xs:attribute name="received-date" use="required" type="xs:date"/>
+    <xs:attribute name="approved-at" use="required" type="xs:dateTime"/>
+    <xs:attribute name="approved-by" type="xs:string"/>
   </xs:complexType>
 
   <xs:complexType name="Party">
     <xs:sequence>
-      <xs:element name="Name" type="Text512"/>
-      <xs:element name="Nip" type="Nip"/>
+      <xs:element name="name" type="Text512"/>
+      <xs:element name="nip" type="Nip"/>
       <!-- Street and number, or the whole address on one line (FA(3) AdresL1). -->
-      <xs:element name="AddressLine1" type="Text512"/>
+      <xs:element name="address_line1" type="Text512"/>
       <!-- Postal code and city (AdresL2). -->
-      <xs:element name="AddressLine2" type="Text512" minOccurs="0"/>
-      <xs:element name="CountryCode" type="CountryCode"/>
+      <xs:element name="address_line2" type="Text512" minOccurs="0"/>
+      <xs:element name="country_code" type="CountryCode"/>
     </xs:sequence>
   </xs:complexType>
 
   <xs:complexType name="Line">
     <xs:sequence>
+      <xs:element name="position" type="xs:positiveInteger"/>
       <!-- P_7 -->
-      <xs:element name="Name" type="Text512"/>
+      <xs:element name="name" type="Text512"/>
       <!-- P_8A -->
-      <xs:element name="Unit" type="Text256" minOccurs="0"/>
+      <xs:element name="unit" type="Text256" minOccurs="0"/>
       <!-- P_8B -->
-      <xs:element name="Quantity" type="Quantity" minOccurs="0"/>
+      <xs:element name="quantity" type="Quantity" minOccurs="0"/>
       <!-- P_9A -->
-      <xs:element name="UnitNetPrice" type="UnitPrice" minOccurs="0"/>
+      <xs:element name="unit_net_price" type="UnitPrice" minOccurs="0"/>
       <!-- P_11 -->
-      <xs:element name="NetValue" type="Money"/>
+      <xs:element name="net_value" type="Money"/>
       <!-- P_12 -->
-      <xs:element name="VatRate" type="VatRate"/>
+      <xs:element name="vat_rate" type="VatRate"/>
     </xs:sequence>
-    <!-- Lp.: the line number, from 1. -->
-    <xs:attribute name="position" use="required" type="xs:positiveInteger"/>
   </xs:complexType>
 
   <xs:complexType name="RateTotal">
     <xs:sequence>
-      <xs:element name="Net" type="Money"/>
+      <xs:element name="rate" type="VatRate"/>
+      <xs:element name="net" type="Money"/>
       <!-- 0.00 for 0 KR and zw. -->
-      <xs:element name="Vat" type="Money"/>
+      <xs:element name="vat" type="Money"/>
     </xs:sequence>
-    <xs:attribute name="rate" use="required" type="VatRate"/>
   </xs:complexType>
 
   <xs:complexType name="Payment">
     <xs:sequence>
-      <xs:element name="DueDate" type="xs:date" minOccurs="0"/>
-      <xs:element name="Form" type="PaymentForm" minOccurs="0"/>
+      <xs:element name="due_date" type="xs:date" minOccurs="0"/>
+      <xs:element name="form" type="PaymentForm" minOccurs="0"/>
       <!-- The seller's account (NRB). -->
-      <xs:element name="BankAccount" type="Nrb" minOccurs="0"/>
+      <xs:element name="bank_account" type="Nrb" minOccurs="0"/>
       <!-- true only when the invoice states it is paid in full. -->
-      <xs:element name="Paid" type="xs:boolean"/>
-      <xs:element name="PaymentDate" type="xs:date" minOccurs="0"/>
+      <xs:element name="paid" type="xs:boolean"/>
+      <xs:element name="payment_date" type="xs:date" minOccurs="0"/>
     </xs:sequence>
   </xs:complexType>
 

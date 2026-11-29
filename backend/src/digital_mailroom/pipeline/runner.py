@@ -59,7 +59,6 @@ from digital_mailroom.db.models import (
     CODE_LENGTH,
     Department,
     Document,
-    Export,
     ExportStatus,
     StageRun,
     User,
@@ -77,6 +76,7 @@ from digital_mailroom.domain.status import (
     next_stage,
 )
 from digital_mailroom.export import has_exporter
+from digital_mailroom.export.data import APPROVAL_TIME
 from digital_mailroom.export.schedule import enqueue_export, record_export_attempt
 from digital_mailroom.log import get_logger
 from digital_mailroom.messaging.messages import (
@@ -295,24 +295,9 @@ class DatabaseLookups:
             return list((await session.scalars(statement)).all())
 
     async def approval(self, document_id: uuid.UUID) -> Approval:
-        last_validated = (
-            select(func.max(StageRun.finished_at))
-            .where(
-                StageRun.document_id == document_id,
-                StageRun.stage == Stage.VALIDATE,
-                StageRun.outcome == StageOutcome.OK,
-            )
-            .scalar_subquery()
-        )
         statement = (
-            select(
-                func.coalesce(
-                    Export.created_at, Document.reviewed_at, last_validated, Document.updated_at
-                ).label("approved_at"),
-                User.email,
-            )
+            select(APPROVAL_TIME, User.email)
             .select_from(Document)
-            .outerjoin(Export, Export.document_id == Document.id)
             .outerjoin(User, User.id == Document.reviewer_id)
             .where(Document.id == document_id)
         )
