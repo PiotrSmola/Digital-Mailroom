@@ -58,8 +58,12 @@ services:
     command: ["sh", "docker/check.sh"]
     # The committed example data set lives outside the backend build context; its tests
     # (tests/unit/test_fqa3_examples.py) look for it at /datasets and skip without it.
+    # The Compose file and .env.example are read by the test that every setting reaches
+    # the containers and is documented (tests/unit/test_settings_documented.py).
     volumes:
       - ./datasets:/datasets:ro
+      - ./compose.yaml:/repo/compose.yaml:ro
+      - ./.env.example:/repo/.env.example:ro
     environment:
       LOG_LEVEL: WARNING
       DATA_DIR: /tmp/data

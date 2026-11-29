@@ -1,13 +1,16 @@
-"""Text stage guards: a PDF whose text layer is not what its pages show is read by OCR,
-OCR runs in a limited number of slots, and one deadline covers the PDF reading, the wait
-for a slot and OCR of every page (within STAGE_TIMEOUT_TEXT). Also the settings that
-feed them and the fork server's preloaded modules.
+"""Text stage guards: OCR runs in a limited number of slots that never leak and that a
+stopping worker gives up; one deadline covers the PDF reading, the wait for a slot and
+OCR of every page (within STAGE_TIMEOUT_TEXT), and OCR cut short is retried. Also the
+settings that feed them and the fork server's preloaded modules. The visible text layer
+of a PDF has its own tests (`test_pdf_layer.py`).
 """
 
+import ast
 import asyncio
+import contextlib
 import hashlib
 import io
-import json
+import os
 import subprocess
 import sys
 import time
@@ -21,7 +24,6 @@ import pytest
 from PIL import Image
 
 from digital_mailroom.config import Settings
-from digital_mailroom.domain.document import ContentKind
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.extraction import ocr
 from digital_mailroom.messaging.topology import MAX_ATTEMPTS
@@ -32,6 +34,7 @@ from digital_mailroom.pipeline.contracts import (
     DocumentSnapshot,
     Retry,
     StageContext,
+    StageInterrupted,
     stored_path_for,
 )
 from digital_mailroom.pipeline.stages import build_handlers
@@ -110,90 +113,6 @@ FULL_PAGE_IMAGE = "q 595 0 0 842 0 0 cm /Im1 Do Q"
 LOGO_IMAGE = "q 120 0 0 60 40 760 cm /Im1 Do Q"
 
 
-# --------------------------------------------------------------- hidden text layer
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        text_at(50, 800),
-        text_at(50, 800, mode=1),  # stroked: visible
-        LOGO_IMAGE + " " + text_at(50, 700),  # a logo is not a scan
-    ],
-    ids=["filled", "stroked", "logo"],
-)
-def test_a_visible_text_layer_is_read(content: str) -> None:
-    outcome, text = text_stage.pdf_text(build_pdf(content))
-    assert outcome == "text"
-    assert "7/2026" in text
-
-
-@pytest.mark.parametrize(
-    ("content", "form", "reason"),
-    [
-        (text_at(50, 800, mode=3), None, "invisible text"),
-        (text_at(50, 800, mode=7), None, "invisible text"),
-        # Visible text, then a scan painted over it, or a scan with text over it.
-        (text_at(50, 800) + " " + FULL_PAGE_IMAGE, None, "covered by an image"),
-        (FULL_PAGE_IMAGE + " " + text_at(50, 800), None, "covered by an image"),
-        (text_at(700, 800), None, "outside the visible page"),
-        (text_at(50, -200), None, "outside the visible page"),
-        # The OCR layer of a searchable scan in a form XObject (as ocrmypdf writes it).
-        (FULL_PAGE_IMAGE + " /Fm1 Do", text_at(50, 800, mode=3), "invisible text"),
-        # A scan inside a form: the image fills -300..295 of the form, which is moved
-        # 300 points right, so it covers the page (the form's matrix applies).
-        (
-            "q 1 0 0 1 300 0 cm /Fm1 Do Q " + text_at(50, 800),
-            "q 595 0 0 842 -300 0 cm /Im1 Do Q",
-            "covered by an image",
-        ),
-    ],
-    ids=[
-        "mode-3",
-        "mode-7",
-        "under-a-scan",
-        "over-a-scan",
-        "right-of-the-page",
-        "below-the-page",
-        "ocr-layer-in-a-form",
-        "scan-in-a-moved-form",
-    ],
-)
-def test_a_text_layer_the_page_does_not_show_is_hidden(
-    content: str, form: str | None, reason: str
-) -> None:
-    outcome, value = text_stage.pdf_text(build_pdf(content, form=form))
-    assert outcome == "hidden"
-    assert value.startswith("page 1: ")
-    assert reason in value
-    assert "7/2026" not in value  # the reason, not the hidden text
-
-
-def test_an_image_in_a_form_counts_where_the_form_puts_it() -> None:
-    """The same image as in `scan-in-a-moved-form`, but the form is not moved: the image
-    covers only half the page, so the text layer is the document's."""
-    content = "/Fm1 Do " + text_at(350, 800)
-    outcome, _ = text_stage.pdf_text(build_pdf(content, form="q 595 0 0 842 -300 0 cm /Im1 Do Q"))
-    assert outcome == "text"
-
-
-def test_only_whitespace_in_invisible_mode_is_not_hidden_text() -> None:
-    content = text_at(50, 800) + " " + text_at(50, 700, mode=3, line="   ")
-    assert text_stage.pdf_text(build_pdf(content))[0] == "text"
-
-
-@needs_examples
-def test_the_example_pdfs_keep_their_text_layer() -> None:
-    lines = (EXAMPLES / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
-    entries = [json.loads(line) for line in lines]
-    pdfs = [entry for entry in entries if entry["path"].endswith(".pdf")]
-    assert pdfs
-    for entry in pdfs:
-        outcome, _ = text_stage.pdf_text((EXAMPLES / entry["path"]).read_bytes())
-        expected = "text" if entry["form"] == "pdf" else ("text", "hidden")
-        assert outcome in expected, entry["path"]
-
-
 # ---------------------------------------------------------------- the text stage
 
 
@@ -240,42 +159,6 @@ def _png() -> bytes:
 
 def _photo(tmp_path: Path) -> DocumentSnapshot:
     return _store(tmp_path, _png(), ".png", "image/png")
-
-
-async def test_a_hidden_layer_is_replaced_by_the_ocr_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The hidden text is not kept in the source text: only what OCR reads is."""
-    calls: list[object] = []
-
-    async def fake(fn: Any, *args: object, time_limit: float) -> object:
-        calls.append(fn)
-        if fn is text_stage.pdf_text:
-            (data,) = args
-            assert isinstance(data, bytes)
-            return text_stage.pdf_text(data)  # the real reader, in this process
-        assert fn is ocr.ocr_pdf_pages
-        return "ok", ocr.OcrResult(text="Faktura VAT nr 7/2026 Razem 99,00")
-
-    monkeypatch.setattr(text_stage, "run_isolated", fake)
-    pdf = build_pdf(FULL_PAGE_IMAGE + " " + text_at(50, 800, mode=3))
-    document = _store(tmp_path, pdf, ".pdf", "application/pdf")
-    result = await text_stage.TextStage()(_ctx(tmp_path), document)
-    assert calls == [text_stage.pdf_text, ocr.ocr_pdf_pages]
-    assert isinstance(result, Advance)
-    assert result.updates.content_kind is ContentKind.IMAGE
-    assert result.updates.source_text == "Faktura VAT nr 7/2026 Razem 99,00"
-
-
-async def test_a_hidden_layer_never_reaches_the_source_text(tmp_path: Path) -> None:
-    """End to end in child processes with Tesseract: a blank scan with an invisible
-    layer has no source text at all (OCR finds nothing on the white page)."""
-    pdf = build_pdf(FULL_PAGE_IMAGE + " " + text_at(50, 800, mode=3))
-    document = _store(tmp_path, pdf, ".pdf", "application/pdf")
-    result = await text_stage.TextStage()(_ctx(tmp_path), document)
-    assert isinstance(result, Advance)
-    assert result.updates.content_kind is ContentKind.IMAGE
-    assert "1234" not in (result.updates.source_text or "")
 
 
 async def test_ocr_runs_in_at_most_its_slots(
@@ -331,7 +214,7 @@ async def test_pdf_reading_and_ocr_share_one_deadline(
     budgets: list[object] = []
 
     async def fake(fn: Any, *args: object, time_limit: float) -> object:
-        if fn is text_stage.pdf_text:
+        if fn is text_stage.read_pdf:
             limits["pdf"] = time_limit
             await asyncio.sleep(0.5)
             return "text", ""  # a scan
@@ -388,13 +271,49 @@ def test_the_ocr_budget_is_shared_by_the_pages(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(ocr, "ocr_page", page)
     pdf = _three_pages()
-    outcome, result = ocr.ocr_pdf_pages(pdf, max_pages=3, budget=0.3)
+    outcome, result = ocr.ocr_pdf_pages(pdf, pages=3, budget=0.3)
     assert outcome == "ok" and isinstance(result, ocr.OcrResult)
     assert read == [1, 2]
-    assert (result.pages, result.text) == (2, "strona 1\n\nstrona 2")
+    assert (result.pages, result.pages_total, result.text) == (2, 3, "strona 1\n\nstrona 2")
+    assert not result.complete
+    assert result.page_texts == ((1, "strona 1"), (2, "strona 2"))
     read.clear()
-    assert ocr.ocr_pdf_pages(pdf, max_pages=3)[0] == "ok"
+    assert ocr.ocr_pdf_pages(pdf, pages=3)[0] == "ok"
     assert read == [1, 2, 3]
+
+
+def test_named_pages_are_read_in_order_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[int] = []
+
+    def page(image: Image.Image, *, page: int, language: str, deadline: float | None) -> Any:
+        read.append(page)
+        return ocr.OcrResult(text=f"strona {page}")
+
+    monkeypatch.setattr(ocr, "ocr_page", page)
+    outcome, result = ocr.ocr_pdf_pages(_three_pages(), pages=(2, 0, 2, 9))
+    assert outcome == "ok" and isinstance(result, ocr.OcrResult)
+    assert read == [1, 3]  # pages 0 and 2 (page 9 does not exist)
+    assert (result.pages, result.pages_total, result.complete) == (2, 2, True)
+
+
+async def test_ocr_cut_short_is_retried_then_kept_on_the_last_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake(fn: Any, *args: object, time_limit: float) -> object:
+        if fn is text_stage.read_pdf:
+            return "text", ""  # no text layer: the first pages go to OCR
+        return "ok", ocr.OcrResult(
+            text="Faktura nr 7", pages=1, pages_total=3, page_texts=((1, "Faktura nr 7"),)
+        )
+
+    monkeypatch.setattr(text_stage, "run_isolated", fake)
+    pdf = _store(tmp_path, b"%PDF-1.4 scan", ".pdf", "application/pdf")
+    first = await text_stage.TextStage()(_ctx(tmp_path), pdf)
+    assert isinstance(first, Retry) and first.error_code == STAGE_TIMEOUT
+    assert first.message == "OCR read 1 of 3 pages before the deadline"
+    last = await text_stage.TextStage()(_ctx(tmp_path, attempt=MAX_ATTEMPTS), pdf)
+    assert isinstance(last, Advance)
+    assert last.updates.source_text == "Faktura nr 7"
 
 
 def test_a_page_cut_off_by_the_budget_keeps_the_pages_before_it(
@@ -406,9 +325,9 @@ def test_a_page_cut_off_by_the_budget_keeps_the_pages_before_it(
         return ocr.OcrResult(text=f"strona {page}")
 
     monkeypatch.setattr(ocr, "ocr_page", page)
-    outcome, result = ocr.ocr_pdf_pages(_three_pages(), max_pages=3, budget=10)
+    outcome, result = ocr.ocr_pdf_pages(_three_pages(), pages=3, budget=10)
     assert outcome == "ok" and isinstance(result, ocr.OcrResult)
-    assert result.pages == 1
+    assert (result.pages, result.pages_total) == (1, 3)
 
 
 def test_a_first_page_out_of_budget_is_a_timeout() -> None:
@@ -489,63 +408,176 @@ def vars_of(stage: text_stage.TextStage) -> dict[str, object]:
     return {name: getattr(stage, name) for name in names}
 
 
+# --------------------------------------------------------------- slots and shutdown
+
+
+async def test_a_stopping_worker_gives_up_files_waiting_for_a_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file being read finishes; the one waiting raises `StageInterrupted` (the
+    runner requeues it), and so does a file that arrives after the stop."""
+    release = asyncio.Event()
+
+    async def reading(fn: Any, *args: object, time_limit: float) -> object:
+        await release.wait()
+        return "ok", ocr.OcrResult(text="Faktura")
+
+    monkeypatch.setattr(text_stage, "run_isolated", reading)
+    stage = text_stage.TextStage(ocr_slots=1)
+    busy = asyncio.create_task(stage(_ctx(tmp_path), _photo(tmp_path)))
+    waiting = asyncio.create_task(stage(_ctx(tmp_path), _photo(tmp_path)))
+    await asyncio.sleep(0.05)
+    stage.begin_shutdown()
+    with pytest.raises(StageInterrupted):
+        await waiting
+    with pytest.raises(StageInterrupted):
+        await stage(_ctx(tmp_path), _photo(tmp_path))
+    release.set()
+    assert isinstance(await busy, Advance)
+    assert stage._ocr_semaphore._value == 1  # no slot leaked
+
+
+async def test_an_ocr_slot_is_never_leaked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review probe: cancelled while reading or waiting, out of time, a crash, a past
+    deadline, and a deadline that ends just as a slot is granted."""
+    stage = text_stage.TextStage(stage_timeout=3.0, ocr_slots=1)
+    semaphore = stage._ocr_semaphore
+    loop = asyncio.get_running_loop()
+
+    async def hang(*args: object, time_limit: float) -> object:
+        await asyncio.sleep(100)
+        raise AssertionError
+
+    async def boom(*args: object, time_limit: float) -> object:
+        raise RuntimeError("boom")
+
+    async def answer(*args: object, time_limit: float) -> object:
+        return "ok", None
+
+    async def cancelled(task: asyncio.Task[object]) -> None:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    monkeypatch.setattr(text_stage, "run_isolated", hang)
+    running = asyncio.create_task(stage._run_ocr(ocr.ocr_image, (), loop.time() + 10))
+    await asyncio.sleep(0.05)
+    await cancelled(running)
+    assert semaphore._value == 1
+
+    holder = asyncio.create_task(stage._run_ocr(ocr.ocr_image, (), loop.time() + 10))
+    await asyncio.sleep(0.05)
+    waiter = asyncio.create_task(stage._run_ocr(ocr.ocr_image, (), loop.time() + 10))
+    await asyncio.sleep(0.05)
+    await cancelled(waiter)
+    with pytest.raises(isolation.IsolatedTimeout):
+        await stage._run_ocr(ocr.ocr_image, (), loop.time() + 0.1)
+    await cancelled(holder)
+    assert semaphore._value == 1
+
+    monkeypatch.setattr(text_stage, "run_isolated", boom)
+    with pytest.raises(RuntimeError):
+        await stage._run_ocr(ocr.ocr_image, (), loop.time() + 10)
+    with pytest.raises(isolation.IsolatedTimeout):
+        await stage._run_ocr(ocr.ocr_image, (), loop.time() - 1)
+    assert semaphore._value == 1
+
+    monkeypatch.setattr(text_stage, "run_isolated", answer)
+    for _ in range(100):
+        await semaphore.acquire()
+        deadline = loop.time() + 0.001
+        task = asyncio.create_task(stage._run_ocr(ocr.ocr_image, (), deadline))
+        await asyncio.sleep(0)
+        loop.call_at(deadline, semaphore.release)
+        with contextlib.suppress(isolation.IsolatedTimeout):
+            await task
+    await asyncio.sleep(0.01)
+    assert semaphore._value == 1
+
+
 # ------------------------------------------------------------------ preloading
 
+# A worker started the way Docker starts it (`python -m digital_mailroom.pipeline.worker`,
+# run here by runpy as `__main__`), its event loop replaced by a probe that times
+# isolated PDF readings. Run with `-W error::RuntimeWarning`: a child that warns dies.
+_WORKER_PROBE = """
+import asyncio, io, runpy, sys, time
 
-def test_the_preloaded_modules_import_and_the_main_module_is_added(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for name in isolation.PRELOAD_MODULES:
-        __import__(name)
-
-    class Spec:
-        def __init__(self, name: str) -> None:
-            self.name = name
-
-    class Main:
-        def __init__(self, name: str | None) -> None:
-            self.__spec__ = Spec(name) if name else None
-
-    for main, added in [
-        ("digital_mailroom.pipeline.worker", ["digital_mailroom.pipeline.worker"]),
-        ("pytest.__main__", []),  # importing it would run pytest in the fork server
-        (None, []),  # a script started by path
-    ]:
-        monkeypatch.setitem(sys.modules, "__main__", Main(main))
-        assert isolation._preload_modules() == [*isolation.PRELOAD_MODULES, *added]
+real_run = asyncio.run
 
 
-def test_an_isolated_pdf_reading_starts_quickly() -> None:
-    """A worker-like process (`python -m digital_mailroom.pipeline.worker` imports the
-    runner, the broker client and the database models): after the fork server has
-    started, a child reads a PDF without importing the worker again."""
-    script = (
-        "import asyncio, sys, time\n"
-        "import digital_mailroom.pipeline.worker\n"
-        "from digital_mailroom.pipeline.isolation import run_isolated\n"
-        "from digital_mailroom.pipeline.stages.text import pdf_text\n"
-        "async def main():\n"
-        "    data = sys.stdin.buffer.read()\n"
-        "    await run_isolated(len, b'', time_limit=60)\n"
-        "    start = time.perf_counter()\n"
-        "    for _ in range(3):\n"
-        "        assert (await run_isolated(pdf_text, data, time_limit=60))[0] == 'text'\n"
-        "    print((time.perf_counter() - start) / 3)\n"
-        "if __name__ == '__main__':\n"
-        "    asyncio.run(main())\n"
+async def probe():
+    from PIL import Image
+
+    from digital_mailroom.extraction.pdf_layer import pdf_text
+    from digital_mailroom.pipeline.isolation import run_isolated
+
+    buffer = io.BytesIO()
+    Image.new("L", (100, 140), 255).save(buffer, format="PDF")
+    data = buffer.getvalue()
+    await run_isolated(len, b"", time_limit=60)  # starts the fork server
+    start = time.perf_counter()
+    for _ in range(5):
+        assert (await run_isolated(pdf_text, data, time_limit=60))[0] == "text"
+    print((time.perf_counter() - start) / 5)
+    return 0
+
+
+def fake_run(coroutine, **kwargs):
+    coroutine.close()
+    return real_run(probe())
+
+
+asyncio.run = fake_run
+sys.argv = ["worker", "--pool", "io", "--heartbeat-file", sys.argv[1]]
+runpy.run_module("digital_mailroom.pipeline.worker", run_name="__main__", alter_sys=True)
+"""
+
+
+def test_an_isolated_call_in_a_worker_starts_quickly_and_warns_nothing(tmp_path: Path) -> None:
+    """About 30 ms per call with the preload, 80 ms without the worker's imports and
+    1.3 s with pdfium alone (the child imports the whole worker again)."""
+    (tmp_path / "worker_probe.py").write_text(_WORKER_PROBE, encoding="utf-8")
+    source = Path(isolation.__file__).resolve().parents[2]
+    completed = subprocess.run(  # noqa: S603 - this interpreter, a fixed module
+        [sys.executable, "-W", "error::RuntimeWarning", "-m", "worker_probe", str(tmp_path / "hb")],
+        capture_output=True,
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": f"{source}{os.pathsep}{tmp_path}"},
+        timeout=180,
+        check=False,
     )
-    module = Path(__file__).with_name("_preload_probe_tmp.py")
-    try:
-        module.write_text(script, encoding="utf-8")
-        completed = subprocess.run(  # noqa: S603 - this interpreter, a fixed module
-            [sys.executable, "-m", module.stem],
-            input=build_pdf(text_at(50, 800)),
-            capture_output=True,
-            cwd=module.parent,
-            timeout=120,
-            check=True,
-        )
-    finally:
-        module.unlink(missing_ok=True)
-    seconds = float(completed.stdout.decode().strip())
-    assert seconds < 0.5, f"an isolated call took {seconds:.2f} s"
+    assert completed.returncode == 0, completed.stderr.decode()[-2000:]
+    assert b"RuntimeWarning" not in completed.stderr
+    seconds = float(completed.stdout.decode().strip().splitlines()[-1])
+    assert seconds < 0.3, f"an isolated call took {seconds:.2f} s"
+
+
+def test_the_fork_server_preloads_what_the_worker_imports(tmp_path: Path) -> None:
+    """Every module the worker's main module imports is in sys.modules once the preload
+    list is imported (in a fresh interpreter), so a child's re-run of it imports nothing."""
+    worker = Path(isolation.__file__).with_name("worker.py")
+    tree = ast.parse(worker.read_text(encoding="utf-8"))
+    imported = sorted(
+        {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
+        | {node.module for node in tree.body if isinstance(node, ast.ImportFrom) and node.module}
+    )
+    script = (
+        "import importlib, sys\n"
+        "from digital_mailroom.pipeline.isolation import PRELOAD_MODULES\n"
+        "for name in PRELOAD_MODULES:\n"
+        "    importlib.import_module(name)\n"
+        f"wanted = {imported!r}\n"
+        "print([name for name in wanted if name not in sys.modules])\n"
+    )
+    source = Path(isolation.__file__).resolve().parents[2]
+    completed = subprocess.run(  # noqa: S603 - this interpreter, a fixed script
+        [sys.executable, "-c", script],
+        capture_output=True,
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(source)},
+        timeout=120,
+        check=True,
+    )
+    assert completed.stdout.decode().strip() == "[]"
+    assert "digital_mailroom.pipeline.worker" not in isolation.PRELOAD_MODULES

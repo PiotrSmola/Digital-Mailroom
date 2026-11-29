@@ -18,9 +18,11 @@ What a request looks like:
   the body to both servers, "none" included: it switches thinking off. Ollama (since
   0.13) maps "none" to `think: false`, which every model accepts, while a thinking model
   that gets no `reasoning_effort` thinks by default. A server that refuses the parameter
-  (HTTP 400 about thinking or reasoning: an older Ollama, or an effort other than "none"
-  for a model that cannot think) is asked again without it, for that model from then on
-  (logged as `llm_reasoning_effort_unsupported`).
+  with a known message (`_REASONING_REFUSED`: an older Ollama, or an effort other than
+  "none" for a model that cannot think) is asked again without it, for that model for
+  the next `NO_REASONING_SECONDS` (logged as `llm_reasoning_effort_unsupported` with the
+  effort). Any other HTTP 400 is a `RequestRejected` and changes nothing; a message that
+  matches both the schema and the reasoning refusal counts as a schema refusal.
 - Context length: Ollama's `/v1/chat/completions` has no field for `num_ctx` (it builds
   the model options from the OpenAI fields only and ignores unknown ones), so the
   context is set on the Ollama server (`OLLAMA_CONTEXT_LENGTH`, or `num_ctx` in a
@@ -43,12 +45,15 @@ Failures map to the provider errors (`llm.provider`): no connection, a timeout, 
 408, 409 or 429 -> `ProviderUnavailable` (retried); HTTP 401/403, 404 or a model the
 server does not have -> `ProviderNotConfigured`; any other refusal -> `RequestRejected`.
 The SDK's own retries are off: the pipeline's retry queue does that, with its delays.
+Messages never carry credentials: the base URL is shown without `user:password@`, the
+API key is masked in server texts, and a 401/403 text is left out entirely.
 """
 
 import asyncio
 import base64
 import dataclasses
 import re
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -116,9 +121,20 @@ _MISSING_MODEL: Final = re.compile(
 )
 # A refusal of the structured-output request itself.
 _SCHEMA_REFUSED: Final = re.compile(r"response_format|json_schema|schema|grammar", re.IGNORECASE)
-# A refusal of `reasoning_effort` (Ollama: `"<model>" does not support thinking`,
-# `invalid reasoning value: ...`, older versions `invalid think value`).
-_REASONING_REFUSED: Final = re.compile(r"\bthink|reasoning", re.IGNORECASE)
+# A refusal of `reasoning_effort`, only the known messages (Ollama: `"<model>" does not
+# support thinking`, `invalid reasoning value: ...`, older versions `invalid think
+# value`; other servers name the parameter). A message that also matches
+# `_SCHEMA_REFUSED` counts as a schema refusal.
+_REASONING_REFUSED: Final = re.compile(
+    r"does not support thinking|invalid (reasoning|think) value|reasoning_effort"
+    r"|(unknown|unsupported|unrecognized|unexpected) (parameter|field|argument|key).*reasoning",
+    re.IGNORECASE,
+)
+# How long a model is asked without `reasoning_effort` after its server refused it: a
+# server updated or a model swapped under the same name gets it again later.
+NO_REASONING_SECONDS: Final = 6 * 3600.0
+# `scheme://user:password@host`: the credentials are cut from messages.
+_USERINFO: Final = re.compile(r"(?<=://)[^/@\s]+@")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -142,6 +158,22 @@ class ProviderConfig:
     # sent (see the module documentation); it only warns about a full context.
     context_length: int | None = None
 
+    @property
+    def shown_url(self) -> str:
+        """`base_url` for messages: without credentials in it."""
+        return _USERINFO.sub("", self.base_url)
+
+    def __repr__(self) -> str:
+        # The dataclass keeps a class's own `__repr__`: no API key, no URL credentials.
+        values = {
+            field.name: getattr(self, field.name)
+            for field in dataclasses.fields(self)
+            if field.repr
+        }
+        values["base_url"] = self.shown_url
+        shown = ", ".join(f"{name}={value!r}" for name, value in values.items())
+        return f"{type(self).__name__}({shown})"
+
     @classmethod
     def from_settings(cls, settings: Settings) -> "ProviderConfig":
         context_length: int | None = None
@@ -151,7 +183,7 @@ class ProviderConfig:
         elif settings.llm_provider == "ollama":
             kind = "ollama"
             base_url = settings.ollama_base_url
-            context_length = getattr(settings, "ollama_num_ctx", None)
+            context_length = settings.ollama_num_ctx
         else:
             raise ProviderNotConfigured(
                 f"LLM_PROVIDER={settings.llm_provider} is not an OpenAI-compatible server"
@@ -215,8 +247,8 @@ class OpenAICompatibleProvider:
         )
         # Models whose server refused `response_format: json_schema`.
         self._schemaless: set[str] = set()
-        # Models whose server refused `reasoning_effort`.
-        self._no_reasoning: set[str] = set()
+        # Models whose server refused `reasoning_effort`, until when (`time.monotonic`).
+        self._no_reasoning: dict[str, float] = {}
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "OpenAICompatibleProvider":
@@ -422,17 +454,28 @@ class OpenAICompatibleProvider:
                     max_tokens,
                     deadline,
                     structured=model not in self._schemaless,
-                    reasoning=model not in self._no_reasoning,
+                    reasoning=self._no_reasoning.get(model, 0.0) <= time.monotonic(),
                 )
             except _SchemaRefused as refused:
                 self._schemaless.add(model)
-                event = "llm_structured_output_unsupported"
-                detail = str(refused)
+                logger.warning(
+                    "llm_structured_output_unsupported",
+                    model=model,
+                    detail=str(refused),
+                    purpose=purpose,
+                    attempt=attempt,
+                )
             except _ReasoningRefused as refused:
-                self._no_reasoning.add(model)
-                event = "llm_reasoning_effort_unsupported"
-                detail = str(refused)
-            logger.warning(event, model=model, detail=detail, purpose=purpose, attempt=attempt)
+                self._no_reasoning[model] = time.monotonic() + NO_REASONING_SECONDS
+                logger.warning(
+                    "llm_reasoning_effort_unsupported",
+                    model=model,
+                    effort=self._config.reasoning_effort,
+                    detail=str(refused),
+                    purpose=purpose,
+                    attempt=attempt,
+                    retry_after_hours=NO_REASONING_SECONDS / 3600,
+                )
 
     async def _request(
         self,
@@ -473,21 +516,21 @@ class OpenAICompatibleProvider:
             )
         except openai.APITimeoutError:
             raise ProviderUnavailable(
-                f"{config.kind}: no answer from {config.base_url} within {timeout:g} s",
+                f"{config.kind}: no answer from {config.shown_url} within {timeout:g} s",
                 model=model,
             ) from None
         except openai.APIConnectionError as error:
             cause = error.__cause__ or error
             raise ProviderUnavailable(
-                f"{config.kind}: cannot reach {config.base_url} ({type(cause).__name__}: "
-                f"{cause}); is the server running?",
+                f"{config.kind}: cannot reach {config.shown_url} ({type(cause).__name__}: "
+                f"{self._scrub(str(cause))}); is the server running?",
                 model=model,
             ) from None
         except openai.APIStatusError as error:
             raise self._status_error(error, model, structured, reasoning) from None
         except openai.OpenAIError as error:
             raise ProviderUnavailable(
-                f"{config.kind}: {type(error).__name__}: {error}", model=model
+                f"{config.kind}: {type(error).__name__}: {self._scrub(str(error))}", model=model
             ) from None
         seconds = loop.time() - started
         choice = completion.choices[0] if completion.choices else None
@@ -528,13 +571,14 @@ class OpenAICompatibleProvider:
     ) -> Exception:
         config = self._config
         status = error.status_code
-        detail = _detail(error)
-        where = f"{config.kind} at {config.base_url}"
+        where = f"{config.kind} at {config.shown_url}"
         if status in (401, 403):
+            # The server's text may quote the key (or part of it): it is not shown.
             return ProviderNotConfigured(
-                f"{where} refused the request (HTTP {status}: {detail}); check LLM_API_KEY",
+                f"{where} refused the request (HTTP {status}); check LLM_API_KEY",
                 model=model,
             )
+        detail = self._scrub(_detail(error))
         if status == 404 or _MISSING_MODEL.search(detail):
             return ProviderNotConfigured(
                 f"{where} has no model {model!r} (HTTP {status}: {detail}); load or pull it, "
@@ -543,13 +587,21 @@ class OpenAICompatibleProvider:
             )
         if status in (408, 409, 425, 429) or status >= 500:
             return ProviderUnavailable(f"{where}: HTTP {status}: {detail}", model=model)
-        if reasoning and _REASONING_REFUSED.search(detail):
-            return _ReasoningRefused(f"HTTP {status}: {detail}", model=model)
         if structured and _SCHEMA_REFUSED.search(detail):
             return _SchemaRefused(f"HTTP {status}: {detail}", model=model)
+        if reasoning and _REASONING_REFUSED.search(detail):
+            return _ReasoningRefused(f"HTTP {status}: {detail}", model=model)
         return RequestRejected(
             f"{where} refused the request (HTTP {status}: {detail})", model=model
         )
+
+    def _scrub(self, text: str) -> str:
+        """`text` without URL credentials and without the API key."""
+        text = _USERINFO.sub("", text)
+        key = self._config.api_key
+        if len(key) >= 8:  # a short key would blank out ordinary words
+            text = text.replace(key, "***")
+        return text
 
 
 def image_part(jpeg: bytes) -> ChatCompletionContentPartImageParam:

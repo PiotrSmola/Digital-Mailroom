@@ -44,19 +44,14 @@ becomes U+FFFD, so the source text is always valid UTF-8.
 """
 
 import asyncio
-import ctypes
 import email.parser
 import email.policy
-import functools
 import html.parser
 import os
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from email.message import EmailMessage
 from typing import Any, Final
-
-import pypdfium2
-import pypdfium2.raw as pdfium_c
 
 from digital_mailroom.config import Settings
 from digital_mailroom.domain.document import ContentKind
@@ -64,6 +59,10 @@ from digital_mailroom.domain.status import DocumentStatus
 from digital_mailroom.extraction import ocr
 from digital_mailroom.extraction.ksef import parse_fa3
 from digital_mailroom.extraction.ksef.variants import INVOICE_ROOT, local_name
+from digital_mailroom.extraction.pdf_layer import PdfLayer
+from digital_mailroom.extraction.pdf_layer import pdf_text as pdf_text  # re-exported
+from digital_mailroom.extraction.pdf_layer import read_pdf as read_pdf  # re-exported
+from digital_mailroom.log import get_logger
 from digital_mailroom.messaging.topology import MAX_ATTEMPTS
 from digital_mailroom.pipeline.contracts import (
     STAGE_TIMEOUT,
@@ -74,6 +73,7 @@ from digital_mailroom.pipeline.contracts import (
     Fail,
     Retry,
     StageContext,
+    StageInterrupted,
     StageResult,
 )
 from digital_mailroom.pipeline.isolation import IsolatedCrash, IsolatedTimeout, run_isolated
@@ -95,19 +95,12 @@ PNG_MAGIC: Final = b"\x89PNG\r\n\x1a\n"
 IMAGE_MAGIC: Final = {JPEG_CONTENT_TYPE: JPEG_MAGIC, PNG_CONTENT_TYPE: PNG_MAGIC}
 UTF8_BOM: Final = b"\xef\xbb\xbf"
 UTF16_BOMS: Final = (b"\xff\xfe", b"\xfe\xff")
-# A PDF with fewer non-whitespace characters than this in its text layer is a scan.
+# A PDF with fewer visible non-whitespace characters than this, and no page
+# `extraction.pdf_layer` flagged, is still read by OCR (its first OCR_MAX_PDF_PAGES pages).
 MIN_PDF_TEXT_CHARS: Final = 50
-# Text is read from at most this many pages (an invoice has one or two).
-MAX_PDF_TEXT_PAGES: Final = 50
 # Longest reading one PDF may take (in its child process) before the child is killed,
 # within the stage's time budget.
 PDF_TIMEOUT_SECONDS: Final = 60.0
-# Text render modes that paint nothing: 3 (invisible) and 7 (clip only).
-INVISIBLE_RENDER_MODES: Final = frozenset({3, 7})
-# An image covering this share of the visible page makes the page a scan.
-FULL_PAGE_IMAGE_SHARE: Final = 0.85
-# Nested forms (XObjects) entered when looking for hidden text and page images.
-MAX_FORM_DEPTH: Final = 8
 # The handler's own time budget ends this long before the stage timeout (at most this
 # share of it), so it reports a slow reader itself before the runner cancels it.
 STAGE_MARGIN_SECONDS: Final = 5.0
@@ -144,176 +137,6 @@ def clean_text(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------- PDF
-
-
-type _Matrix = tuple[float, float, float, float, float, float]  # pdfium (a, b, c, d, e, f)
-type _Box = tuple[float, float, float, float]  # (left, bottom, right, top)
-
-_IDENTITY: Final[_Matrix] = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-
-
-def _compose(inner: _Matrix, outer: _Matrix) -> _Matrix:
-    """`inner` then `outer` (a child of a form: its matrix, then the form's)."""
-    a, b, c, d, e, f = inner
-    oa, ob, oc, od, oe, of = outer
-    return (
-        a * oa + b * oc,
-        a * ob + b * od,
-        c * oa + d * oc,
-        c * ob + d * od,
-        e * oa + f * oc + oe,
-        e * ob + f * od + of,
-    )
-
-
-def _transform(box: _Box, matrix: _Matrix) -> _Box:
-    if matrix == _IDENTITY:
-        return box
-    a, b, c, d, e, f = matrix
-    left, bottom, right, top = box
-    xs, ys = [], []
-    for x, y in ((left, bottom), (left, top), (right, bottom), (right, top)):
-        xs.append(a * x + c * y + e)
-        ys.append(b * x + d * y + f)
-    return min(xs), min(ys), max(xs), max(ys)
-
-
-def _overlap(box: _Box, page: _Box) -> float:
-    width = min(box[2], page[2]) - max(box[0], page[0])
-    height = min(box[3], page[3]) - max(box[1], page[1])
-    return max(0.0, width) * max(0.0, height)
-
-
-def _object_box(obj: object) -> _Box | None:
-    values = [ctypes.c_float() for _ in range(4)]
-    if not pdfium_c.FPDFPageObj_GetBounds(obj, *(ctypes.byref(value) for value in values)):
-        return None
-    left, bottom, right, top = (value.value for value in values)
-    return left, bottom, right, top
-
-
-def _object_text(obj: object, textpage: object) -> str:
-    size = pdfium_c.FPDFTextObj_GetText(obj, textpage, None, 0)  # bytes, UTF-16 with NUL
-    if size <= 2:
-        return ""
-    buffer = (ctypes.c_ushort * (size // 2))()
-    pdfium_c.FPDFTextObj_GetText(obj, textpage, buffer, size)
-    return bytes(buffer)[: size - 2].decode("utf-16-le", "replace")
-
-
-def _page_objects(page: pypdfium2.PdfPage) -> Iterator[tuple[int, object, _Matrix]]:
-    """Every object of `page` with the matrix from its parent form to the page
-    (`FPDFPageObj_GetBounds` of an object inside a form is in the form's space), forms
-    entered up to `MAX_FORM_DEPTH` deep."""
-
-    def walk(
-        count: int, get: Callable[[int], object], matrix: _Matrix, depth: int
-    ) -> Iterator[tuple[int, object, _Matrix]]:
-        for index in range(count):
-            obj = get(index)
-            if not obj:
-                continue
-            kind = pdfium_c.FPDFPageObj_GetType(obj)
-            yield kind, obj, matrix
-            if kind == pdfium_c.FPDF_PAGEOBJ_FORM and depth < MAX_FORM_DEPTH:
-                form = pdfium_c.FS_MATRIX()
-                own = (
-                    (form.a, form.b, form.c, form.d, form.e, form.f)
-                    if pdfium_c.FPDFPageObj_GetMatrix(obj, ctypes.byref(form))
-                    else _IDENTITY
-                )
-                yield from walk(
-                    pdfium_c.FPDFFormObj_CountObjects(obj),
-                    functools.partial(pdfium_c.FPDFFormObj_GetObject, obj),
-                    _compose(own, matrix),
-                    depth + 1,
-                )
-
-    raw = page.raw
-    return walk(
-        pdfium_c.FPDFPage_CountObjects(raw),
-        functools.partial(pdfium_c.FPDFPage_GetObject, raw),
-        _IDENTITY,
-        0,
-    )
-
-
-def hidden_text_reason(page: pypdfium2.PdfPage, textpage: pypdfium2.PdfTextPage) -> str | None:
-    """Why the text layer of `page` cannot be what a reader sees, or None: text drawn
-    invisibly (render mode 3 or 7: the OCR layer of a searchable scan, or text planted
-    to be read by machines only), text outside the visible page, or any text on a page
-    covered by an image (`FULL_PAGE_IMAGE_SHARE`: a scan, the text above or below it is
-    not what the image shows)."""
-    left, bottom, right, top = page.get_cropbox()
-    visible: _Box = (min(left, right), min(bottom, top), max(left, right), max(bottom, top))
-    area = (visible[2] - visible[0]) * (visible[3] - visible[1])
-    invisible = outside = shown = 0
-    full_page_image = False
-    for kind, obj, matrix in _page_objects(page):
-        if kind == pdfium_c.FPDF_PAGEOBJ_IMAGE:
-            box = _object_box(obj)
-            if area > 0 and box is not None:
-                covered = _overlap(_transform(box, matrix), visible)
-                full_page_image = full_page_image or covered >= FULL_PAGE_IMAGE_SHARE * area
-            continue
-        if kind != pdfium_c.FPDF_PAGEOBJ_TEXT:
-            continue
-        chars = _printable_count(_object_text(obj, textpage.raw))
-        if not chars:
-            continue
-        box = _object_box(obj)
-        if pdfium_c.FPDFTextObj_GetTextRenderMode(obj) in INVISIBLE_RENDER_MODES:
-            invisible += chars
-        elif box is not None and _overlap(_transform(box, matrix), visible) <= 0:
-            outside += chars
-        else:
-            shown += chars
-    if invisible:
-        return f"{invisible} characters of invisible text (render mode 3 or 7)"
-    if outside:
-        return f"{outside} characters of text outside the visible page"
-    if full_page_image and shown:
-        return f"{shown} characters of text on a page covered by an image"
-    return None
-
-
-def pdf_text(data: bytes) -> tuple[str, str]:
-    """The text layer of every page (up to `MAX_PDF_TEXT_PAGES`), pages separated by a
-    blank line, as `("text", text)`; `("hidden", reason)` when a page's text layer is not
-    what the page shows (`hidden_text_reason`): such a PDF is read by OCR, so the hidden
-    text cannot confirm the values it holds; or `("corrupt", reason)` when pdfium refuses
-    the file or one of its pages.
-
-    Runs in a child process (`run_isolated`): it returns its expected failure instead of
-    raising one (exceptions with their own constructor do not survive pickling).
-    """
-    try:
-        document = pypdfium2.PdfDocument(data)
-    except pypdfium2.PdfiumError as error:
-        return "corrupt", f"PDF cannot be opened: {error}"
-    pages: list[str] = []
-    hidden: str | None = None
-    try:
-        for index in range(min(len(document), MAX_PDF_TEXT_PAGES)):
-            page = document[index]
-            try:
-                textpage = page.get_textpage()
-                try:
-                    pages.append(str(textpage.get_text_range()))
-                    reason = hidden_text_reason(page, textpage)
-                    if reason is not None and hidden is None:
-                        hidden = f"page {index + 1}: {reason}"
-                finally:
-                    textpage.close()
-            finally:
-                page.close()
-    except pypdfium2.PdfiumError as error:
-        return "corrupt", f"PDF page {len(pages) + 1} cannot be read: {error}"
-    finally:
-        document.close()
-    if hidden is not None:
-        return "hidden", hidden
-    return "text", "\n\n".join(pages)
 
 
 def _printable_count(text: str) -> int:
@@ -454,18 +277,25 @@ def stage_budget(stage_timeout: float) -> float:
     return stage_timeout - min(STAGE_MARGIN_SECONDS, stage_timeout * STAGE_MARGIN_SHARE)
 
 
+logger = get_logger(__name__)
+
+
 class TextStage:
     """The text stage handler; one per worker process (`build_handlers`).
 
     Time: everything one file needs (the PDF reading, the wait for an OCR slot, OCR of
-    all its pages) shares one deadline, `stage_budget(stage_timeout)` after the handler
+    its pages) shares one deadline, `stage_budget(stage_timeout)` after the handler
     starts, so a slow file ends with the handler's own answer (retried, or on the last
-    attempt without OCR text) rather than with the runner cancelling it. Within it the
-    PDF reading may take `pdf_timeout` and OCR `ocr_timeout` seconds at most.
+    attempt without the OCR text it lacks) rather than with the runner cancelling it.
+    Within it the PDF reading may take `pdf_timeout` and OCR `ocr_timeout` seconds.
+    OCR that read only some of its pages before the deadline is retried, and accepted
+    as it is on the last attempt (the missing pages' values stay `uncertain`).
 
     `ocr_slots`: OCR runs at once in this process (one CPU core each, `OCR_CONCURRENCY`);
-    `ocr_max_pdf_pages` and `ocr_language`: see `config.Settings` (`OCR_MAX_PDF_PAGES`,
-    `OCR_LANGUAGE`).
+    `ocr_max_pdf_pages` (at most this many pages of one PDF are read by OCR) and
+    `ocr_language`: see `config.Settings`. When the worker stops (`begin_shutdown`), a
+    file still waiting for a slot gives up (`StageInterrupted`: the runner hands its
+    message back to the queue at once); the files being read finish.
     """
 
     def __init__(
@@ -485,6 +315,7 @@ class TextStage:
         self._ocr_language = ocr_language
         self.ocr_slots = ocr_slots or os.process_cpu_count() or 1
         self._ocr_semaphore = asyncio.Semaphore(self.ocr_slots)
+        self._stopping = asyncio.Event()
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "TextStage":
@@ -495,6 +326,10 @@ class TextStage:
             ocr_language=settings.ocr_language,
             ocr_slots=settings.ocr_slots,
         )
+
+    def begin_shutdown(self) -> None:
+        """The worker is stopping: files waiting for an OCR slot give up."""
+        self._stopping.set()
 
     async def __call__(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult:
         deadline = asyncio.get_running_loop().time() + self._budget
@@ -509,11 +344,12 @@ class TextStage:
             kind, text = await asyncio.to_thread(read_content, data, document.content_type)
         except _FileProblem as problem:
             return Fail(problem.code, str(problem))
-        if kind is ContentKind.IMAGE:
-            return await self._ocr(
-                ctx, ocr.ocr_image, (data, self._ocr_language), deadline, layer_text=None
-            )
-        return _text_ready(kind, text)
+        if kind is not ContentKind.IMAGE:
+            return _text_ready(kind, text)
+        read = await self._read_by_ocr(ctx, ocr.ocr_image, (data, self._ocr_language), deadline)
+        if isinstance(read, Retry | Fail):
+            return read
+        return _text_ready(ContentKind.IMAGE, _ocr_text(read) or None)
 
     async def _pdf(self, ctx: StageContext, data: bytes, deadline: float) -> StageResult:
         if not data.startswith(PDF_MAGIC):
@@ -522,73 +358,103 @@ class TextStage:
         try:
             if limit <= 0:
                 raise IsolatedTimeout
-            outcome, value = await run_isolated(pdf_text, data, time_limit=limit)
+            outcome, value = await run_isolated(read_pdf, data, time_limit=limit)
         except IsolatedTimeout:
             return Retry(STAGE_TIMEOUT, f"reading the PDF took longer than {limit:.3g} s")
         except IsolatedCrash as error:
             return Retry(UNEXPECTED_ERROR, clean_text(f"the PDF reader failed: {error}"))
         if outcome == "corrupt":
-            return Fail(CORRUPT_FILE, clean_text(value))
-        if outcome == "hidden":
-            # The text layer is not what the pages show: read what they show, and keep
-            # none of the layer (it would confirm the values it holds).
-            layer_text = None
-        else:
-            text = clean_text(value)
-            if _printable_count(text) >= MIN_PDF_TEXT_CHARS:
-                return _text_ready(ContentKind.TEXT, text or None)
-            # A scan in a PDF: its pages are read by OCR.
-            layer_text = text or None
-        return await self._ocr(
+            return Fail(CORRUPT_FILE, clean_text(str(value)))
+        if isinstance(value, PdfLayer):
+            return await self._pdf_pages(ctx, data, value, deadline)
+        text = clean_text(str(value))
+        if _printable_count(text) >= MIN_PDF_TEXT_CHARS:
+            return _text_ready(ContentKind.TEXT, text or None)
+        # Hardly any visible text and no page flagged: read the first pages by OCR.
+        read = await self._read_by_ocr(
             ctx,
             ocr.ocr_pdf_pages,
             (data, self._ocr_max_pdf_pages, self._ocr_language),
             deadline,
-            layer_text=layer_text,
         )
+        if isinstance(read, Retry | Fail):
+            return read
+        parts = [part for part in (text, _ocr_text(read)) if part]
+        return _text_ready(ContentKind.IMAGE, "\n\n".join(parts) or None)
 
-    async def _ocr(
+    async def _pdf_pages(
+        self, ctx: StageContext, data: bytes, layer: PdfLayer, deadline: float
+    ) -> StageResult:
+        """Some pages need OCR (`extraction.pdf_layer`): every page's visible text, and
+        after it the OCR text of the flagged pages (the first `ocr_max_pdf_pages`)."""
+        flagged = layer.ocr_pages
+        pages = flagged[: self._ocr_max_pdf_pages]
+        logger.info(
+            "pdf_pages_flagged",
+            pages=layer.page_count,
+            flagged=len(flagged),
+            read=len(pages),
+            hidden_characters=layer.hidden,
+            reasons=sorted({page.reason for page in layer.pages if page.ocr and page.reason}),
+        )
+        read = await self._read_by_ocr(
+            ctx, ocr.ocr_pdf_pages, (data, pages, self._ocr_language), deadline
+        )
+        if isinstance(read, Retry | Fail):
+            return read
+        texts = dict(read.page_texts) if read is not None else {}
+        merged = []
+        for number, page in enumerate(layer.pages, start=1):
+            parts = [part for part in (page.text.strip(), texts.get(number, "").strip()) if part]
+            merged.append("\n\n".join(parts))
+        return _text_ready(ContentKind.IMAGE, clean_text("\n\n".join(merged)) or None)
+
+    async def _read_by_ocr(
         self,
         ctx: StageContext,
         reader: Callable[..., ocr.OcrOutcome],
         args: Sequence[object],
         deadline: float,
-        *,
-        layer_text: str | None,
-    ) -> StageResult:
-        """`image` with the OCR text after the layer text (if any). Running out of time
-        (waiting for a slot included) or a crash is retried; on the last attempt the
-        document goes on without OCR text."""
+    ) -> ocr.OcrResult | Retry | Fail | None:
+        """The OCR result; a `Retry` (out of time, waiting for a slot included, some pages
+        not read, or a crash) or `Fail` (corrupt) to return; or None when there is no OCR
+        text to go on with (nothing readable, or a last attempt that failed)."""
         last_attempt = ctx.attempt >= MAX_ATTEMPTS
-        value: object = None
         try:
             outcome, value = await self._run_ocr(reader, args, deadline)
         except IsolatedTimeout as error:
-            if not last_attempt:
-                return Retry(STAGE_TIMEOUT, f"OCR: {error}")
+            return None if last_attempt else Retry(STAGE_TIMEOUT, f"OCR: {error}")
         except IsolatedCrash as error:
+            if last_attempt:
+                return None
+            return Retry(UNEXPECTED_ERROR, clean_text(f"OCR failed: {error}"))
+        if outcome == "corrupt":
+            return Fail(CORRUPT_FILE, clean_text(str(value)))
+        if outcome == "timeout":
+            return None if last_attempt else Retry(STAGE_TIMEOUT, clean_text(f"OCR: {value}"))
+        if not isinstance(value, ocr.OcrResult):  # `unreadable`: too large or small to read
+            return None
+        if not value.complete:
+            logger.warning(
+                "ocr_pages_cut",
+                pages_read=value.pages,
+                pages_total=value.pages_total,
+                last_attempt=last_attempt,
+            )
             if not last_attempt:
-                return Retry(UNEXPECTED_ERROR, clean_text(f"OCR failed: {error}"))
-        else:
-            if outcome == "corrupt":
-                return Fail(CORRUPT_FILE, clean_text(str(value)))
-            if outcome == "timeout" and not last_attempt:
-                return Retry(STAGE_TIMEOUT, clean_text(f"OCR: {value}"))
-        # `ok`, `unreadable` (too large or small to read), or a last attempt that failed.
-        ocr_text = clean_text(value.text) if isinstance(value, ocr.OcrResult) else ""
-        parts = [part for part in (layer_text, ocr_text) if part]
-        return _text_ready(ContentKind.IMAGE, "\n\n".join(parts) or None)
+                return Retry(
+                    STAGE_TIMEOUT,
+                    f"OCR read {value.pages} of {value.pages_total} pages before the deadline",
+                )
+        return value
 
     async def _run_ocr(
         self, reader: Callable[..., ocr.OcrOutcome], args: Sequence[object], deadline: float
     ) -> ocr.OcrOutcome:
         """`reader(*args, budget)` in a child once an OCR slot is free, all by `deadline`.
-        Raises `IsolatedTimeout` (no slot or no answer in time) or `IsolatedCrash`."""
-        try:
-            async with asyncio.timeout_at(deadline):
-                await self._ocr_semaphore.acquire()
-        except TimeoutError:
-            raise IsolatedTimeout("no OCR slot was free before the stage deadline") from None
+        Raises `IsolatedTimeout` (no slot or no answer in time), `IsolatedCrash`, or
+        `StageInterrupted` (the worker stopped while this waited for a slot)."""
+        await self._acquire_slot(deadline)
         try:
             limit = min(self._ocr_timeout, _left(deadline))
             if limit <= 0:
@@ -600,6 +466,38 @@ class TextStage:
                 raise IsolatedTimeout(f"no answer within {limit:.3g} s") from None
         finally:
             self._ocr_semaphore.release()
+
+    async def _acquire_slot(self, deadline: float) -> None:
+        """Take an OCR slot by `deadline`; raises `IsolatedTimeout` or, when the worker
+        stops first, `StageInterrupted`. Never leaks a slot, also when cancelled."""
+        if self._stopping.is_set():
+            raise StageInterrupted("the worker is stopping")
+        acquire = asyncio.ensure_future(self._ocr_semaphore.acquire())
+        stopping = asyncio.ensure_future(self._stopping.wait())
+        acquired = False
+        try:
+            await asyncio.wait(
+                {acquire, stopping},
+                timeout=max(0.0, _left(deadline)),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            acquired = acquire.done() and not acquire.cancelled()
+        finally:
+            stopping.cancel()
+            if not acquired:
+                if acquire.done() and not acquire.cancelled():
+                    self._ocr_semaphore.release()  # granted just as this gave up
+                else:
+                    acquire.cancel()
+        if acquired:
+            return
+        if self._stopping.is_set():
+            raise StageInterrupted("the worker is stopping")
+        raise IsolatedTimeout("no OCR slot was free before the stage deadline")
+
+
+def _ocr_text(read: ocr.OcrResult | None) -> str:
+    return clean_text(read.text) if read is not None else ""
 
 
 def _left(deadline: float) -> float:

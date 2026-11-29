@@ -216,31 +216,72 @@ def _whole_word(word: str) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w){re.escape(word)}(?!\w)")
 
 
+type _Occurrences = list[tuple[int, int]]
+
+
+def word_occurrences(word: str, text: str) -> _Occurrences:
+    """`(start, end)` of every whole occurrence of `word` in `text`, in order."""
+    return [match.span() for match in _whole_word(word).finditer(text)]
+
+
+def _near(occurrences: _Occurrences, windows: list[tuple[int, int]]) -> _Occurrences:
+    """The occurrences that start in one of `windows` (sorted, merged)."""
+    starts = [start for start, _ in occurrences]
+    kept: _Occurrences = []
+    for low, high in windows:
+        index = bisect.bisect_left(starts, low)
+        while index < len(occurrences) and occurrences[index][0] < high:
+            kept.append(occurrences[index])
+            index += 1
+    return kept
+
+
 def words_in_order_spans(
-    words: tuple[str, ...], text: str, *, gap: int = OCR_WORD_GAP
+    words: tuple[str, ...],
+    text: str,
+    *,
+    gap: int = OCR_WORD_GAP,
+    occurrences: Callable[[str], _Occurrences] | None = None,
 ) -> tuple[tuple[int, int], ...]:
     """Spans of `text` (normalised) where `words` occur in order, each a whole word, at
     most `gap` characters apart (a short word: directly after its predecessor, see
-    `OCR_TIGHT_WORD`); non-overlapping, left to right.
+    `OCR_TIGHT_WORD`); non-overlapping, left to right. `occurrences` (default
+    `word_occurrences` on `text`) may cache the occurrences of a word across values.
 
     A linear scan instead of one regular expression: a regex with a bounded gap between
     many words backtracks exponentially on noisy OCR text full of one-letter tokens. Per
     word, every whole occurrence is linked to the predecessor occurrences that end at
     most `gap` characters before it (at most a few dozen: whole words do not overlap);
     an occurrence keeps the latest start of a chain that reaches it, so the span is the
-    shortest one ending there."""
+    shortest one ending there. Only the occurrences near one of the rarest word's are
+    looked at: a chain through it cannot reach further (a table of 800 rows "Pozycja
+    towarowa numer 0001" ... stays linear)."""
     if not words:
         return ()
+    find = occurrences or (lambda word: word_occurrences(word, text))
+    found = [find(word) for word in words]
+    if not all(found):
+        return ()
+    rare = min(range(len(words)), key=lambda index: len(found[index]))
+    before = sum(gap + len(word) for word in words[:rare])
+    after = sum(gap + len(word) for word in words[rare + 1 :])
+    windows: list[tuple[int, int]] = []
+    for start, end in found[rare]:
+        low, high = start - before, end + after + 1
+        if windows and low <= windows[-1][1]:
+            windows[-1] = (windows[-1][0], high)
+        else:
+            windows.append((low, high))
+    found = [_near(occurrence, windows) for occurrence in found]
     # (start of the chain, end of this word's occurrence), ascending by end.
-    chains = [match.span() for match in _whole_word(words[0]).finditer(text)]
-    for word in words[1:]:
+    chains = list(found[0])
+    for word, occurrence in zip(words[1:], found[1:], strict=True):
         if not chains:
             return ()
         ends = [end for _, end in chains]
         tight = len(word) <= OCR_TIGHT_WORD
         linked: list[tuple[int, int]] = []
-        for match in _whole_word(word).finditer(text):
-            start = match.start()
+        for start, word_end in occurrence:
             index = bisect.bisect_left(ends, start) - 1
             best: int | None = None
             if tight:
@@ -256,7 +297,7 @@ def words_in_order_spans(
                     best = chains[index][0] if best is None else max(best, chains[index][0])
                     index -= 1
             if best is not None:
-                linked.append((best, match.end()))
+                linked.append((best, word_end))
         chains = linked
     spans: list[tuple[int, int]] = []
     for start, end in sorted(chains):

@@ -268,7 +268,7 @@ async def test_a_scanned_pdf_keeps_its_layer_text_before_the_ocr_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def fake(fn: object, *args: object, time_limit: float) -> object:
-        if fn is text_stage.pdf_text:
+        if fn is text_stage.read_pdf:
             return "text", "skan 7"
         assert fn is ocr.ocr_pdf_pages
         return "ok", ocr.OcrResult(text="Faktura VAT nr 7/2026")

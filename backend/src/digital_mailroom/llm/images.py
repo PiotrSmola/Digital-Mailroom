@@ -28,6 +28,13 @@ POINTS_PER_INCH: Final = 72
 # million pixels. Pillow's own bomb check (about 89 million pixels) only warns up to
 # twice that, and would still decode such an image.
 MAX_IMAGE_PIXELS: Final = 60_000_000
+# Largest decoded image in memory. Pillow keeps 1 byte per pixel for "1", "L" and "P",
+# 2 for 16-bit grey, and 4 for everything else (RGB is stored padded to 32 bits), so this
+# admits a 60-million-pixel grey scan but only 40 million pixels of colour. A JPEG is
+# decoded scaled down (`draft`) first, so a big photo rarely gets near it.
+MAX_DECODED_BYTES: Final = 160 * 1024 * 1024
+# Only what the intake accepts (`intake.filetypes`): no other Pillow decoder runs.
+IMAGE_FORMATS: Final = ("JPEG", "PNG")
 
 type PageImages = tuple[Literal["ok"], list[bytes]] | tuple[Literal["unreadable"], str]
 
@@ -67,18 +74,37 @@ def _pdf_pages(data: bytes, max_pages: int, max_side: int) -> PageImages:
     return "ok", images
 
 
+def _bytes_per_pixel(mode: str) -> int:
+    if mode in ("1", "L", "P"):
+        return 1
+    if mode.startswith("I;16"):
+        return 2
+    return 4
+
+
 def _picture(data: bytes, max_side: int) -> PageImages:
     try:
-        with Image.open(io.BytesIO(data)) as opened:
-            # `open` reads only the header; the size is checked before anything decodes
-            # the pixels (`exif_transpose` does), so a huge image costs no memory.
-            width, height = opened.size
+        with Image.open(io.BytesIO(data), formats=IMAGE_FORMATS) as image:
+            # `open` reads only the header: the size is checked before anything decodes
+            # the pixels, so a huge image costs no memory.
+            width, height = image.size
             if width * height > MAX_IMAGE_PIXELS:
                 return "unreadable", (
                     f"image too large: {width} x {height} pixels "
                     f"(at most {MAX_IMAGE_PIXELS:,} pixels)"
                 )
-            image = ImageOps.exif_transpose(opened)  # phone photos: apply the rotation
+            # A JPEG decodes at 1/2, 1/4 or 1/8 scale when that still covers `max_side`
+            # (the box is square, so a later EXIF rotation does not matter).
+            image.draft(None, (max_side, max_side))
+            width, height = image.size
+            decoded = width * height * _bytes_per_pixel(image.mode)
+            if decoded > MAX_DECODED_BYTES:
+                return "unreadable", (
+                    f"image too large: {width} x {height} pixels in mode {image.mode} "
+                    f"need {decoded // 2**20} MiB (at most {MAX_DECODED_BYTES // 2**20} MiB)"
+                )
+            # Phone photos: apply the rotation, without a second full-size copy.
+            ImageOps.exif_transpose(image, in_place=True)
             image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
             return "ok", [_jpeg(image)]
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as error:
