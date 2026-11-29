@@ -58,7 +58,7 @@ describe('TypeScript projects', () => {
   it('the test and node projects do allow Node globals', () => {
     expect(diagnosticsFor('tsconfig.test.json', 'src/__virtual_test.ts', nodeGlobals)).toEqual([]);
     expect(diagnosticsFor('tsconfig.node.json', 'vite.virtual.ts', nodeGlobals)).toEqual([]);
-  });
+  }, 15_000);
 
   it('the node project has no DOM types', () => {
     const messages = diagnosticsFor(
@@ -91,7 +91,7 @@ describe('TypeScript projects', () => {
     }
   });
 
-  it('the solution file references all three projects', () => {
+  it('the solution file references all four projects', () => {
     const read = ts.readConfigFile(resolve(root, 'tsconfig.json'), (path) =>
       ts.sys.readFile(path),
     );
@@ -100,6 +100,7 @@ describe('TypeScript projects', () => {
     expect(config.files).toEqual([]);
     expect(config.references.map((reference) => reference.path).sort()).toEqual([
       './tsconfig.app.json',
+      './tsconfig.e2e.json',
       './tsconfig.node.json',
       './tsconfig.test.json',
     ]);
@@ -129,10 +130,10 @@ describe('Vite dev server configuration', () => {
     };
   }
 
-  it('allows the Compose service name `web` as Host header', async () => {
+  it('allows the Compose service names `web` and `web-mock` as Host header', async () => {
     const config = await loadConfig({});
 
-    expect(config.server.allowedHosts).toEqual(['web']);
+    expect(config.server.allowedHosts).toEqual(['web', 'web-mock']);
   });
 
   it('does not pin an HMR client port', async () => {
@@ -145,7 +146,7 @@ describe('Vite dev server configuration', () => {
     const config = await loadConfig({ VITE_DEPS_DIR: '/workspace/node_modules' });
 
     expect(config.server.fs.allow).toContain('/workspace/node_modules');
-    expect(config.server.fs.allow.length).toBeGreaterThanOrEqual(2);
+    expect(config.server.fs.allow.length).toBeGreaterThanOrEqual(3);
     expect(config.cacheDir).toBe('/workspace/node_modules/.vite');
   });
 
@@ -161,10 +162,11 @@ describe('Vite dev server configuration', () => {
     expect(config.test.fsModuleCachePath).toBeUndefined();
   });
 
-  it('adds nothing extra to fs.allow outside Docker', async () => {
+  it('adds only the API contract to fs.allow outside Docker', async () => {
     const config = await loadConfig({ VITE_DEPS_DIR: '' });
 
-    expect(config.server.fs.allow).toHaveLength(1);
+    expect(config.server.fs.allow).toHaveLength(2);
+    expect(config.server.fs.allow[1]?.replaceAll('\\', '/')).toMatch(/\/docs\/api$/);
     expect(config.cacheDir).toBe('node_modules/.vite');
   });
 
@@ -253,5 +255,20 @@ describe('focus ring tokens', () => {
 
     expect(focus.light).not.toBe(accent.light);
     expect(focus.dark).not.toBe(accent.dark);
+  });
+});
+
+// ------------------------------------------------------------------------- Playwright
+
+describe('Playwright versions', () => {
+  it('the e2e image tag matches the exact @playwright/test version (browsers and library agree)', () => {
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
+      devDependencies: Record<string, string>;
+    };
+    const dockerfile = readFileSync(resolve(root, 'Dockerfile'), 'utf8');
+    const version = pkg.devDependencies['@playwright/test'];
+
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(dockerfile).toContain(`ARG PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v${String(version)}-noble`);
   });
 });

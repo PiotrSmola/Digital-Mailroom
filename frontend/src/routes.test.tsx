@@ -1,29 +1,37 @@
-import { render, screen } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { routes } from './routes';
-
-function renderAt(path: string) {
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
-  return render(<RouterProvider router={router} />);
-}
+import { findPageHeading, renderApp } from './test/render';
 
 describe('app shell', () => {
-  it('renders the inbox with its empty state in Polish by default', async () => {
-    renderAt('/');
+  it('renders the inbox in Polish by default', async () => {
+    renderApp('/');
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Skrzynka' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Brak dokumentów' })).toBeInTheDocument();
+    expect(await findPageHeading('Skrzynka')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Przejdź do treści' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Systemowy' })).toBeChecked();
   });
 
-  it('shows the not-found page for unknown paths', async () => {
-    renderAt('/does-not-exist');
+  it.each([
+    ['/failed', 'Błędy'],
+    ['/stats', 'Statystyki'],
+    ['/documents/0b8c4aff-1755-571b-afbf-a413d22621a7', 'Dokument'],
+  ])('routes %s to its view', async (path, title) => {
+    renderApp(path);
 
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Nie znaleziono strony' }),
-    ).toBeInTheDocument();
+    expect(await findPageHeading(title)).toBeInTheDocument();
+    expect(document.title).toBe(`${title} · Digital Mailroom`);
+  });
+
+  it('shows the not-found page for unknown paths', async () => {
+    renderApp('/does-not-exist');
+
+    expect(await findPageHeading('Nie znaleziono strony')).toBeInTheDocument();
+  });
+
+  it('has the UI kit catalogue in development', async () => {
+    renderApp('/dev/kit');
+
+    expect(await findPageHeading(/^Komponenty/)).toBeInTheDocument();
   });
 });

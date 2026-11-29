@@ -32,6 +32,10 @@ SRC = Path(__file__).parents[2] / "src" / "digital_mailroom"
 # Packages whose code must be a pure function of its input.
 PURE = ("domain", "extraction", "pipeline/stages", "llm")
 CLOCK_ATTRIBUTES = {"now", "today", "utcnow", "time", "monotonic", "localtime", "gmtime", "ctime"}
+# Clock reads that measure a time budget, never a date: the OCR child shares its budget
+# across pages and `tesseract` calls (`extraction.ocr`, no event loop there; the async
+# code uses the loop's clock instead).
+DURATION_READS = {"ocr.py": {"time.monotonic()"}}
 
 
 def _clock_reads(path: Path) -> list[str]:
@@ -42,7 +46,9 @@ def _clock_reads(path: Path) -> list[str]:
             owner = node.func.value
             name = owner.id if isinstance(owner, ast.Name) else getattr(owner, "attr", "")
             if node.func.attr in CLOCK_ATTRIBUTES and name in {"datetime", "date", "time", "dt"}:
-                hits.append(f"{path.name}:{node.lineno} {name}.{node.func.attr}()")
+                call = f"{name}.{node.func.attr}()"
+                if call not in DURATION_READS.get(path.name, set()):
+                    hits.append(f"{path.name}:{node.lineno} {call}")
         if isinstance(node, ast.ImportFrom) and node.module == "time":
             hits.append(f"{path.name}:{node.lineno} from time import ...")
     return hits
@@ -55,18 +61,24 @@ def test_no_rule_extractor_stage_or_provider_reads_the_clock() -> None:
 
 
 def test_the_clock_is_read_only_where_it_is_expected() -> None:
-    """Intake, the runner's timestamps, event times, log lines, the heartbeat and the seed."""
+    """Intake, the runner's timestamps, event times, log lines, the heartbeat, the seed,
+    and the API's clock: tokens, the sign-in window, review actions, GraphQL, WebSocket."""
     readers = sorted(
         str(path.relative_to(SRC)).replace("\\", "/")
         for path in SRC.rglob("*.py")
         if "tools/synth" not in str(path).replace("\\", "/") and _clock_reads(path)
     )
     assert readers == [
+        "api/auth.py",  # token issue time
+        "api/graphql/context.py",
+        "api/rest/auth.py",  # sign-in rate-limit window
         "api/rest/documents.py",
+        "api/ws.py",
         "liveness.py",
         "log.py",
         "messaging/messages.py",
         "pipeline/runner.py",
+        "review/actions.py",
         "tools/seed.py",
     ]
 

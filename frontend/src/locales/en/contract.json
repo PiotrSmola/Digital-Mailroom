@@ -1,0 +1,366 @@
+{
+  "enums": {
+    "DocumentStatus": {
+      "RECEIVED": "Received",
+      "TEXT_READY": "Text read",
+      "CLASSIFIED": "Type recognised",
+      "EXTRACTED": "Data read",
+      "NEEDS_REVIEW": "Needs review",
+      "APPROVED": "Approved",
+      "REJECTED": "Rejected",
+      "EXPORTED": "Exported",
+      "FAILED": "Processing failed"
+    },
+    "Stage": {
+      "text": "Text reading",
+      "classify": "Type recognition",
+      "extract": "Data reading",
+      "validate": "Rule checks",
+      "export": "Export"
+    },
+    "StageOutcome": {
+      "ok": "Completed",
+      "retry": "Retried",
+      "failed": "Failed",
+      "skipped": "Skipped"
+    },
+    "DocType": {
+      "invoice": "Invoice",
+      "trainee_request": "Trainee request",
+      "customer_email": "Customer e-mail",
+      "unknown": "Unrecognised"
+    },
+    "Department": {
+      "accounting": "Accounting",
+      "trainee_office": "Trainee office",
+      "customer_service": "Customer service"
+    },
+    "ContentKind": {
+      "xml": "KSeF XML",
+      "text": "PDF with text",
+      "image": "Scan or photo",
+      "email": "E-mail"
+    },
+    "FieldState": {
+      "confirmed": "Confirmed",
+      "uncertain": "Unconfirmed",
+      "rule_failed": "Failed a check",
+      "model_judgement": "Automatic assessment"
+    },
+    "FieldStateBasis": {
+      "xml": "KSeF XML file",
+      "source_text": "Document text",
+      "rule": "Check rule"
+    },
+    "UserRole": {
+      "admin": "Administrator",
+      "reviewer": "Reviewer"
+    },
+    "FindingCode": {
+      "trainee_number_format": "Trainee number",
+      "request_kind": "Request type",
+      "trainee_registry": "Trainee registry",
+      "request_date": "Request date",
+      "sender_address": "Sender address",
+      "email_category": "Email category",
+      "email_urgency": "Email urgency",
+      "line_positions": "Line numbering",
+      "line_net_value": "Line net values",
+      "rate_totals": "VAT rate summary",
+      "totals": "Invoice totals",
+      "due_date": "Due date",
+      "payment": "Payment status",
+      "seller_nip": "Seller NIP",
+      "buyer_nip": "Buyer NIP",
+      "bank_account": "Bank account",
+      "exemption_basis": "VAT exemption basis",
+      "buyer_organization": "Buyer",
+      "seller_not_buyer": "Seller tax ID",
+      "issue_date": "Issue date",
+      "duplicate": "Duplicate",
+      "unknown_doc_type": "Unrecognised document type",
+      "fake_provider_unknown_file": "File outside the test set",
+      "unsupported_variant": "Unsupported kind of invoice",
+      "no_extractor_for_type": "No data reading for this type",
+      "ksef_schema_invalid": "Does not match the KSeF schema",
+      "invalid_extraction": "Data refused",
+      "invalid_model_answer": "No usable reading"
+    },
+    "FindingKind": {
+      "invalid_format": "invalid format",
+      "not_allowed": "value outside allowed codes",
+      "unknown_trainee": "trainee not found",
+      "name_mismatch": "trainee name mismatch",
+      "unknown_course": "course not found",
+      "not_enrolled": "trainee not enrolled",
+      "invalid_address": "invalid address",
+      "not_sequential": "lines out of order",
+      "mismatch": "value does not match",
+      "missing_rate": "rate missing",
+      "unexpected_rate": "extra rate",
+      "duplicate_rate": "rate repeated",
+      "net_mismatch": "net does not match",
+      "vat_mismatch": "VAT does not match",
+      "gross_mismatch": "gross does not match",
+      "before_issue_date": "before the issue date",
+      "checksum": "wrong check digit",
+      "missing": "value missing",
+      "unexpected": "value not expected",
+      "paid_without_date": "paid without a date",
+      "date_without_paid": "payment date without payment",
+      "not_organization": "different buyer",
+      "same_as_buyer": "same tax ID as the buyer",
+      "organization_seller": "our organisation listed as seller",
+      "after_reference_date": "later than the day received",
+      "already_received": "already received",
+      "not_fa3": "an invoice outside the FA(3) schema",
+      "correction": "a corrective invoice",
+      "advance": "an advance invoice",
+      "settlement": "a settlement invoice",
+      "simplified": "a simplified invoice",
+      "foreign_currency": "an invoice in a foreign currency",
+      "margin_scheme": "an invoice under the margin scheme",
+      "reverse_charge": "a reverse-charge invoice",
+      "split_payment": "an invoice under split payment",
+      "cash_accounting": "an invoice under cash accounting",
+      "self_billing": "a self-billed invoice",
+      "new_means_of_transport": "an invoice for a new means of transport",
+      "triangular": "an invoice in a triangular transaction",
+      "cross_border": "an invoice in a cross-border transaction",
+      "special_procedure": "an invoice under a special procedure",
+      "taxi_lump_sum": "an invoice under the taxi lump sum",
+      "buyer_without_nip": "an invoice for a buyer without a NIP",
+      "settlement_adjustment": "an invoice with a settlement that changes the amount due",
+      "gross_pricing": "an invoice priced in gross amounts",
+      "discount": "an invoice with a discount",
+      "historical_vat_rate": "an invoice with a historical VAT rate",
+      "no_lines": "an invoice without lines",
+      "incomplete_line": "an invoice with an incomplete line",
+      "buyer_incomplete": "an invoice with incomplete buyer details",
+      "partial_payment": "a partly paid invoice",
+      "ksef_xml": "from the KSeF file",
+      "model": "read automatically"
+    },
+    "StageErrorCode": {
+      "export_invalid_data": "No valid invoice data to export",
+      "no_exporter_for_type": "No exporter for this document type",
+      "webhook_timeout": "Delivery timed out",
+      "webhook_unreachable": "The receiver is unreachable",
+      "webhook_busy": "The receiver is busy",
+      "webhook_server_error": "Receiver server error",
+      "webhook_rejected": "Delivery rejected by the receiver",
+      "webhook_unexpected_status": "Unexpected receiver response",
+      "unexpected_error": "Unexpected stage error",
+      "stage_timeout": "The stage took too long",
+      "invalid_stage_result": "The stage returned an invalid result",
+      "file_not_found": "The stored file was not found",
+      "unsupported_file_type": "Unsupported file type",
+      "corrupt_file": "Damaged file",
+      "llm_provider_not_configured": "Automatic reading is not configured",
+      "llm_provider_unavailable": "The automatic reading service does not answer",
+      "llm_request_rejected": "The automatic reading service refused the request",
+      "invalid_stage_input": "The stage lacks the data it needs"
+    },
+    "RejectionReason": {
+      "duplicate": "Duplicate",
+      "not_for_organization": "Not for our organisation",
+      "illegible": "Illegible",
+      "incorrect_content": "Incorrect content",
+      "unsupported_document": "Unsupported document",
+      "other": "Other reason"
+    },
+    "DocumentAction": {
+      "approve": "Approve",
+      "approve_with_corrections": "Correct and approve",
+      "reject": "Reject",
+      "retry": "Retry",
+      "reclassify": "Change type"
+    },
+    "ReviewDecision": {
+      "approved": "Approved",
+      "rejected": "Rejected"
+    },
+    "DocumentOrder": {
+      "received_at_desc": "Newest first",
+      "received_at_asc": "Oldest first",
+      "updated_at_desc": "Recently changed"
+    }
+  },
+  "fieldStateHint": {
+    "confirmed": "The value was found in the document or confirmed by a rule.",
+    "uncertain": "Read automatically, but the value was not found in the document. Check it.",
+    "rule_failed": "A check marks this value as wrong.",
+    "model_judgement": "An assessment read automatically; by nature it does not appear in the document as such."
+  },
+  "fieldStateBasisHint": {
+    "xml": "The value comes straight from the KSeF XML file.",
+    "source_text": "The value was found in the document text.",
+    "rule": "Confirmed by the “{{rule}}” check."
+  },
+  "vatRate": {
+    "23": "23%",
+    "8": "8%",
+    "5": "5%",
+    "0 KR": "0% (domestic)",
+    "zw": "exempt"
+  },
+  "paymentForm": {
+    "1": "Cash",
+    "2": "Card",
+    "3": "Voucher",
+    "4": "Cheque",
+    "5": "Credit",
+    "6": "Bank transfer",
+    "7": "Mobile payment"
+  },
+  "findings": {
+    "line_positions": {
+      "not_sequential": "The invoice lines are not numbered in order: {{positions}}."
+    },
+    "line_net_value": {
+      "mismatch": "Line {{position}}: net value {{value}} does not match quantity times price (expected {{expected}})."
+    },
+    "rate_totals": {
+      "duplicate_rate": "Rate {{rate}} appears more than once in the summary.",
+      "unexpected_rate": "The summary has rate {{rate}} (net {{net}}, VAT {{vat}}), which no line uses.",
+      "net_mismatch": "Rate {{rate}}: net {{value}} does not match the lines (expected {{expected}}).",
+      "vat_mismatch": "Rate {{rate}}: VAT {{value}} does not match the net amount (expected {{expected}}).",
+      "missing_rate": "The summary lacks rate {{rate}} (net of the lines: {{expected}})."
+    },
+    "totals": {
+      "net_mismatch": "Total net {{value}} does not match the rate summary (expected {{expected}}).",
+      "vat_mismatch": "Total VAT {{value}} does not match the rate summary (expected {{expected}}).",
+      "gross_mismatch": "Total gross {{value}} is not net plus VAT (expected {{expected}})."
+    },
+    "due_date": {
+      "before_issue_date": "The due date {{due_date}} is before the issue date {{issue_date}}."
+    },
+    "payment": {
+      "paid_without_date": "The invoice is marked as paid but has no payment date.",
+      "date_without_paid": "A payment date {{payment_date}} is given, but the invoice is not marked as paid."
+    },
+    "seller_nip": {
+      "checksum": "Seller NIP {{nip}} has a wrong check digit."
+    },
+    "buyer_nip": {
+      "checksum": "Buyer NIP {{nip}} has a wrong check digit."
+    },
+    "bank_account": {
+      "missing": "No bank account for the transfer.",
+      "checksum": "Bank account {{bank_account}} has wrong check digits."
+    },
+    "exemption_basis": {
+      "missing": "The invoice has VAT-exempt lines but no exemption basis.",
+      "unexpected": "An exemption basis is given ({{exemption_basis}}), but no line is VAT-exempt."
+    },
+    "buyer_organization": {
+      "not_organization": "The buyer with NIP {{nip}} is not our organisation (our NIP: {{expected}})."
+    },
+    "seller_not_buyer": {
+      "same_as_buyer": "The seller’s tax ID {{nip}} matches the buyer’s.",
+      "organization_seller": "The seller’s tax ID {{nip}} belongs to our organisation."
+    },
+    "issue_date": {
+      "after_reference_date": "The issue date {{issue_date}} is later than the day received, {{reference_date}}."
+    },
+    "duplicate": {
+      "already_received": "Invoice {{number}} from the seller with NIP {{seller_nip}} has already been received."
+    },
+    "unknown_doc_type": {
+      "default": "The document type could not be recognised automatically. Choose the type by hand."
+    },
+    "fake_provider_unknown_file": {
+      "default": "The system runs in test mode (LLM_PROVIDER=fake), which only recognises files of the example set. Choose the type by hand, or set a real model in the .env file and restart the system."
+    },
+    "unsupported_variant": {
+      "default": "This is {{variant}}, which the system does not read automatically. Type in the data by hand or reject the document.",
+      "element": "File element: {{element}}.",
+      "elementValue": "File element: {{element}} = {{value}}."
+    },
+    "no_extractor_for_type": {
+      "default": "There is no automatic data reading for “{{doc_type}}” yet."
+    },
+    "ksef_schema_invalid": {
+      "default": "The KSeF file does not match the FA(3) schema (problems found: {{count}})."
+    },
+    "invalid_extraction": {
+      "ksef_xml": "The data from the KSeF file failed the format check (problems found: {{count}}). Type it in by hand.",
+      "model": "The data read automatically failed the format check (problems found: {{count}}). Type it in by hand."
+    },
+    "invalid_model_answer": {
+      "default": "Automatic reading gave no usable result, even after asking again. Choose the document type or type in the data by hand."
+    },
+    "fallback": "The “{{rule}}” check reported a problem.",
+    "passedCount_one": "{{count}} check passed",
+    "passedCount_few": "{{count}} checks passed",
+    "passedCount_many": "{{count}} checks passed",
+    "passedCount_other": "{{count}} checks passed"
+  },
+  "errors": {
+    "codes": {
+      "not_authenticated": "Your session has ended. Sign in again.",
+      "invalid_credentials": "Wrong e-mail or password.",
+      "too_many_requests": "Too many failed sign-in attempts. Wait a while and try again.",
+      "forbidden": "You are not allowed to do this.",
+      "origin_not_allowed": "The server refused a request from this address. Open the panel at the address set in the system configuration.",
+      "not_found": "Not found.",
+      "method_not_allowed": "The server does not support this operation.",
+      "invalid_request": "The server refused the request data as invalid.",
+      "internal_error": "Server error. Try again in a moment.",
+      "missing_file": "No file was chosen.",
+      "empty_file": "The chosen file is empty.",
+      "invalid_upload": "The file could not be uploaded. Try again, one file at a time.",
+      "file_too_large": "The file is too large. The largest allowed size is 10 MB.",
+      "unsupported_file_type": "This file type is not supported. Upload a PDF, JPEG, PNG, XML (KSeF) or e-mail (.eml).",
+      "duplicate_document": "This file has already been uploaded.",
+      "document_not_found": "The document was not found, or you do not have access to it.",
+      "page_not_found": "This page of the document does not exist.",
+      "document_version_conflict": "The document changed in the meantime. The view now shows the current version: check it and try again.",
+      "document_not_reviewable": "This document can no longer be approved: its status has changed.",
+      "document_not_rejectable": "This document can no longer be rejected: its status has changed.",
+      "document_not_retryable": "This document cannot be retried: it is no longer failed.",
+      "document_not_stuck": "This document cannot be retried now: it is still being processed or changed recently.",
+      "document_not_reclassifiable": "The type of this document can no longer be changed: its status has changed.",
+      "document_type_required": "Choose the document type first.",
+      "invalid_document_data": "Some fields have an invalid format. Correct the marked fields.",
+      "document_data_required": "There is no data to approve. Type it in by hand.",
+      "document_data_not_supported": "Data cannot be saved for this document type yet.",
+      "note_required": "With “Other reason”, add an explanation.",
+      "invalid_cursor": "The list changed in the meantime. Go back to the first page.",
+      "invalid_date_range": "Invalid date range: the start cannot be after the end, and the range cannot exceed 366 days.",
+      "network_error": "No connection to the server. Check the network and try again.",
+      "unexpected_response": "The server sent an unexpected answer. Try again."
+    },
+    "retryAfterSeconds": "You can try again in {{count}} s.",
+    "retryAfterMinutes": "You can try again in {{count}} min.",
+    "fieldTypes": {
+      "missing": "This field is required.",
+      "string_pattern_mismatch": "Invalid format.",
+      "string_too_short": "Too few characters.",
+      "string_too_long": "Too many characters.",
+      "greater_than": "The value must be greater than zero.",
+      "greater_than_equal": "The value is too small.",
+      "less_than_equal": "The value is too large.",
+      "too_short": "Too few lines.",
+      "extra_forbidden": "This field cannot be sent.",
+      "date_from_datetime_parsing": "Invalid date.",
+      "fallback": "Invalid value."
+    }
+  },
+  "validation": {
+    "required": "This field is required.",
+    "tooLong": "Too many characters.",
+    "amount": "Enter an amount, e.g. 1234.50 (at most 2 decimal places).",
+    "unitPrice": "Enter a price, e.g. 12.50 (at most 8 decimal places, not negative).",
+    "quantity": "Enter a quantity above zero, e.g. 2 or 0.5 (at most 6 decimal places).",
+    "date": "Enter a date as YYYY-MM-DD.",
+    "nip": "A NIP has 10 digits (dashes, spaces and a PL prefix are ignored).",
+    "bankAccount": "An account number has 26 digits (spaces and a PL prefix are ignored).",
+    "countryCode": "A country code has two letters, e.g. PL.",
+    "position": "Enter the line number: a whole number from 1.",
+    "vatRate": "Choose a VAT rate.",
+    "paymentForm": "Choose a payment form from the list.",
+    "minLines": "An invoice needs at least one line.",
+    "minRates": "An invoice needs at least one VAT rate summary row."
+  }
+}

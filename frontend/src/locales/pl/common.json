@@ -4,7 +4,24 @@
     "skipToContent": "Przejdź do treści"
   },
   "header": {
-    "settings": "Ustawienia wyświetlania"
+    "settings": "Ustawienia wyświetlania",
+    "openMenu": "Otwórz menu",
+    "closeMenu": "Zamknij menu",
+    "menuTitle": "Menu"
+  },
+  "nav": {
+    "label": "Nawigacja główna",
+    "inbox": "Skrzynka",
+    "failed": "Błędy",
+    "stats": "Statystyki",
+    "toReview_one": "{{count}} do sprawdzenia",
+    "toReview_few": "{{count}} do sprawdzenia",
+    "toReview_many": "{{count}} do sprawdzenia",
+    "toReview_other": "{{count}} do sprawdzenia",
+    "failedCount_one": "{{count}} z błędem",
+    "failedCount_few": "{{count}} z błędem",
+    "failedCount_many": "{{count}} z błędem",
+    "failedCount_other": "{{count}} z błędem"
   },
   "theme": {
     "label": "Motyw",
@@ -15,13 +32,71 @@
   "language": {
     "label": "Język"
   },
-  "inbox": {
-    "title": "Skrzynka",
-    "description": "Dokumenty przychodzące: faktury, wnioski kursantów i wiadomości od klientów.",
-    "empty": {
-      "title": "Brak dokumentów",
-      "body": "Gdy do kancelarii trafią nowe dokumenty, pojawią się tutaj razem ze statusem przetwarzania."
-    }
+  "user": {
+    "menu": "Konto: {{name}}",
+    "role": "Rola",
+    "department": "Dział",
+    "allDepartments": "Wszystkie działy",
+    "signOut": "Wyloguj się"
+  },
+  "auth": {
+    "title": "Zaloguj się",
+    "intro": "Panel do sprawdzania dokumentów przychodzących.",
+    "email": "E-mail",
+    "password": "Hasło",
+    "submit": "Zaloguj się",
+    "submitting": "Logowanie…",
+    "expired": "Sesja wygasła. Zaloguj się ponownie, aby wrócić do pracy.",
+    "signedOut": "Wylogowano.",
+    "checking": "Sprawdzanie sesji…",
+    "sessionCheckFailed": "Nie udało się sprawdzić sesji",
+    "mockTitle": "Podgląd bez serwera",
+    "mockBody": "Dane pochodzą z atrapy API i znikają po odświeżeniu strony. Konta: {{admin}} (administrator) i {{reviewer}} (księgowość), hasło: {{password}}."
+  },
+  "validation": {
+    "emailRequired": "Wpisz adres e-mail.",
+    "emailInvalid": "Wpisz adres e-mail w postaci nazwa@firma.pl.",
+    "passwordRequired": "Wpisz hasło.",
+    "tooLong": "Ten tekst jest za długi (najwyżej {{max}} znaków)."
+  },
+  "live": {
+    "unavailable": "Aktualizacje na żywo są niedostępne. Dane są poprawne, ale nie odświeżają się same.",
+    "offline": "Brak połączenia z siecią. Aktualizacje na żywo wrócą po jego odzyskaniu."
+  },
+  "actions": {
+    "retry": "Spróbuj ponownie",
+    "close": "Zamknij",
+    "cancel": "Anuluj",
+    "dismiss": "Ukryj"
+  },
+  "states": {
+    "loading": "Wczytywanie…",
+    "loadFailed": "Nie udało się wczytać danych",
+    "empty": "Brak danych"
+  },
+  "pagination": {
+    "label": "Strony wyników",
+    "previous": "Poprzednia strona",
+    "previousShort": "Poprzednia",
+    "next": "Następna strona",
+    "nextShort": "Następna",
+    "page": "Strona {{page}}",
+    "range": "{{from}}–{{to}} z {{total}}"
+  },
+  "table": {
+    "sortBy": "Sortuj: {{column}}",
+    "scrollHint": "Tabela przewija się w poziomie"
+  },
+  "toast": {
+    "label": "Powiadomienie",
+    "region": "Powiadomienia ({{hotkey}})",
+    "close": "Zamknij powiadomienie"
+  },
+  "document": {
+    "changed": "Dokument zmienił się w międzyczasie"
+  },
+  "placeholder": {
+    "body": "Ten widok jest w przygotowaniu."
   },
   "notFound": {
     "title": "Nie znaleziono strony",

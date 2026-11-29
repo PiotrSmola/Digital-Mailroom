@@ -12,12 +12,15 @@ dependencies = [
     # HTTP client of the invoice webhook (export.webhook); the tests' ASGI client too.
     "httpx>=0.28.1",
     "lxml>=6.1.3",
+    "openai>=3.57.0",
     "pillow>=13.0.0",
     "pwdlib[argon2]>=0.4.2",
+    "pyjwt>=2.15.1,<3",
     "pydantic-settings>=2.16.3",
     "pypdfium2>=5.15.2",
     "python-multipart>=0.0.20",
     "sqlalchemy[asyncio]>=2.1.9",
+    "strawberry-graphql>=0.341.3,<1",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
 ]
@@ -78,7 +81,7 @@ known-first-party = ["digital_mailroom"]
 
 [tool.mypy]
 python_version = "3.13"
-mypy_path = "src"
+mypy_path = "src:tests/integration"
 # Application code, tests and migrations, all in strict mode.
 files = ["src", "tests", "alembic"]
 explicit_package_bases = true
@@ -114,6 +117,7 @@ addopts = ["-ra", "--strict-markers"]
 # `scripts/check --all` runs everything, as the gate before merging a stage does.
 markers = [
     "slow: heavy test, skipped by the default (fast) scripts/check run; use --all",
+    "live_llm: needs a real model server; skipped unless LIVE_LLM=1 (tests/live)",
 ]
 # Un-awaited coroutines (e.g. a connection closed from __del__) fail the run.
 filterwarnings = [

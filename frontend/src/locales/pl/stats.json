@@ -1,0 +1,78 @@
+{
+  "exportCsv": "Pobierz faktury jako CSV",
+  "exportXml": "Pobierz faktury jako XML",
+  "title": "Statystyki",
+  "description": "Przepustowość, czas do decyzji, czas etapów, odsetek błędów i ręcznych weryfikacji.",
+  "loading": "Wczytywanie statystyk…",
+  "range": {
+    "legend": "Okres",
+    "last_one": "{{count}} dzień",
+    "last_few": "{{count}} dni",
+    "last_many": "{{count}} dni",
+    "last_other": "{{count}} dnia",
+    "lastLong_one": "Ostatni {{count}} dzień",
+    "lastLong_few": "Ostatnie {{count}} dni",
+    "lastLong_many": "Ostatnie {{count}} dni",
+    "lastLong_other": "Ostatnie {{count}} dnia",
+    "custom": "Własny",
+    "from": "Od",
+    "to": "Do",
+    "show": "Pokaż",
+    "customHint": "Najwyżej {{max}} dni, dni liczone według czasu polskiego.",
+    "shown": "{{from}} – {{to}}",
+    "days_one": "{{count}} dzień",
+    "days_few": "{{count}} dni",
+    "days_many": "{{count}} dni",
+    "days_other": "{{count}} dnia",
+    "errors": {
+      "fromRequired": "Wpisz pierwszy dzień okresu.",
+      "toRequired": "Wpisz ostatni dzień okresu.",
+      "fromAfterTo": "Pierwszy dzień nie może być późniejszy niż ostatni.",
+      "tooLong": "Okres może mieć najwyżej {{max}} dni."
+    }
+  },
+  "updated": "Zaktualizowano o {{time}}. Dane odświeżają się same, najczęściej co 10 sekund.",
+  "summary": {
+    "heading": "Podsumowanie okresu",
+    "received": "Przyjęte dokumenty",
+    "receivedDetail": "średnio {{average}} dziennie",
+    "autoApproved": "Zatwierdzone automatycznie",
+    "manualReview": "Weryfikacja ręczna",
+    "ofFinished": "{{count}} z {{total}} przetworzonych",
+    "failureRate": "Odsetek błędów",
+    "ofReceived": "{{count}} z {{total}} przyjętych",
+    "timeToDecision": "Średni czas do decyzji",
+    "timeToDecisionDetail": "od przyjęcia do zatwierdzenia lub odrzucenia",
+    "noDecisionYet": "żaden dokument z tego okresu nie ma jeszcze decyzji",
+    "noData": "brak danych"
+  },
+  "throughput": {
+    "heading": "Przepustowość dzienna",
+    "description": "Dokumenty przyjęte i zatwierdzone każdego dnia okresu.",
+    "summary": "Przyjęto {{received}}, zatwierdzono {{approved}}, odrzucono {{rejected}}, z błędem {{failed}}. Najwięcej przyjęć: {{peak}} ({{peakDay}}).",
+    "chartLabel": "Wykres przepustowości dziennej. Strzałki w lewo i w prawo wybierają dzień, Home i End przechodzą na początek i koniec.",
+    "received": "Przyjęte",
+    "approved": "Zatwierdzone",
+    "rejected": "Odrzucone",
+    "failed": "Z błędem",
+    "day": "Dzień",
+    "total": "Razem",
+    "showTable": "Pokaż dane dzienne w tabeli",
+    "hideTable": "Ukryj tabelę",
+    "tableCaption": "Przepustowość dzienna, {{from}} – {{to}}",
+    "dayValues": "{{day}}: przyjęte {{received}}, zatwierdzone {{approved}}, odrzucone {{rejected}}, z błędem {{failed}}."
+  },
+  "stages": {
+    "heading": "Średni czas etapów",
+    "description": "Średnia z udanych przebiegów etapu, bez czasu oczekiwania w kolejce.",
+    "stage": "Etap",
+    "mean": "Średni czas",
+    "runs": "Przebiegi",
+    "noRuns": "brak przebiegów"
+  },
+  "empty": {
+    "title": "W tym okresie nie przyjęto dokumentów",
+    "body": "Wybierz dłuższy okres albo inne dni.",
+    "action": "Pokaż ostatnie 90 dni"
+  }
+}

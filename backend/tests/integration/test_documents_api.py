@@ -40,9 +40,13 @@ async def upload_app(upload_settings: Settings) -> AsyncIterator[FastAPI]:
 
 
 @pytest.fixture
-async def http(upload_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+async def http(
+    upload_app: FastAPI, admin_headers: dict[str, str]
+) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=upload_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=admin_headers
+    ) as client:
         yield client
 
 
@@ -121,7 +125,7 @@ async def test_too_large_file_is_413_and_leaves_nothing(
     )
 
     assert response.status_code == 413
-    assert response.json() == {"code": "file_too_large"}
+    assert response.json() == {"code": "file_too_large", "details": {"maxBytes": MAX_UPLOAD_BYTES}}
     assert await _counts(upload_settings) == (0, 0)
     assert _stored_files(upload_settings.data_dir) == []
 
@@ -134,7 +138,7 @@ async def test_declared_length_far_over_the_limit_is_refused_before_reading(
     response = await http.post(URL, files={"file": ("huge.pdf", content, "application/pdf")})
 
     assert response.status_code == 413
-    assert response.json() == {"code": "file_too_large"}
+    assert response.json() == {"code": "file_too_large", "details": {"maxBytes": MAX_UPLOAD_BYTES}}
 
 
 async def test_unsupported_type_is_415(http: httpx.AsyncClient, upload_settings: Settings) -> None:
