@@ -240,6 +240,19 @@ def test_a_number_after_a_foreign_label_is_not_grounded(label: str) -> None:
     assert "number" in review(data(number="77/2026"), text)
 
 
+@pytest.mark.parametrize("reference", ["WZ nr 123", "Referencja 552/2026"])
+def test_an_unrelated_number_near_the_invoice_title_goes_to_review(reference: str) -> None:
+    text = edited(("nr 013/09/26\n", f"nr 013/09/26\n{reference}\n"))
+    wrong = reference.rsplit(maxsplit=1)[-1]
+    assert "number" in review(data(number=wrong), text)
+    assert review(data(), text) == {}
+
+
+def test_a_short_invoice_number_is_grounded_under_its_own_label() -> None:
+    text = edited(("nr 013/09/26\n", "nr 123\nWZ nr 124\n"))
+    assert review(data(number="123"), text) == {}
+
+
 # ------------------------------------------------------------------------ dates
 
 
@@ -417,6 +430,13 @@ def test_an_account_without_a_label_among_several_goes_to_review() -> None:
     assert "payment.bank_account" in review(data(), text)
 
 
+def test_an_unlabelled_vat_account_cannot_replace_the_payment_account() -> None:
+    accounts = f"{MAIN_SHOWN}\n{OTHER_SHOWN} (VAT)\n"
+    text = edited((ACCOUNT, accounts))
+    assert "payment.bank_account" in review(with_account(OTHER), text)
+    assert review(data(), text) == {}
+
+
 @pytest.mark.parametrize(
     "accounts",
     [
@@ -488,8 +508,9 @@ def test_many_lines_ground_in_linear_time() -> None:
             }
         )
         rows.append(f"{index + 1} {name} szt. 2 10,00 20,00 23%")
+    # Measure algorithm cost independently of competing Docker services.
     for ocr in (False, True):
-        start = time.perf_counter()
+        start = time.process_time()
         result = ground_fields(extracted, "\n".join(rows), ocr=ocr)
-        assert time.perf_counter() - start < 4.0
+        assert time.process_time() - start < 4.0
         assert result["lines[399].net_value"].grounded

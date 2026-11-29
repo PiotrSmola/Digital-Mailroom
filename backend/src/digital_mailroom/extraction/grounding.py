@@ -327,7 +327,7 @@ class SourceText:
         self.text = self._normalized.text
         self._found: dict[str, tuple[Span, ...]] = {}
         self._words: dict[tuple[str, ...], tuple[Span, ...]] = {}
-        self._word_spans: dict[str, list[Span]] = {}
+        self._word_spans: dict[str, list[Span]] | None = None
 
     def find(self, pattern: str) -> tuple[Span, ...]:
         """Spans (in the normalised text) of every non-overlapping match."""
@@ -350,10 +350,9 @@ class SourceText:
         return spans
 
     def _occurrences(self, word: str) -> list[Span]:
-        found = self._word_spans.get(word)
-        if found is None:
-            found = self._word_spans[word] = normalizers.word_occurrences(word, self.text)
-        return found
+        if self._word_spans is None:
+            self._word_spans = normalizers.word_index(self.text)
+        return self._word_spans.get(word, [])
 
     def evidence(self, span: Span) -> Evidence:
         start, end = self._normalized.span(*span)
@@ -392,7 +391,7 @@ _PARTY_HEADERS: Final[Mapping[Party, tuple[str, ...]]] = MappingProxyType(
 )
 _OTHER_HEADERS: Final = ("odbiorca", "płatnik")
 _NIP_WORD: Final = re.compile(r"(?<!\w)nip(?!\w)")
-# Between another document's label and its number: marks and "nr" ("Zamówienie nr: ").
+# Between a document label and its number: punctuation and an optional "nr".
 _LABEL_GAP: Final = re.compile(r"[\W_]*(?:(?:nr|numer|no)(?!\w)[\W_]*)?")
 # An invoice number that names itself ("FV/12/2026", "Faktura 12/2026").
 _NUMBER_PREFIX: Final = re.compile(r"(?:fv|f-ra|faktura)(?![^\W\d_])")
@@ -689,6 +688,10 @@ class _Grounder:
         spans = self._spans(field) + self._loose_spans(field)
         if not spans:
             return
+        if field.spec.kind is FieldKind.IDENTIFIER:
+            field.spans = self._number_placed(field, spans)
+            field.contradicted = not field.spans
+            return
         anchors = self._anchor_windows(field)
         found = _within(spans, anchors)
         if found is None and not (field.spec.row_bound and anchors):
@@ -822,25 +825,24 @@ class _Grounder:
         return spans
 
     def _number_placed(self, field: _Field, spans: tuple[Span, ...]) -> tuple[Span, ...]:
-        """An invoice number: not right after another document's label ("Nr zamówienia:
-        ZAM/552"), and after one of its own labels ("Faktura nr", "Numer") or itself
-        starting with one ("FV/12/2026") when such a label is printed."""
-        source = self._source
-        text = source.text
-        foreign = normalizers.words_pattern(_FOREIGN_NUMBER_LABELS, folded=source.ocr)
-        after_foreign = {
-            gap.end()
-            for _, end in (source.find(foreign) if foreign else ())
-            if (gap := _LABEL_GAP.match(text, end)) is not None
-        }
-        spans = tuple(span for span in spans if span[0] not in after_foreign)
-        own = self._label_windows(field.spec.labels)
-        if not own:
-            return spans
+        """Tie an invoice number to its label or prefix, excluding other document numbers."""
+        text = self._source.text
+
+        def after(labels: tuple[str, ...]) -> set[int]:
+            return {
+                gap.end()
+                for _, end in self._label_spans(labels)
+                if (gap := _LABEL_GAP.match(text, end, end + LABEL_WINDOW)) is not None
+            }
+
+        foreign = after(_FOREIGN_NUMBER_LABELS)
+        own = after(field.spec.labels)
+        unlabelled = not own and not field.short
         return tuple(
             span
             for span in spans
-            if _starts_in(span, own) or _NUMBER_PREFIX.match(text, span[0]) is not None
+            if span[0] not in foreign
+            and (span[0] in own or unlabelled or _NUMBER_PREFIX.match(text, span[0]) is not None)
         )
 
     def _other_date_labels(self) -> list[Span]:
@@ -1114,6 +1116,7 @@ class _Grounder:
         )
         labels = self._label_spans(field.spec.labels)
         tagged = self._tagged_accounts()
+        candidates = [start for start, _, _ in self._accounts() if start not in tagged]
         if not labels:
             # Without a label only a lone account is the payment account.
             text = self._source.text
@@ -1122,8 +1125,11 @@ class _Grounder:
                 for start, end, _ in self._accounts()
                 if start not in tagged
             }
-            return spans if len(printed) <= 1 else ()
-        candidates = [start for start, _, _ in self._accounts() if start not in tagged]
+            if len(printed) != 1:
+                return ()
+            return tuple(
+                span for span in spans if any(span[0] <= start < span[1] for start in candidates)
+            )
         firsts: set[int] = set()
         for _, end in labels:
             index = bisect.bisect_left(candidates, end)

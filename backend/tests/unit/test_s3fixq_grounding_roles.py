@@ -400,6 +400,7 @@ def test_a_long_ocr_text_with_many_repeated_short_words_grounds_quickly() -> Non
         "lines": [{"name": "a w na do i z ul sp wynajem sali", "quantity": "2"}],
         **DATES,
     }
-    started = time.perf_counter()
+    # Measure the synchronous CPU cost without CI scheduling delays.
+    started = time.process_time()
     ground_fields(data, text, ocr=True)
-    assert time.perf_counter() - started < 2.0
+    assert time.process_time() - started < 2.0
