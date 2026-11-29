@@ -186,6 +186,7 @@ enum FindingCode {
   exemption_basis
   # invoice rules (stage validate)
   buyer_organization
+  seller_not_buyer
   issue_date
   duplicate
   # review reasons (stages classify and extract)
@@ -221,6 +222,8 @@ enum FindingKind {
   date_without_paid
   # InvoiceRuleKind
   not_organization
+  same_as_buyer
+  organization_seller
   after_reference_date
   already_received
   # UnsupportedVariant (unsupported_variant)
