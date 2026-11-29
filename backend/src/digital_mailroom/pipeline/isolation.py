@@ -8,9 +8,9 @@ thread (and any lock it holds) busy for good. So each call gets a process of its
     result = await run_isolated(read_pdf_text, data, time_limit=60)
 
 - The child is forked from a `forkserver` that has already imported the modules in
-  `PRELOAD_MODULES` (pdfium, the PDF text reader, the page renderer, OCR) and the
-  process's main module, so starting one takes tens of milliseconds and the worker's
-  threads and event loop are never forked.
+  `PRELOAD_MODULES` (pdfium, the PDF text reader, OCR, the page renderer, and what the
+  worker's main module imports), so starting one takes tens of milliseconds and the
+  worker's threads and event loop are never forked.
 - The call ends with the function's return value, or raises `IsolatedTimeout` after
   `time_limit` seconds, or `IsolatedCrash` when the child died without an answer (a crash
   in native code, the OOM killer) or the function raised (its type and message). The
@@ -28,23 +28,37 @@ import asyncio
 import contextlib
 import multiprocessing
 import multiprocessing.connection
-import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Final, cast
 
-# Imported once by the fork server, so every child starts with them loaded: pdfium and
-# the modules whose functions run isolated (the PDF text reader of the text stage, the
-# page renderer for the vision model, OCR), which a child would otherwise import on every
-# call when it unpickles the function. The main module of the process is added
-# (`_preload_modules`): multiprocessing runs it again in every child, so without its
-# imports in the fork server each call paid for importing the worker (measured: about
-# 1.3 s per call before, under 0.1 s after).
+# Imported once by the fork server, so every child starts with them loaded:
+# - pdfium and the modules whose functions run isolated (the PDF text reader, OCR, the
+#   page renderer for the vision model), which a child would otherwise import on every
+#   call when it unpickles the function;
+# - the imports of the worker's main module (`python -m digital_mailroom.pipeline.worker`):
+#   multiprocessing runs the main module again in every child, and with its imports
+#   cached that takes milliseconds instead of about a second. (Preloading the main module
+#   itself makes runpy warn in every child, and fails them under `-W error`.)
+# Measured per call in a worker: about 1.3 s with pdfium alone, 80 ms without the worker's
+# imports, under 40 ms with this list.
 PRELOAD_MODULES: Final = (
     "pypdfium2",
+    "digital_mailroom.extraction.pdf_layer",
     "digital_mailroom.extraction.ocr",
     "digital_mailroom.llm.images",
-    "digital_mailroom.pipeline.stages.text",
+    # What `pipeline.worker` imports (`test_text_stage_guards` keeps this in step).
+    "aio_pika",
+    "sqlalchemy",
+    "digital_mailroom.config",
+    "digital_mailroom.db.models",
+    "digital_mailroom.db.session",
+    "digital_mailroom.liveness",
+    "digital_mailroom.log",
+    "digital_mailroom.messaging.connection",
+    "digital_mailroom.messaging.topology",
+    "digital_mailroom.pipeline.runner",
+    "digital_mailroom.pipeline.stages",
 )
 # How long to wait for a killed child to be reaped.
 REAP_TIMEOUT_SECONDS: Final = 5.0
@@ -64,24 +78,12 @@ class IsolatedCrash(Exception):
     """The child died without an answer, or the function raised."""
 
 
-def _preload_modules() -> list[str]:
-    """`PRELOAD_MODULES` and the main module, when it was started by name (`python -m
-    digital_mailroom.pipeline.worker`) and is not a package's `__main__` (`python -m
-    pytest`: importing that would run it)."""
-    main = sys.modules.get("__main__")
-    name = getattr(getattr(main, "__spec__", None), "name", None)
-    modules = list(PRELOAD_MODULES)
-    if isinstance(name, str) and name != "__main__" and not name.endswith(".__main__"):
-        modules.append(name)
-    return modules
-
-
 def _get_context() -> Any:
     global _context
     if _context is None:
         if "forkserver" in multiprocessing.get_all_start_methods():
             context = multiprocessing.get_context("forkserver")
-            context.set_forkserver_preload(_preload_modules())
+            context.set_forkserver_preload(list(PRELOAD_MODULES))
             _context = context
         else:  # not POSIX (a developer's Windows shell): slower, same behaviour
             _context = multiprocessing.get_context("spawn")

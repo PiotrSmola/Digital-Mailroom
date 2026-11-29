@@ -25,14 +25,19 @@ amounts, NIPs and accounts, so a value read off the wrong place would still be f
 The registry therefore binds values to their role:
 
 - row: a line's unit, quantity, price and net value lie in the row of the line's own name
-  (`row_bound`), when that name is found;
+  (`row_bound`), when that name is found (and not only inside a longer line name);
 - label: a date follows its own label ("Termin płatności"), and the label's window ends
-  at the next date label; without its label, it lies outside the other dates' windows
-  (`label_bound`);
+  at the next date label, known or not ("Data zamówienia", "Termin", "Okres"); without
+  its label, it lies outside the other dates' windows, outside the line rows (a service
+  period) and outside the party sections (`label_bound`; the place of issue likewise);
 - party: the seller's and the buyer's name, NIP and address lie in their own section of
-  the text (`party`), when the text has one (see `_Grounder._regions`);
-- account: with more than one valid account number in the text, the payment account is
-  the first one after an account label ("Numer rachunku").
+  the text (`party`), when the text has one, and never in the other party's;
+- number: the invoice number is not right after another document's label ("Nr
+  zamówienia", "WZ", "KSeF") and follows its own label ("Faktura nr") when one is
+  printed;
+- account: the payment account is not in the buyer's block, and is the first account
+  after an account label ("Numer rachunku"), VAT and foreign-currency accounts left out;
+  without a label, only a lone account.
 
 A long value found in the text but not where its role puts it is `contradicted`: not
 grounded, and no rule may vouch for it (`pipeline.stages.validate`).
@@ -58,7 +63,13 @@ from digital_mailroom.extraction import normalizers
 # Fewer letters and digits than this: grounded only near a label or the row's anchor.
 SHORT_VALUE_LENGTH: Final = 4
 # How far after the end of a label a short value may start (normalised characters).
+# Known layout limit (stage 7, new invoice layouts): a label is followed by its value; a
+# header row of date labels with the dates on the next line ("Data wystawienia Data
+# sprzedaży\n12.03.2026 10.03.2026") leaves those dates uncertain.
 LABEL_WINDOW: Final = 60
+# How far after an account label ("Numer rachunku") its account may start: a bank's name
+# may come first.
+ACCOUNT_LABEL_WINDOW: Final = 120
 # How far after its row's anchor (a line's name) a short value may lie (counted from the
 # anchor's end; the window starts at the anchor's start), and how far before it a value
 # printed before the anchor (the line number).
@@ -68,11 +79,17 @@ ANCHOR_WINDOW_BEFORE: Final = 12
 # (`1025400` for `10254.00`); a shorter one never (`2026` is a year more often than
 # `20.26`), and may have it read as a space (`20 26`) only near its label or in its row.
 OCR_JOINED_AMOUNT_DIGITS: Final = 5
-# A party's section in a sequential text: from its header ("Sprzedawca") to the next
-# party header, at most this many characters.
+# A party's section in a sequential text: from its header ("Sprzedawca") to the end of
+# the first line with a NIP or the next party header, at most this many characters.
 PARTY_SECTION_LENGTH: Final = 250
+# Lines after a party's NIP line that still belong to it for an account ("Nr konta: ...").
+PARTY_TAIL_LINES: Final = 2
 # Two columns side by side (OCR of a two-column layout): the lines after the line that
 # holds both headers ("SPRZEDAWCA NABYWCA").
+# Known layout limits (stage 7, new invoice layouts): the column of a value is told by
+# whether it starts its line, so blocks taller than this many lines and lines prefixed
+# with "Nazwa:" / "Adres:" in both columns are not told apart (deciding by character
+# offset would be needed).
 PARTY_COLUMN_LINES: Final = 6
 # "Do zapłaty" / "Zapłacono" and the amount or date that belongs to it: at most this many
 # characters apart, with no digit between them.
@@ -141,14 +158,36 @@ _DUE_DATE_LABELS: Final = (
     "płatność do",
     "zapłata do",
 )
+# A payment date's labels; with a cash, card or mobile payment, a date after them says
+# the invoice was paid.
+_PAYMENT_DATE_LABELS: Final = ("data zapłaty", "data płatności", "zapłacono", "data zapłacenia")
 _ACCOUNT_LABELS: Final = (
     "nr rachunku",
     "numer rachunku",
     "nr konta",
     "numer konta",
     "konto",
+    "rachunek",
     "rachunek bankowy",
+    "na rachunek",
+    "rach.",
+    "do wpłat",
     "iban",
+)
+_NUMBER_LABELS: Final = ("nr", "numer", "faktura", "faktura vat", "nr faktury", "fv")
+# Numbers of other documents: a value right after one of these is not the invoice's.
+_FOREIGN_NUMBER_LABELS: Final = (
+    "zamówienia",
+    "zamówienie",
+    "wz",
+    "umowy",
+    "umowa",
+    "zlecenia",
+    "zlecenie",
+    "konta",
+    "konto",
+    "rachunku",
+    "ksef",
 )
 _LINE = functools.partial(FieldSpec, anchor="name", row_bound=True)
 _DATE = functools.partial(FieldSpec, FieldKind.DATE, label_bound=True)
@@ -167,7 +206,7 @@ def _party_fields(party: Party) -> dict[str, FieldSpec]:
 # Generic paths (`[*]` for any list index) of `domain.types.invoice.Invoice`.
 INVOICE_FIELDS: Final[Mapping[str, FieldSpec]] = MappingProxyType(
     {
-        "number": FieldSpec(FieldKind.IDENTIFIER, labels=("nr", "numer", "faktura")),
+        "number": FieldSpec(FieldKind.IDENTIFIER, labels=_NUMBER_LABELS),
         "issue_date": _DATE(
             labels=(
                 "data wystawienia",
@@ -183,11 +222,15 @@ INVOICE_FIELDS: Final[Mapping[str, FieldSpec]] = MappingProxyType(
                 "data dostawy",
                 "data wykonania",
                 "data zakończenia dostawy",
+                "data dokonania dostawy",
+                "data dokonania lub zakończenia dostawy",
                 "data wystawienia/sprzedaży",
                 "data wystawienia i sprzedaży",
             )
         ),
-        "place_of_issue": FieldSpec(FieldKind.TEXT, labels=("miejsce wystawienia",)),
+        "place_of_issue": FieldSpec(
+            FieldKind.TEXT, labels=("miejsce wystawienia",), label_bound=True
+        ),
         "currency": FieldSpec(FieldKind.CURRENCY),
         **_party_fields("seller"),
         **_party_fields("buyer"),
@@ -214,9 +257,7 @@ INVOICE_FIELDS: Final[Mapping[str, FieldSpec]] = MappingProxyType(
         ),
         "payment.bank_account": FieldSpec(FieldKind.NRB, labels=_ACCOUNT_LABELS),
         "payment.paid": FieldSpec(FieldKind.PAID),
-        "payment.payment_date": _DATE(
-            labels=("data zapłaty", "data płatności", "zapłacono", "data zapłacenia")
-        ),
+        "payment.payment_date": _DATE(labels=_PAYMENT_DATE_LABELS),
         "exemption_basis": FieldSpec(FieldKind.TEXT),
     }
 )
@@ -286,6 +327,7 @@ class SourceText:
         self.text = self._normalized.text
         self._found: dict[str, tuple[Span, ...]] = {}
         self._words: dict[tuple[str, ...], tuple[Span, ...]] = {}
+        self._word_spans: dict[str, list[Span]] = {}
 
     def find(self, pattern: str) -> tuple[Span, ...]:
         """Spans (in the normalised text) of every non-overlapping match."""
@@ -301,9 +343,17 @@ class SourceText:
         words = normalizers.ocr_words(value, folded=self.ocr)
         spans = self._words.get(words)
         if spans is None:
-            spans = normalizers.words_in_order_spans(words, self.text)
+            spans = normalizers.words_in_order_spans(
+                words, self.text, occurrences=self._occurrences
+            )
             self._words[words] = spans
         return spans
+
+    def _occurrences(self, word: str) -> list[Span]:
+        found = self._word_spans.get(word)
+        if found is None:
+            found = self._word_spans[word] = normalizers.word_occurrences(word, self.text)
+        return found
 
     def evidence(self, span: Span) -> Evidence:
         start, end = self._normalized.span(*span)
@@ -328,9 +378,24 @@ _COUNTRY_WORDS: Final = ("polska", "poland")
 
 # Party headers; the other headers only end a party's section.
 _PARTY_HEADERS: Final[Mapping[Party, tuple[str, ...]]] = MappingProxyType(
-    {"seller": ("sprzedawca", "sprzedający", "wystawca"), "buyer": ("nabywca", "kupujący")}
+    {
+        "seller": (
+            "sprzedawca",
+            "sprzedający",
+            "wystawca",
+            "dostawca",
+            "wykonawca",
+            "usługodawca",
+        ),
+        "buyer": ("nabywca", "kupujący", "klient", "zamawiający", "usługobiorca"),
+    }
 )
 _OTHER_HEADERS: Final = ("odbiorca", "płatnik")
+_NIP_WORD: Final = re.compile(r"(?<!\w)nip(?!\w)")
+# Between another document's label and its number: marks and "nr" ("Zamówienie nr: ").
+_LABEL_GAP: Final = re.compile(r"[\W_]*(?:(?:nr|numer|no)(?!\w)[\W_]*)?")
+# An invoice number that names itself ("FV/12/2026", "Faktura 12/2026").
+_NUMBER_PREFIX: Final = re.compile(r"(?:fv|f-ra|faktura)(?![^\W\d_])")
 # A section has content when it holds a word of two characters or more.
 _CONTENT: Final = re.compile(r"\w{2,}")
 # What may precede a left-column value at its line's start: marks, `NIP:`, `PL`.
@@ -345,6 +410,19 @@ _DIGIT_GROUPS: Final = re.compile(r"\d+(?:[ -]\d+)*")
 
 _PAID_WORDS: Final = ("zapłacono", "zapłacona", "opłacono", "opłacona")
 _AMOUNT_DUE: Final = ("do zapłaty",)
+# What is still open after a payment: against "paid" even next to "Zapłacono".
+_REMAINING: Final = ("pozostało do zapłaty", "pozostało", "pozostaje do zapłaty")
+# FA(3) payment forms paid on the spot: cash, card, mobile.
+_IMMEDIATE_FORMS: Final = frozenset({"1", "2", "7"})
+# Account labels that name an account other than the payment account in PLN.
+_ACCOUNT_TAGS: Final = ("vat", "eur", "usd", "gbp", "chf")
+# Generic date labels of other dates ("Data zamówienia", "Termin dostawy", "Okres
+# rozliczeniowy", "dnia"): they end the windows of the known date labels.
+_OTHER_DATE_LABEL: Final = re.compile(
+    r"(?<!\w)(?:data\s?[^\W\d_]{3,}|termin|okres|dnia)(?!\w)(?=\D{0,40}\d)"
+)
+# Words that make "dnia" part of a known label ("do dnia", "zapłacono dnia").
+_DNIA_PART_OF: Final = re.compile(r"(?<!\w)(?:do|zapłacono|zaplacono|wystawiono|z)\s?$")
 # Nothing (left) to pay: `0`, `0,00`, and `000` / `0 00` as Tesseract reads it.
 _ZERO: Final = r"(?<![\d,.])0(?:\s?[,.]\s?00?|\s?00)?(?!\d|[,.]\d)"
 # An amount above zero (`1 291,50`, `100`), not a date (`12.03.2026`).
@@ -419,11 +497,17 @@ class _Field:
 @dataclasses.dataclass(frozen=True, slots=True)
 class _Region:
     """A party's part of the text: `[low, high)`. `column`: in two columns side by side,
-    a `left` value starts its line, a `right` value does not."""
+    a `left` value starts its line, a `right` value does not. `tail`: where the party's
+    details after its NIP line end (its account), at least `high`."""
 
     low: int
     high: int
     column: Literal["left", "right"] | None = None
+    tail: int = 0
+
+    @property
+    def end(self) -> int:
+        return max(self.high, self.tail)
 
 
 def _within(spans: tuple[Span, ...], windows: list[Span]) -> Span | None:
@@ -436,6 +520,34 @@ def _within(spans: tuple[Span, ...], windows: list[Span]) -> Span | None:
 
 def _inside(span: Span, windows: list[Span]) -> bool:
     return any(span[0] >= low and span[1] <= high for low, high in windows)
+
+
+def _inside_any(spans: tuple[Span, ...], windows: list[Span]) -> tuple[Span, ...]:
+    """The spans (sorted by start, as found) that lie inside one of `windows`: a value
+    printed in every row (`10,00`) has as many occurrences as there are rows."""
+    starts = [start for start, _ in spans]
+    kept: set[Span] = set()
+    for low, high in windows:
+        index = bisect.bisect_left(starts, low)
+        while index < len(spans) and spans[index][0] < high:
+            if spans[index][1] <= high:
+                kept.add(spans[index])
+            index += 1
+    return tuple(span for span in spans if span in kept)
+
+
+def _nested(
+    span: Span, size: int, spans: list[tuple[int, int, int]], starts: list[int], longest: int
+) -> bool:
+    """Whether `span` lies inside another of `spans` (`(start, end, value size)`, sorted,
+    `starts` their starts) whose value is longer than `size`."""
+    index = bisect.bisect_right(starts, span[0]) - 1
+    while index >= 0 and starts[index] >= span[0] - longest:
+        low, high, other = spans[index]
+        if other > size and high >= span[1] and (low, high) != span:
+            return True
+        index -= 1
+    return False
 
 
 def _starts_in(span: Span, windows: list[Span]) -> bool:
@@ -467,7 +579,12 @@ class _Grounder:
         self._labels: dict[tuple[str, ...], tuple[Span, ...]] = {}
         self._roles: dict[FieldKind, dict[str, list[Span]]] = {}
         self._party_regions: dict[Party, list[_Region]] | None = None
-        self._accounts: list[tuple[int, str]] | None = None
+        self._account_list: list[tuple[int, int, bool]] | None = None
+        self._anchor_cache: dict[str, list[tuple[int, str]]] = {}
+        self._anchor_paths: set[str] = set()
+        self._rows: list[Span] | None = None
+        self._other_dates: list[Span] | None = None
+        self._ends: dict[FieldKind, list[int]] = {}
 
     @property
     def _source(self) -> SourceText:
@@ -481,10 +598,22 @@ class _Grounder:
             field.short = _is_short(field.spec.kind, field.value)
         if self.source is not None:
             searched = [f for f in ordinary if f.spec.kind not in _SPECIAL]
-            # Long values first, the unanchored ones before the rest: they anchor rows.
-            long = sorted((f for f in searched if not f.short), key=lambda f: bool(f.spec.anchor))
-            for field in long:
+            self._anchor_paths = {
+                _sibling(f.path, f.spec.anchor) for f in self.fields.values() if f.spec.anchor
+            }
+            # Long values first: the row anchors (a line's name), then the other values
+            # without an anchor (a date must know the rows), then the anchored ones.
+            long = [f for f in searched if not f.short]
+            anchors = [f for f in long if f.path in self._anchor_paths]
+            for field in anchors:
                 self._ground_long(field)
+            self._drop_nested_anchors()
+            for field in long:
+                if field.path not in self._anchor_paths and not field.spec.anchor:
+                    self._ground_long(field)
+            for field in long:
+                if field.path not in self._anchor_paths and field.spec.anchor:
+                    self._ground_long(field)
             for field in searched:
                 if field.short:
                     self._ground_near(field)
@@ -566,6 +695,10 @@ class _Grounder:
             found = _within(spans, self._label_windows(field.spec.labels))
         if found is not None:
             field.spans = (found,)
+            if field.path in self._anchor_paths:
+                # A short anchor (a line named "Kit") opens a row too.
+                self._anchor_cache.clear()
+                self._rows = None
 
     # ------------------------------------------------------------------- windows
 
@@ -585,37 +718,89 @@ class _Grounder:
     def _label_windows(self, labels: tuple[str, ...]) -> list[Span]:
         return [(end, end + LABEL_WINDOW) for _, end in self._label_spans(labels)]
 
+    def _anchor_starts(self, generic: str) -> list[tuple[int, str]]:
+        """`(start, path)` of every occurrence of the fields of a generic anchor path
+        (`lines[*].name`), sorted: where the rows begin."""
+        starts = self._anchor_cache.get(generic)
+        if starts is None:
+            starts = sorted(
+                (span[0], other.path)
+                for other in self.fields.values()
+                if generic_path(other.path) == generic
+                for span in other.spans
+            )
+            self._anchor_cache[generic] = starts
+        return starts
+
+    def _rows_of(self, anchor: _Field) -> list[Span]:
+        """The rows an anchor's occurrences open: from the anchor's start to the next
+        row's start (without its row number), at most `ANCHOR_WINDOW_AFTER` after it."""
+        text = self._source.text
+        starts = self._anchor_starts(generic_path(anchor.path))
+        windows: list[Span] = []
+        for start, end in anchor.spans:
+            index = bisect.bisect_left(starts, (end, ""))
+            while index < len(starts) and starts[index][1] == anchor.path:
+                index += 1  # the anchor's own later occurrences do not end its row
+            high = end + ANCHOR_WINDOW_AFTER
+            if index < len(starts) and starts[index][0] < high:
+                limit = starts[index][0]
+                # The next row starts with its own number: not part of this row.
+                head = _ROW_NUMBER_END.search(text, max(end, limit - 8), limit)
+                high = head.start() if head else limit
+            # From the anchor's start: OCR may read a wrapped name's second line after
+            # the row's other cells, so the anchor's match ends past them.
+            windows.append((start, high))
+        return windows
+
     def _anchor_windows(self, field: _Field) -> list[Span]:
-        source = self._source
         spec = field.spec
         if spec.anchor is None:
             return []
         anchor = self.fields.get(_sibling(field.path, spec.anchor))
         if anchor is None or not anchor.spans:
             return []
-        # Where the anchors of the sibling rows start: a row's window ends at the next.
-        anchor_generic = generic_path(anchor.path)
-        others = sorted(
-            span[0]
-            for other in self.fields.values()
-            if other is not anchor and generic_path(other.path) == anchor_generic
-            for span in other.spans
-        )
-        windows: list[Span] = []
-        for start, end in anchor.spans:
-            if spec.before_anchor:
-                windows.append((max(0, start - ANCHOR_WINDOW_BEFORE), start))
-            else:
-                limit = next((other for other in others if other >= end), None)
-                high = end + ANCHOR_WINDOW_AFTER
-                if limit is not None and limit < high:
-                    # The next row starts with its own number: not part of this row.
-                    head = _ROW_NUMBER_END.search(source.text, max(end, limit - 8), limit)
-                    high = head.start() if head else limit
-                # From the anchor's start: OCR may read a wrapped name's second line
-                # after the row's other cells, so the anchor's match ends past them.
-                windows.append((start, high))
-        return windows
+        if spec.before_anchor:
+            return [(max(0, start - ANCHOR_WINDOW_BEFORE), start) for start, _ in anchor.spans]
+        return self._rows_of(anchor)
+
+    def _all_rows(self) -> list[Span]:
+        """The rows of every line (where a date in a line's name, a service period, is)."""
+        if self._rows is None:
+            self._rows = [
+                window
+                for field in self.fields.values()
+                if generic_path(field.path) == "lines[*].name"
+                for window in self._rows_of(field)
+            ]
+        return self._rows
+
+    def _drop_nested_anchors(self) -> None:
+        """A row anchor found inside a longer sibling anchor ("Kurs BHP" inside "Kurs BHP
+        dla kierowców") is that other row: drop such occurrences."""
+        by_generic: dict[str, dict[str, _Field]] = {}
+        for path in self._anchor_paths:
+            anchor = self.fields.get(path)
+            if anchor is not None:
+                by_generic.setdefault(generic_path(path), {})[path] = anchor
+        for members in by_generic.values():
+            group = list(members.values())
+            sizes = {field.path: len(normalizers.normal(str(field.value))) for field in group}
+            # Every occurrence in the group, by start: (start, end, size of its value).
+            spans = sorted(
+                (start, end, sizes[field.path]) for field in group for start, end in field.spans
+            )
+            starts = [start for start, _, _ in spans]
+            longest = max((end - start for start, end, _ in spans), default=0)
+            for field in group:
+                size = sizes[field.path]
+                kept = tuple(
+                    span for span in field.spans if not _nested(span, size, spans, starts, longest)
+                )
+                if field.spans and not kept:
+                    field.contradicted = True
+                field.spans = kept
+            self._anchor_cache.clear()
 
     # --------------------------------------------------------------------- roles
 
@@ -625,61 +810,135 @@ class _Grounder:
         if not spans:
             return spans
         if spec.row_bound and (rows := self._anchor_windows(field)):
-            spans = tuple(span for span in spans if _inside(span, rows))
+            spans = _inside_any(tuple(sorted(spans)), rows)
         if spec.label_bound:
             spans = self._by_label(field, spans)
         if spec.party is not None:
             spans = self._in_party(spec.party, spans)
-        accounts = self._valid_accounts() if spec.kind is FieldKind.NRB else []
-        if len({digits for _, digits in accounts}) > 1:
-            # Which of several accounts is the payment account: the first one after an
-            # account label.
-            labelled: set[int] = set()
-            for low, high in self._label_windows(spec.labels):
-                first = next((start for start, _ in accounts if low <= start < high), None)
-                if first is not None:
-                    labelled.add(first)
-            spans = tuple(
-                span for span in spans if any(span[0] <= start < span[1] for start in labelled)
-            )
+        if spec.kind is FieldKind.IDENTIFIER:
+            spans = self._number_placed(field, spans)
+        if spec.kind is FieldKind.NRB:
+            spans = self._account_placed(field, spans)
         return spans
+
+    def _number_placed(self, field: _Field, spans: tuple[Span, ...]) -> tuple[Span, ...]:
+        """An invoice number: not right after another document's label ("Nr zamówienia:
+        ZAM/552"), and after one of its own labels ("Faktura nr", "Numer") or itself
+        starting with one ("FV/12/2026") when such a label is printed."""
+        source = self._source
+        text = source.text
+        foreign = normalizers.words_pattern(_FOREIGN_NUMBER_LABELS, folded=source.ocr)
+        after_foreign = {
+            gap.end()
+            for _, end in (source.find(foreign) if foreign else ())
+            if (gap := _LABEL_GAP.match(text, end)) is not None
+        }
+        spans = tuple(span for span in spans if span[0] not in after_foreign)
+        own = self._label_windows(field.spec.labels)
+        if not own:
+            return spans
+        return tuple(
+            span
+            for span in spans
+            if _starts_in(span, own) or _NUMBER_PREFIX.match(text, span[0]) is not None
+        )
+
+    def _other_date_labels(self) -> list[Span]:
+        """Spans of the generic date labels that are none of the registry's ("Data
+        zamówienia", "Termin dostawy", "Okres", "dnia"), each followed by a value."""
+        if self._other_dates is None:
+            text = self._source.text
+            known = [
+                span
+                for spec in self.registry.values()
+                if spec.label_bound and spec.kind is FieldKind.DATE
+                for span in self._label_spans(spec.labels)
+            ]
+            labels: list[Span] = []
+            for match in _OTHER_DATE_LABEL.finditer(text):
+                start = match.start()
+                if any(low <= start < high for low, high in known):
+                    continue  # one of the known labels
+                if match.group() == "dnia" and _DNIA_PART_OF.search(
+                    text, max(0, start - 16), start
+                ):
+                    continue  # "do dnia", "zapłacono dnia": part of a known label
+                labels.append(match.span())
+            self._other_dates = labels
+        return self._other_dates
+
+    def _other_date_windows(self) -> list[Span]:
+        return self._bounded(self._other_date_labels(), FieldKind.DATE)
+
+    def _bounded(self, labels: list[Span], kind: FieldKind) -> list[Span]:
+        """The windows after `labels`, each ending at the next label of a date (any,
+        known or not) or of another `label_bound` field of `kind`."""
+        starts = self._terminators(kind)
+        windows: list[Span] = []
+        for _, end in labels:
+            high = end + LABEL_WINDOW
+            index = bisect.bisect_left(starts, end)
+            if index < len(starts):
+                high = min(high, starts[index])
+            windows.append((end, high))
+        return windows
+
+    def _terminators(self, kind: FieldKind) -> list[int]:
+        starts = self._ends.get(kind)
+        if starts is None:
+            found = [
+                start
+                for spec in self.registry.values()
+                if spec.label_bound and spec.kind is kind
+                for start, _ in self._label_spans(spec.labels)
+            ]
+            if kind is FieldKind.DATE:
+                found += [start for start, _ in self._other_date_labels()]
+            starts = self._ends[kind] = sorted(found)
+        return starts
 
     def _role_windows(self, kind: FieldKind) -> dict[str, list[Span]]:
         """Per generic path of a `label_bound` field of `kind`: the windows after its
-        printed labels, each ending at the next such label of any of these fields."""
+        printed labels, each ending at the next date label (dates) or the next such
+        label of any of these fields."""
         windows = self._roles.get(kind)
         if windows is None:
-            occurrences = [
-                (start, end, generic)
-                for generic, spec in self.registry.items()
-                if spec.label_bound and spec.kind is kind
-                for start, end in self._label_spans(spec.labels)
-            ]
-            starts = sorted(start for start, _, _ in occurrences)
             windows = {}
-            for _, end, generic in occurrences:
-                high = end + LABEL_WINDOW
-                index = bisect.bisect_left(starts, end)
-                if index < len(starts):
-                    high = min(high, starts[index])
-                windows.setdefault(generic, []).append((end, high))
+            for generic, spec in self.registry.items():
+                if spec.label_bound and spec.kind is kind:
+                    labels = list(self._label_spans(spec.labels))
+                    if labels:
+                        windows[generic] = self._bounded(labels, kind)
             self._roles[kind] = windows
         return windows
 
     def _by_label(self, field: _Field, spans: tuple[Span, ...]) -> tuple[Span, ...]:
-        roles = self._role_windows(field.spec.kind)
+        """After one of its own labels when one is printed. Otherwise: not after another
+        field's label (nor, for a date, after an unknown date label or in a line's row:
+        a service period) and not in a party's section."""
+        kind = field.spec.kind
+        roles = self._role_windows(kind)
         generic = generic_path(field.path)
         own = roles.get(generic)
         if own:
             return tuple(span for span in spans if _inside(span, own))
-        others = [window for name, list_ in roles.items() if name != generic for window in list_]
-        return tuple(span for span in spans if not _starts_in(span, others))
+        blocked = [window for name, list_ in roles.items() if name != generic for window in list_]
+        if kind is FieldKind.DATE:
+            blocked += self._other_date_windows() + self._all_rows()
+        regions = [region for list_ in self._regions().values() for region in list_]
+        return tuple(
+            span
+            for span in spans
+            if not _starts_in(span, blocked)
+            and not any(self._in_region(span, region) for region in regions)
+        )
 
     def _regions(self) -> dict[Party, list[_Region]]:
         """Each party's parts of the text.
 
         A sequential text (a PDF text layer, one reading of an OCR text) has a section
-        per party: from its header to the next header, at most `PARTY_SECTION_LENGTH`.
+        per party: from its header to the end of the first line with a NIP (its block
+        ends there), the next header, or `PARTY_SECTION_LENGTH`, whichever comes first.
         A section without content, and the section after it, do not count: stacked
         headers ("SPRZEDAWCA\\n\\nNABYWCA" followed by both blocks) say nothing about
         which block is whose. An OCR reading of two columns side by side has the headers
@@ -716,10 +975,17 @@ class _Grounder:
         for start, _, party in heads:
             if party is not None:
                 by_line.setdefault(line_of(start), []).append(party)
-        sections: list[tuple[Party | None, int, int, bool]] = []
+        sections: list[tuple[Party | None, int, int, int, bool]] = []
         for index, (start, end, party) in enumerate(heads):
             following = heads[index + 1][0] if index + 1 < len(heads) else len(text)
-            high = min(end + PARTY_SECTION_LENGTH, following)
+            high = tail = min(end + PARTY_SECTION_LENGTH, following)
+            # The first NIP on a line after the header's ("Sprzedawca: X, NIP ..." keeps
+            # its address lines below).
+            nip = _NIP_WORD.search(text, max(end, offset(line_of(start) + 1)), high)
+            if nip is not None:
+                nip_line = line_of(nip.start())
+                high = min(high, offset(nip_line + 1))
+                tail = min(tail, offset(nip_line + 1 + PARTY_TAIL_LINES))
             empty = _CONTENT.search(text, end, high) is None
             line = line_of(start)
             below = range(line + 1, min(line + 1 + PARTY_COLUMN_LINES, len(lines)))
@@ -740,17 +1006,17 @@ class _Grounder:
                     low, high = offset(below.start), offset(below.stop)
                     regions[party].append(_Region(low, high, column))
                 party = None  # not the start of a section
-            sections.append((party, end, high, empty))
-        for index, (party, low, high, empty) in enumerate(sections):
-            stacked = index > 0 and sections[index - 1][3]
+            sections.append((party, end, high, tail, empty))
+        for index, (party, low, high, tail, empty) in enumerate(sections):
+            stacked = index > 0 and sections[index - 1][4]
             if party is not None and not empty and not stacked:
-                regions[party].append(_Region(low, high))
+                regions[party].append(_Region(low, high, tail=tail))
         self._party_regions = regions
         return regions
 
-    def _in_region(self, span: Span, region: _Region) -> bool:
+    def _in_region(self, span: Span, region: _Region, *, tail: bool = False) -> bool:
         start = span[0]
-        if not region.low <= start < region.high:
+        if not region.low <= start < (region.end if tail else region.high):
             return False
         if region.column is None:
             return True
@@ -765,32 +1031,105 @@ class _Grounder:
         return _CONTENT.search(text, span[1], line_end) is None
 
     def _in_party(self, party: Party, spans: tuple[Span, ...]) -> tuple[Span, ...]:
-        regions = self._regions()[party]
-        if not regions:
-            return spans  # no party sections in this text: nothing to check
+        """In the party's own regions when the text has any; otherwise at least not in
+        the other party's (a header Tesseract misread, a header word not known)."""
+        regions = self._regions()
+        own = regions[party]
+        if own:
+            return tuple(
+                span for span in spans if any(self._in_region(span, region) for region in own)
+            )
+        other = regions["buyer" if party == "seller" else "seller"]
         return tuple(
-            span for span in spans if any(self._in_region(span, region) for region in regions)
+            span for span in spans if not any(self._in_region(span, region) for region in other)
         )
 
-    def _valid_accounts(self) -> list[tuple[int, str]]:
-        """`(start, digits)` of the valid NRBs printed in the text, in order: digit
-        groups in a row that make 26 digits and pass the checksum."""
-        if self._accounts is None:
-            accounts: list[tuple[int, str]] = []
+    def _accounts(self) -> list[tuple[int, int, bool]]:
+        """`(start, end, valid)` of the account numbers printed in the text, in order: 26
+        digits in groups that pass the checksum, or a whole run of digit groups of 26
+        digits that does not (an account Tesseract misread)."""
+        if self._account_list is None:
+            found: dict[int, tuple[int, int, bool]] = {}
             for match in _DIGIT_GROUPS.finditer(self._source.text):
                 position = match.start()
                 groups = re.split(r"[ -]", match.group())
                 starts = list(itertools.accumulate((len(g) + 1 for g in groups), initial=0))
+                total = sum(len(group) for group in groups)
                 for first in range(len(groups)):
-                    digits = ""
-                    for group in groups[first:]:
-                        digits += group
-                        if len(digits) >= NRB_LENGTH:
-                            break
-                    if len(digits) == NRB_LENGTH and is_valid_nrb(digits):
-                        accounts.append((position + starts[first], digits))
-            self._accounts = accounts
-        return self._accounts
+                    digits, last = "", first
+                    while last < len(groups) and len(digits) < NRB_LENGTH:
+                        digits += groups[last]
+                        last += 1
+                    if len(digits) != NRB_LENGTH:
+                        continue
+                    start = position + starts[first]
+                    end = position + starts[last] - 1
+                    if is_valid_nrb(digits):
+                        found[start] = (start, end, True)
+                    elif first == 0 and total == NRB_LENGTH:
+                        found[start] = (start, end, False)
+            self._account_list = sorted(found.values())
+        return self._account_list
+
+    def _tagged_accounts(self) -> set[int]:
+        """Starts of the accounts labelled as another account: VAT (split payment) or
+        another currency than the invoice's ("Rachunek VAT:", "Numer rachunku (EUR):",
+        "... 1981 2874 (VAT)")."""
+        text = self._source.text
+        currency = self.fields.get("currency")
+        own = str(currency.value).lower() if currency is not None else "pln"
+        tags = "|".join(tag for tag in _ACCOUNT_TAGS if tag != own)
+        after_tag = re.compile(rf"\s*\(?\s*(?:{tags})(?!\w)")
+        before_tag = re.compile(rf"(?<!\w)(?:{tags})(?!\w)")
+        accounts = self._accounts()
+        tagged: set[int] = set()
+        previous_end = 0
+        previous_tag_end = 0
+        for index, (start, end, _) in enumerate(accounts):
+            line_start = text.rfind("\n", 0, start) + 1
+            low = max(line_start, previous_end, previous_tag_end)
+            if before_tag.search(text, low, start):
+                tagged.add(start)
+            line_end = text.find("\n", end)
+            line_end = len(text) if line_end < 0 else line_end
+            following = accounts[index + 1][0] if index + 1 < len(accounts) else line_end
+            behind = after_tag.match(text, end, min(line_end, following))
+            if behind is not None:
+                tagged.add(start)
+            previous_end = end
+            previous_tag_end = behind.end() if behind is not None else end
+        return tagged
+
+    def _account_placed(self, field: _Field, spans: tuple[Span, ...]) -> tuple[Span, ...]:
+        """The payment account: not in the buyer's block (its own account), and, when an
+        account label is printed, the first account after one, VAT and foreign-currency
+        accounts left out. Valid or not: an account Tesseract misread still holds its
+        place, so the buyer's account printed after it does not move up. Without any
+        account label, only a lone account (several: which one is meant cannot be told)."""
+        buyer = self._regions()["buyer"]
+        spans = tuple(
+            span
+            for span in spans
+            if not any(self._in_region(span, region, tail=True) for region in buyer)
+        )
+        labels = self._label_spans(field.spec.labels)
+        tagged = self._tagged_accounts()
+        if not labels:
+            # Without a label only a lone account is the payment account.
+            text = self._source.text
+            printed = {
+                re.sub(r"\D", "", text[start:end])
+                for start, end, _ in self._accounts()
+                if start not in tagged
+            }
+            return spans if len(printed) <= 1 else ()
+        candidates = [start for start, _, _ in self._accounts() if start not in tagged]
+        firsts: set[int] = set()
+        for _, end in labels:
+            index = bisect.bisect_left(candidates, end)
+            if index < len(candidates) and candidates[index] < end + ACCOUNT_LABEL_WINDOW:
+                firsts.add(candidates[index])
+        return tuple(span for span in spans if any(span[0] <= s < span[1] for s in firsts))
 
     # ------------------------------------------------------------- special kinds
 
@@ -818,35 +1157,69 @@ class _Grounder:
     def _paid(self, field: _Field) -> None:
         """`paid`: nothing is left to pay. Printed words alone ("Zapłacono", "do
         zapłaty") are on paid and unpaid invoices alike, so the amount after them
-        decides:
+        decides.
 
-        - paid: "Do zapłaty" followed by 0, or "Zapłacono" followed by the gross;
-        - unpaid: "Do zapłaty" followed by an amount above 0, or a due-date label
+        - Paid evidence: "Do zapłaty" (or "Pozostało") followed by 0, "Zapłacono"
+          followed by the gross, and for a cash, card or mobile payment with no due
+          date and no account printed, a payment-date label followed by a date.
+        - Against paid: "Pozostało (do zapłaty)" followed by an amount above 0, or "Do
+          zapłaty" followed by an amount above 0 other than the gross. "Razem do
+          zapłaty: <gross>" stands on paid invoices too, above "Zapłacono".
+        - Unpaid evidence: "Do zapłaty" followed by an amount above 0 (not for a cash,
+          card or mobile payment without a due date or an account: there it is the
+          amount paid at the till), "Pozostało" followed by one, or a due-date label
           followed by a date.
 
-        `true` needs paid evidence and no amount left to pay; `false` needs unpaid
+        `true` needs paid evidence and nothing against it; `false` needs unpaid
         evidence, no paid evidence, and no "Zapłacono" followed by anything but 0 (a
         payment date: the invoice was paid)."""
         source = self._source
+        text = source.text
         gross_field = self.fields.get("total_gross")
         gross = _decimal(gross_field.value) if gross_field is not None else None
         gross_pattern = None
         if gross is not None and gross > 0:
             gross_pattern = normalizers.amount_pattern(str(gross), ocr=source.ocr)
-        open_amount = _POSITIVE if gross_pattern is None else f"{gross_pattern}|{_POSITIVE}"
-        left_to_pay = self._after(_AMOUNT_DUE, open_amount)
-        paid = self._after(_AMOUNT_DUE, _ZERO)
+        dated_due = self._after(_DUE_DATE_LABELS, _ANY_DATE)
+        form = self.fields.get("payment.form")
+        immediate = (
+            form is not None
+            and str(form.value) in _IMMEDIATE_FORMS
+            and not dated_due
+            and not self._accounts()
+        )
+        due = normalizers.words_pattern(_AMOUNT_DUE, folded=source.ocr)
+        amounts_due: list[tuple[Span, bool]] = []  # (span, is the gross)
+        lead = _compiled(rf"(?:{due})\D{{0,{PAID_WINDOW}}}?(?={_POSITIVE})")
+        for match in lead.finditer(text):
+            amount = _compiled(_POSITIVE).match(text, match.end())
+            if amount is None:
+                continue
+            is_gross = (
+                gross_pattern is not None
+                and _compiled(gross_pattern).match(text, match.end()) is not None
+            )
+            amounts_due.append(((match.start(), amount.end()), is_gross))
+        remaining = self._after(_REMAINING, _POSITIVE)
+        paid = list(self._after(_AMOUNT_DUE + _REMAINING, _ZERO))
         if gross_pattern is not None:
-            paid = tuple(sorted(paid + self._after(_PAID_WORDS, gross_pattern)))
+            paid += self._after(_PAID_WORDS, gross_pattern)
+        if immediate:
+            paid += self._after(_PAYMENT_DATE_LABELS, _ANY_DATE)
+        paid.sort()
         if field.value is True:
-            if paid and not left_to_pay:
-                field.spans = paid[:1]
-            field.contradicted = bool(left_to_pay)
+            against = [*remaining, *(span for span, is_gross in amounts_due if not is_gross)]
+            if paid and not against:
+                field.spans = (paid[0],)
+            field.contradicted = bool(against)
             return
-        unpaid = tuple(sorted(left_to_pay + self._after(_DUE_DATE_LABELS, _ANY_DATE)))
+        unpaid = [*remaining, *dated_due]
+        if not immediate:
+            unpaid += [span for span, _ in amounts_due]
+        unpaid.sort()
         paid_otherwise = len(self._after(_PAID_WORDS, "")) > len(self._after(_PAID_WORDS, _ZERO))
         if unpaid and not paid and not paid_otherwise:
-            field.spans = unpaid[:1]
+            field.spans = (unpaid[0],)
         field.contradicted = bool(paid) or paid_otherwise
 
     def _country(self, field: _Field) -> tuple[Span, ...]:

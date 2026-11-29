@@ -47,7 +47,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Final, Literal
 
 import pypdfium2
@@ -104,9 +104,18 @@ class OcrWord:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class OcrResult:
+    """`pages` read of the `pages_total` asked for; `page_texts` the text of each page
+    read, by page number (from 1), for a caller that merges them with other text."""
+
     text: str
     words: tuple[OcrWord, ...] = ()
     pages: int = 1
+    pages_total: int = 1
+    page_texts: tuple[tuple[int, str], ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        return self.pages >= self.pages_total
 
 
 # `corrupt`: the bytes cannot be decoded; `unreadable`: a valid image OCR does not read
@@ -547,11 +556,13 @@ def _open_image(data: bytes) -> Image.Image | OcrOutcome:
         return "corrupt", f"image cannot be decoded: {error}"
 
 
-def _join_pages(results: list[OcrResult]) -> OcrResult:
+def _join_pages(results: list[tuple[int, OcrResult]], total: int) -> OcrResult:
     return OcrResult(
-        text="\n\n".join(result.text for result in results if result.text),
-        words=tuple(word for result in results for word in result.words),
+        text="\n\n".join(result.text for _, result in results if result.text),
+        words=tuple(word for _, result in results for word in result.words),
         pages=len(results),
+        pages_total=total,
+        page_texts=tuple((number, result.text) for number, result in results),
     )
 
 
@@ -572,26 +583,32 @@ def ocr_image(
 
 def ocr_pdf_pages(
     data: bytes,
-    max_pages: int = DEFAULT_MAX_PDF_PAGES,
+    pages: int | Sequence[int] = DEFAULT_MAX_PDF_PAGES,
     language: str = DEFAULT_LANGUAGE,
     budget: float | None = None,
 ) -> OcrOutcome:
-    """OCR of the first `max_pages` pages of a PDF without a usable text layer, each
-    rendered at `TARGET_DPI` by pdfium and read with the `language` models. For
-    `run_isolated`.
+    """OCR of PDF pages: the first `pages` pages, or the pages with these indexes (from
+    0: the pages `extraction.pdf_layer` flagged), each rendered at `TARGET_DPI` by
+    pdfium and read with the `language` models. For `run_isolated`.
 
     `budget` (seconds) is shared by all pages: when it runs out after at least one page
-    was read, the result has the pages read so far (`OcrResult.pages`; the values of
-    the rest are not in the text, so they stay `uncertain`); on the first page it is
+    was read, the result has the pages read so far (`OcrResult.pages` below
+    `pages_total`: the caller decides whether that is enough); on the first page it is
     `timeout`."""
     deadline = _deadline_for(budget)
     try:
         document = pypdfium2.PdfDocument(data)
     except pypdfium2.PdfiumError as error:
         return "corrupt", f"PDF cannot be opened: {error}"
-    results: list[OcrResult] = []
+    results: list[tuple[int, OcrResult]] = []
+    wanted: list[int] = []
     try:
-        for index in range(min(len(document), max_pages)):
+        count = len(document)
+        if isinstance(pages, int):
+            wanted = list(range(min(count, pages)))
+        else:
+            wanted = sorted({index for index in pages if 0 <= index < count})
+        for index in wanted:
             if results and deadline is not None and time.monotonic() >= deadline:
                 break
             page = document[index]
@@ -607,7 +624,8 @@ def ocr_pdf_pages(
                     bitmap.close()
             finally:
                 page.close()
-            results.append(ocr_page(image, page=index + 1, language=language, deadline=deadline))
+            read = ocr_page(image, page=index + 1, language=language, deadline=deadline)
+            results.append((index + 1, read))
     except pypdfium2.PdfiumError as error:
         return "corrupt", f"PDF page {len(results) + 1} cannot be rendered: {error}"
     except _Timeout as error:
@@ -615,4 +633,4 @@ def ocr_pdf_pages(
             return "timeout", str(error)
     finally:
         document.close()
-    return "ok", _join_pages(results)
+    return "ok", _join_pages(results, len(wanted))

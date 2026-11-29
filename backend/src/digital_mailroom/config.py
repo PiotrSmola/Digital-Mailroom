@@ -160,14 +160,15 @@ class Settings(BaseSettings):
     # OLLAMA_CONTEXT_LENGTH (the `ollama` Compose profile starts its server with this
     # value); the backend uses it to warn when a request nearly fills the context.
     # 32768 fits `llm_max_text_chars` with three page images. Empty (`OLLAMA_NUM_CTX=`):
-    # unknown, no warning.
+    # unknown (Ollama decides, the `ollama` Compose profile included), no warning.
     ollama_num_ctx: int | None = Field(default=32768, ge=1024)
 
     # OCR (Tesseract) of one file, all its pages (a few seconds each), in its child
     # process. It shares the text stage's time budget (STAGE_TIMEOUT_TEXT, 120 s) with the
     # PDF reading before it and the wait for an OCR slot: whatever is shorter applies.
     ocr_timeout_seconds: float = Field(default=90.0, gt=0)
-    # Pages of a scanned PDF that are read by OCR (an invoice has one or two).
+    # Pages of one PDF read by OCR at most: the pages `extraction.pdf_layer` flags (scans,
+    # mostly invisible text), the first ones first (an invoice has one or two).
     ocr_max_pdf_pages: int = Field(default=3, ge=1, le=20)
     # Tesseract language models, `+`-joined (`pol`, `pol+eng`); each must be installed
     # in the backend image (it ships `pol` and `eng`).

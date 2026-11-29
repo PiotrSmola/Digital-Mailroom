@@ -95,6 +95,7 @@ from digital_mailroom.pipeline.contracts import (
     Retry,
     StageContext,
     StageHandler,
+    StageInterrupted,
     StageResult,
 )
 
@@ -137,6 +138,7 @@ class Disposition(enum.Enum):
     ACK = "ack"  # done (processed, skipped as a duplicate, or lost a race)
     REJECT = "reject"  # unusable body: reject without requeue, the queue dead-letters it
     REQUEUE = "requeue"  # nothing was written (database unavailable): deliver it again
+    RELEASE = "release"  # the worker is stopping: nothing was written, deliver it again now
 
 
 class _StaleWrite(Exception):
@@ -316,6 +318,15 @@ class StageRunner:
         """The stages this runner has a handler for."""
         return frozenset(self._handlers)
 
+    def begin_shutdown(self) -> None:
+        """The worker is stopping: tell the handlers that can give up waiting work
+        (`begin_shutdown()`, e.g. the text stage's OCR queue). A handler that gives a
+        message up raises `StageInterrupted`, and the message goes back to the queue."""
+        for handler in self._handlers.values():
+            stop = getattr(handler, "begin_shutdown", None)
+            if callable(stop):
+                stop()
+
     def requeue_pause(self) -> float:
         """How long to wait before requeueing after the current run of database errors."""
         if self._database_errors == 0 or self._requeue_delay <= 0:
@@ -336,6 +347,8 @@ class StageRunner:
                     await delivery.reject(requeue=False)
                 case Disposition.REQUEUE:
                     await asyncio.sleep(self.requeue_pause())
+                    await delivery.nack(requeue=True)
+                case Disposition.RELEASE:
                     await delivery.nack(requeue=True)
         except Exception as exc:
             # The channel went away: the broker redelivers the message, and the status
@@ -379,7 +392,7 @@ class StageRunner:
             disposition = await self._process(message)
         if disposition is Disposition.REQUEUE:
             self._database_errors += 1
-        else:
+        elif disposition is not Disposition.RELEASE:
             self._database_errors = 0
         return disposition
 
@@ -405,7 +418,11 @@ class StageRunner:
             return await self._skip(message, started_at, "version_mismatch", snapshot)
 
         run = _Run(message=message, snapshot=snapshot, started_at=started_at)
-        result = await self._call(handler, run)
+        try:
+            result = await self._call(handler, run)
+        except StageInterrupted:
+            logger.info("stage_released", reason="worker_stopping")
+            return Disposition.RELEASE
         try:
             outcome = await self._record(run, result)
         except _StaleWrite:
@@ -511,6 +528,8 @@ class StageRunner:
         except _StageTimeout:
             logger.error("stage_timed_out", timeout_seconds=limit)
             return Retry(STAGE_TIMEOUT, f"the stage took longer than {limit:g} s")
+        except StageInterrupted:
+            raise
         except Exception as exc:
             # The traceback is rendered without frame locals (see digital_mailroom.log).
             logger.error("stage_handler_raised", error=type(exc).__name__, exc_info=exc)

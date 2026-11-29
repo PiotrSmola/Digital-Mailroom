@@ -17,8 +17,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -32,8 +31,10 @@ from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.llm import (
     INVALID_MODEL_ANSWER,
     LLM_REQUEST_REJECTED,
+    LlmError,
     ModelInput,
     OpenAICompatibleProvider,
+    ProviderUnavailable,
     openai_compatible,
 )
 from digital_mailroom.llm.schema import classification_schema, response_schema
@@ -216,9 +217,14 @@ def stub() -> Iterator[Stub]:
 class Events:
     def __init__(self) -> None:
         self.names: list[str] = []
+        self.fields: list[dict[str, object]] = []
 
-    def _record(self, event: str, **_: object) -> None:
+    def _record(self, event: str, **fields: object) -> None:
         self.names.append(event)
+        self.fields.append(fields)
+
+    def fields_of(self, event: str) -> list[dict[str, object]]:
+        return [f for name, f in zip(self.names, self.fields, strict=True) if name == event]
 
     info = warning = _record
 
@@ -879,40 +885,174 @@ async def test_reasoning_and_schema_refusals_are_both_handled(
     assert len(stub.requests) == 3
 
 
-async def test_a_400_about_reasoning_after_dropping_it_is_a_rejection(
+@pytest.mark.parametrize(
+    "message",
+    [
+        "reasoning broke",  # names reasoning, but is not a known refusal of the parameter
+        "context length exceeded: think about a shorter prompt",
+        "the input length exceeds the context length",
+    ],
+)
+async def test_an_unrelated_400_keeps_reasoning_and_is_a_rejection(
+    make_rig: Any, stub: Stub, events: Events, message: str
+) -> None:
+    rig: Rig = make_rig(stub.url, llm_provider="ollama")
+    stub.queue(Reply(status=400, error=message), INVOICE_ANSWER)
+    first = await rig.run_classify(rig.snapshot())
+    second = await rig.run_classify(rig.snapshot())
+
+    assert isinstance(first, Fail) and first.error_code == LLM_REQUEST_REJECTED
+    assert isinstance(second, Advance)
+    assert [request["reasoning_effort"] for request in stub.requests] == ["none", "none"]
+    assert "llm_reasoning_effort_unsupported" not in events.names
+
+
+async def test_a_known_refusal_after_dropping_reasoning_is_a_rejection_without_a_loop(
     make_rig: Any, stub: Stub
 ) -> None:
     rig: Rig = make_rig(stub.url, llm_provider="ollama")
-    stub.queue(Reply(status=400, error="reasoning broke"), Reply(status=400, error="reasoning"))
+    stub.queue(
+        Reply(status=400, error="invalid reasoning value"),
+        Reply(status=400, error="invalid reasoning value"),
+    )
     result = await rig.run_classify(rig.snapshot())
 
     assert isinstance(result, Fail) and result.error_code == LLM_REQUEST_REJECTED
-    assert len(stub.requests) == 2  # no loop
+    assert len(stub.requests) == 2
 
 
-def _with_num_ctx(settings: Settings, num_ctx: int | None) -> Settings:
-    """Settings as `ollama_num_ctx` arrives in config (read with getattr until then)."""
-    values = {name: getattr(settings, name) for name in type(settings).model_fields}
-    values["ollama_num_ctx"] = num_ctx
-    return cast(Settings, SimpleNamespace(**values))
+async def test_a_message_matching_both_refusals_counts_as_a_schema_refusal(
+    make_rig: Any, stub: Stub, events: Events
+) -> None:
+    rig: Rig = make_rig(stub.url, llm_provider="ollama")
+    stub.queue(
+        Reply(status=400, error="unknown parameter in response_format: reasoning_effort"),
+        INVOICE_ANSWER,
+    )
+    result = await rig.run_classify(rig.snapshot())
+
+    assert isinstance(result, Advance)
+    _, retried = stub.requests
+    assert "response_format" not in retried
+    assert retried["reasoning_effort"] == "none"  # reasoning is kept
+    assert events.names.count("llm_structured_output_unsupported") == 1
+    assert "llm_reasoning_effort_unsupported" not in events.names
+
+
+async def test_the_reasoning_warning_names_the_effort(
+    make_rig: Any, stub: Stub, events: Events
+) -> None:
+    rig: Rig = make_rig(stub.url, llm_provider="ollama", llm_reasoning_effort="high")
+    stub.queue(Reply(status=400, error='"m" does not support thinking'), INVOICE_ANSWER)
+    await rig.run_classify(rig.snapshot())
+
+    (fields,) = events.fields_of("llm_reasoning_effort_unsupported")
+    assert fields["effort"] == "high"
+    assert fields["model"] == TEXT_MODEL
+
+
+def _pdf_page() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (595, 842), "white").save(buffer, format="PDF")
+    return buffer.getvalue()
+
+
+async def test_a_reasoning_refusal_is_remembered_per_model_only(make_rig: Any, stub: Stub) -> None:
+    # Classification of a text PDF goes to the text model, its extraction (with page
+    # images) to the vision model: the text model's refusal does not affect the other.
+    rig: Rig = make_rig(
+        stub.url, llm_provider="ollama", llm_reasoning_effort="low", llm_pdf_page_images=True
+    )
+    stub.queue(
+        Reply(status=400, error='"s3q/text-model" does not support thinking'),
+        INVOICE_ANSWER,
+        VALID_JSON,
+        INVOICE_ANSWER,
+    )
+    pdf = rig.snapshot(data=_pdf_page())
+    await rig.run_classify(pdf)
+    await rig.run_extract(rig.snapshot(doc_type=DocType.INVOICE, data=_pdf_page()))
+    await rig.run_classify(pdf)
+
+    refused, retried, extract, again = stub.requests
+    assert (refused["model"], retried["model"]) == (TEXT_MODEL, TEXT_MODEL)
+    assert "reasoning_effort" not in retried
+    assert extract["model"] == VISION_MODEL
+    assert extract["reasoning_effort"] == "low"
+    assert again["model"] == TEXT_MODEL and "reasoning_effort" not in again
+
+
+async def test_a_dropped_reasoning_effort_is_tried_again_after_its_time(
+    make_rig: Any, stub: Stub
+) -> None:
+    rig: Rig = make_rig(stub.url, llm_provider="ollama", llm_reasoning_effort="low")
+    stub.queue(Reply(status=400, error="invalid think value"), INVOICE_ANSWER, INVOICE_ANSWER)
+    await rig.run_classify(rig.snapshot())
+    until = rig.provider._no_reasoning[TEXT_MODEL]
+    assert until - time.monotonic() > openai_compatible.NO_REASONING_SECONDS - 60
+    rig.provider._no_reasoning[TEXT_MODEL] = time.monotonic() - 1  # the time is up
+    await rig.run_classify(rig.snapshot())
+
+    assert stub.requests[-1]["reasoning_effort"] == "low"
+
+
+async def test_url_credentials_are_not_in_a_connection_error(tmp_path: Path) -> None:
+    settings = make_settings(
+        tmp_path, "http://mailroom:hunter2pass@127.0.0.1:1/v1", llm_request_timeout_seconds=2.0
+    )
+    provider = OpenAICompatibleProvider.from_settings(settings)
+    target = tmp_path / "doc.pdf"
+    target.write_bytes(b"%PDF-1.4")
+    try:
+        with pytest.raises(ProviderUnavailable) as caught:
+            await provider.classify(ModelInput("x", ContentKind.TEXT, TEXT, target))
+    finally:
+        await provider.aclose()
+    message = str(caught.value)
+    assert "hunter2pass" not in message and "mailroom:" not in message
+    assert "http://127.0.0.1:1/v1" in message
+    assert "hunter2pass" not in repr(provider.config)
+
+
+@pytest.mark.parametrize("status", [401, 403, 400])
+async def test_the_api_key_is_not_echoed_from_a_refusal(
+    tmp_path: Path, stub: Stub, status: int
+) -> None:
+    key = "sk-live-0123456789abcdef"
+    settings = make_settings(tmp_path, stub.url, llm_api_key=SecretStr(key))
+    provider = OpenAICompatibleProvider.from_settings(settings)
+    stub.queue(Reply(status=status, error=f"Incorrect API key provided: {key}"))
+    target = tmp_path / "doc.pdf"
+    target.write_bytes(b"%PDF-1.4")
+    try:
+        with pytest.raises(LlmError) as caught:
+            await provider.classify(ModelInput("x", ContentKind.TEXT, TEXT, target))
+    finally:
+        await provider.aclose()
+    message = str(caught.value)
+    assert key not in message
+    assert f"HTTP {status}" in message
+    if status in (401, 403):
+        assert "Incorrect API key" not in message and "LLM_API_KEY" in message
 
 
 @pytest.mark.parametrize("server", ["lmstudio", "ollama"])
 def test_the_ollama_context_length_is_read_from_the_settings(tmp_path: Path, server: str) -> None:
-    settings = _with_num_ctx(make_settings(tmp_path, "http://x/v1", llm_provider=server), 8192)
+    settings = make_settings(tmp_path, "http://x/v1", llm_provider=server, ollama_num_ctx=8192)
     config = openai_compatible.ProviderConfig.from_settings(settings)
     assert config.context_length == (8192 if server == "ollama" else None)
-    plain = make_settings(tmp_path, "http://x/v1", llm_provider="ollama")
-    if not hasattr(plain, "ollama_num_ctx"):  # before config has the setting
-        assert openai_compatible.ProviderConfig.from_settings(plain).context_length is None
+    unset = make_settings(tmp_path, "http://x/v1", llm_provider="ollama", ollama_num_ctx=None)
+    assert openai_compatible.ProviderConfig.from_settings(unset).context_length is None
 
 
 @pytest.mark.parametrize(("context", "warned"), [(20, True), (32768, False), (None, False)])
 async def test_a_prompt_that_fills_the_ollama_context_is_logged(
     tmp_path: Path, stub: Stub, events: Events, context: int | None, warned: bool
 ) -> None:
-    settings = _with_num_ctx(make_settings(tmp_path, stub.url, llm_provider="ollama"), context)
-    provider = OpenAICompatibleProvider.from_settings(settings)
+    settings = make_settings(tmp_path, stub.url, llm_provider="ollama")
+    config = openai_compatible.ProviderConfig.from_settings(settings)
+    # 20 is below what the setting accepts: the stub reports a tiny prompt.
+    provider = OpenAICompatibleProvider(dataclasses.replace(config, context_length=context))
     try:
         stub.queue(INVOICE_ANSWER)  # the stub reports 10 prompt tokens; 64 are asked for
         rig = Rig(
@@ -1001,8 +1141,6 @@ async def test_the_provider_alone_returns_the_invalid_data_for_the_stage(
 
 
 async def test_a_deadline_already_past_sends_no_request(rig: Rig, stub: Stub) -> None:
-    from digital_mailroom.llm import ProviderUnavailable
-
     document = rig.snapshot(doc_type=DocType.INVOICE)
     past = asyncio.get_running_loop().time() - 1
     with pytest.raises(ProviderUnavailable, match="no time left"):

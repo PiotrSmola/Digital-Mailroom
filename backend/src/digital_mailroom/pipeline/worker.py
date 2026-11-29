@@ -9,10 +9,11 @@ Only stages with a handler (`pipeline.stages.build_handlers`) are consumed; in s
 there is no exporter yet, so `export` is skipped.
 
 Shutdown (SIGTERM from `docker stop`, SIGINT): the consumers are cancelled, messages
-already prefetched but not started are requeued, and the messages being processed are
-finished (committed and acknowledged) before the process exits. If Docker's grace period
-runs out first, the unacknowledged messages are redelivered and the status guard keeps
-that safe.
+already prefetched but not started are requeued, messages a handler is only holding (a
+file waiting for an OCR slot) are given up and requeued too, and the messages being
+processed are finished (committed and acknowledged) before the process exits. If
+Docker's grace period runs out first, the unacknowledged messages are redelivered and
+the status guard keeps that safe.
 
 While the broker link is up and every consumer runs, the worker touches its heartbeat
 file (`--heartbeat-file`); the Compose healthcheck reads it via `digital_mailroom.liveness`.
@@ -147,8 +148,10 @@ class StageConsumer:
             await delivery.nack(requeue=True)
 
     async def stop(self) -> None:
-        """Stop consuming, requeue what has not started, finish what is in progress."""
+        """Stop consuming, requeue what has not started, finish what is in progress
+        (handlers may give up work that is only waiting: `StageRunner.begin_shutdown`)."""
         self._stopping = True
+        self._runner.begin_shutdown()
         # Each broker call is bounded: on a half-dead link they would otherwise wait for
         # the heartbeat timeout and eat Docker's grace period. A consumer that could not
         # be cancelled stops with its channel; its prefetched messages are redelivered.
