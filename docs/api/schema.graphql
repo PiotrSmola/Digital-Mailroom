@@ -189,6 +189,13 @@ enum FindingCode {
   seller_not_buyer
   issue_date
   duplicate
+  trainee_number_format
+  request_kind
+  trainee_registry
+  request_date
+  sender_address
+  email_category
+  email_urgency
   # review reasons (stages classify and extract)
   unknown_doc_type
   fake_provider_unknown_file
@@ -226,6 +233,13 @@ enum FindingKind {
   organization_seller
   after_reference_date
   already_received
+  invalid_format
+  not_allowed
+  unknown_trainee
+  name_mismatch
+  unknown_course
+  not_enrolled
+  invalid_address
   # UnsupportedVariant (unsupported_variant)
   not_fa3
   correction
@@ -283,6 +297,14 @@ enum StageErrorCode {
   llm_request_rejected
   "The document lacks what the stage needs (e.g. no extracted data)."
   invalid_stage_input
+  export_invalid_data
+  no_exporter_for_type
+  webhook_timeout
+  webhook_unreachable
+  webhook_busy
+  webhook_server_error
+  webhook_rejected
+  webhook_unexpected_status
 }
 
 """
@@ -558,7 +580,24 @@ Extracted or approved data of a document, by type. v1 has invoices only; trainee
 requests and customer e-mails join the union when their schemas exist (stage 6,
 a contract change). Select with `... on Invoice { ... }`.
 """
-union DocumentData = Invoice
+union DocumentData = Invoice | TraineeRequest | CustomerEmail
+
+type TraineeRequest {
+  fullName: String!
+  traineeNumber: String!
+  courseCode: String!
+  requestKind: String!
+  justification: String
+  requestDate: Date
+}
+
+type CustomerEmail {
+  sender: String!
+  subject: String
+  category: String!
+  urgency: String!
+  summary: String!
+}
 
 type Finding {
   code: FindingCode!

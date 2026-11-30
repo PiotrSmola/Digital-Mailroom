@@ -1,4 +1,6 @@
-"""Render an invoice record as a Polish "Faktura VAT" PDF with a real text layer.
+"""Render an invoice record as a Polish "Faktura VAT" PDF with a real text layer (and a
+trainee request as the trainee office's form, `render_trainee_request_pdf`, with the same
+filters, text-layer rules and determinism).
 
 HTML from a Jinja2 template (one template per layout in `templates/`, shared partials and
 CSS) is laid out by WeasyPrint. Every printed value comes from the record; the filters
@@ -46,10 +48,17 @@ from typing import Final
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from markupsafe import Markup, escape
 
+from digital_mailroom.domain.organization import (
+    ORGANIZATION_ADDRESS_LINE1,
+    ORGANIZATION_ADDRESS_LINE2,
+    ORGANIZATION_EMAIL_DOMAIN,
+    ORGANIZATION_NAME,
+)
 from digital_mailroom.domain.rules.bank_account import format_nrb
 from digital_mailroom.domain.rules.nip import format_nip
 from digital_mailroom.domain.types.invoice import Invoice, PaymentForm, RateTotal, VatRate
 from digital_mailroom.tools.synth.catalogue import LEGAL_FORMS
+from digital_mailroom.tools.synth.trainee_requests import KIND_LABELS, TraineeRequestDocument
 
 PDF_LAYOUTS: Final[tuple[str, ...]] = ("basic",)
 
@@ -352,6 +361,27 @@ def render_invoice_html(record: Invoice, layout: str = "basic") -> str:
 def render_invoice_pdf(record: Invoice, layout: str = "basic") -> bytes:
     """A4 PDF of the invoice in the given layout (one page for up to 6 lines)."""
     return _html_to_pdf(render_invoice_html(record, layout))
+
+
+def render_trainee_request_html(document: TraineeRequestDocument) -> str:
+    """The HTML of a trainee request form (layout `form`)."""
+    template = _environment().get_template("trainee_request_form.html.j2")
+    return template.render(
+        doc=document,
+        record=document.record,
+        kinds=[(kind.value, label) for kind, label in KIND_LABELS.items()],
+        org={
+            "name": ORGANIZATION_NAME,
+            "address_line1": ORGANIZATION_ADDRESS_LINE1,
+            "address_line2": ORGANIZATION_ADDRESS_LINE2,
+            "email": f"bok@{ORGANIZATION_EMAIL_DOMAIN}",
+        },
+    )
+
+
+def render_trainee_request_pdf(document: TraineeRequestDocument) -> bytes:
+    """A4 PDF of the trainee request form (one page), with a text layer."""
+    return _html_to_pdf(render_trainee_request_html(document))
 
 
 def _html_to_pdf(html: str) -> bytes:

@@ -2,9 +2,12 @@ import { ChartColumn } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 
+import { apiUrl } from '../../api/http';
+import { useCurrentUser } from '../../auth/session';
 import { Page } from '../../components/Page';
 import { Button } from '../../components/ui/Button';
 import { cn } from '../../components/ui/cn';
+import { buttonClasses } from '../../components/ui/styles';
 import { EmptyState, ErrorState, LoadingState, Skeleton } from '../../components/ui/States';
 import { formatDate, formatTime } from '../../lib/format';
 import { currentLanguage } from '../../lib/i18n';
@@ -26,11 +29,14 @@ import { useStats } from './useStats';
  */
 export function StatsPage() {
   const { t } = useTranslation('stats');
+  const user = useCurrentUser();
   const language = currentLanguage();
   const [params, setParams] = useSearchParams();
   const today = warsawToday();
   const selection = readSelection(params, today);
   const query = useStats(selection.range);
+  const exportParams = new URLSearchParams({ from: selection.range.from, to: selection.range.to }).toString();
+  const canExport = user.role === 'admin' || user.department === 'accounting';
   const stats = query.data?.stats;
 
   const choosePreset = (preset: Preset) => {
@@ -99,6 +105,18 @@ export function StatsPage() {
             <span>{t('updated', { time: formatTime(new Date(query.dataUpdatedAt).toISOString(), language) })}</span>
           ) : null}
         </p>
+        {canExport && (
+          <div className="flex flex-wrap gap-2">
+            <a className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+              href={apiUrl(`/api/exports/invoices.csv?${exportParams}`)}>
+              {t('exportCsv')}
+            </a>
+            <a className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+              href={apiUrl(`/api/exports/invoices.xml?${exportParams}`)}>
+              {t('exportXml')}
+            </a>
+          </div>
+        )}
       </div>
       {query.isError && stats ? (
         <ErrorState error={query.error} retrying={query.isFetching} onRetry={() => void query.refetch()} />

@@ -66,6 +66,7 @@ export type Stage =
 export type StageErrorCode =
   /** The file claims a format it does not follow (broken PDF or XML). */
   | 'corrupt_file'
+  | 'export_invalid_data'
   /** The stored file was not found (retryable). */
   | 'file_not_found'
   /** The document lacks what the stage needs (e.g. no extracted data). */
@@ -78,12 +79,19 @@ export type StageErrorCode =
   | 'llm_provider_unavailable'
   /** The model server refused the request itself (HTTP 4xx, e.g. a document too long for the model; not retryable). */
   | 'llm_request_rejected'
+  | 'no_exporter_for_type'
   /** The stage did not finish within its time limit (retryable). */
   | 'stage_timeout'
   /** The stage raised an unexpected exception (retryable). */
   | 'unexpected_error'
   /** Not a PDF, JPEG, PNG, e-mail or KSeF XML. */
-  | 'unsupported_file_type';
+  | 'unsupported_file_type'
+  | 'webhook_busy'
+  | 'webhook_rejected'
+  | 'webhook_server_error'
+  | 'webhook_timeout'
+  | 'webhook_unexpected_status'
+  | 'webhook_unreachable';
 
 /** How one run of a stage ended (`domain/status.py` StageOutcome). */
 export type StageOutcome =

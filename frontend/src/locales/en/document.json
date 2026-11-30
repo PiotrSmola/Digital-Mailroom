@@ -1,4 +1,17 @@
 {
+  "record": {
+    "fullName": "Full name",
+    "traineeNumber": "Trainee number",
+    "courseCode": "Course code",
+    "requestKind": "Request type",
+    "justification": "Reason",
+    "requestDate": "Request date",
+    "sender": "Sender",
+    "subject": "Subject",
+    "category": "Category",
+    "urgency": "Urgency",
+    "summary": "Summary"
+  },
   "title": "Document",
   "description": "The document preview, the data read from it and its processing history.",
   "back": "Back to the inbox",

@@ -45,6 +45,8 @@ x-backend-environment: &backend-environment
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is not set; run scripts/setup to create .env}
   JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set; run scripts/setup to create .env}
   WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:?WEBHOOK_HMAC_SECRET is not set; run scripts/setup to create .env}
+  WEBHOOK_URL: ${WEBHOOK_URL:-http://accounting-mock:8080/api/invoices}
+  WEBHOOK_TIMEOUT: ${WEBHOOK_TIMEOUT:-10}
   LLM_PROVIDER: ${LLM_PROVIDER:-fake}
 
 # Model, OCR and stage settings (see .env.example), added for the containers that use them:
@@ -276,6 +278,28 @@ services:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
       <<: *healthcheck-timing
 
+  # The accounting system of the company (a Laravel mock): receives approved invoices
+  # from the export stage over a signed webhook (docs/webhook.md) and lists them at
+  # http://127.0.0.1:${ACCOUNTING_PORT}/. SQLite in its own volume; migrates on start.
+  accounting-mock:
+    image: ${COMPOSE_PROJECT_NAME}-accounting-mock
+    build:
+      context: ./accounting-mock
+      target: runtime
+    restart: unless-stopped
+    environment:
+      # The receiver verifies with the same key the backend signs with.
+      WEBHOOK_SECRET: ${WEBHOOK_HMAC_SECRET:?WEBHOOK_HMAC_SECRET is not set; run scripts/setup to create .env}
+      APP_URL: http://127.0.0.1:${ACCOUNTING_PORT:-8081}
+    ports:
+      - "127.0.0.1:${ACCOUNTING_PORT:-8081}:8080"
+    volumes:
+      - accounting_data:/var/lib/accounting-mock
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8080/health') === false ? 1 : 0);"]
+      <<: *healthcheck-timing
+
   # Optional: one-shot generator and evaluation commands (`--profile tools`), e.g.
   #   docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
   # Its own image (`tools` target: WeasyPrint, its system libraries and fonts), so the api
@@ -330,3 +354,5 @@ volumes:
   # Shared document storage (/data): written by intake (api, seed), read by the workers.
   data:
   ollama_models:
+  # SQLite database of the accounting mock.
+  accounting_data:

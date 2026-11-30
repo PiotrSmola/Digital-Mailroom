@@ -17,6 +17,7 @@ import { errorMessage } from '../../lib/codes';
 import { formatBytes } from '../../lib/format';
 import { currentLanguage } from '../../lib/i18n';
 import type { DetailDocument } from './fieldStates';
+import { invoiceData } from './invoiceModel';
 import { KsefInvoiceView } from './KsefInvoiceView';
 
 const ZOOM_STEPS = [100, 150, 200, 300] as const;
@@ -187,7 +188,7 @@ export function DocumentPreview({ document }: { document: DetailDocument }) {
   const { file } = document;
   const isXml = file.contentType === 'application/xml';
   const isEmail = file.contentType === 'message/rfc822';
-  const sourceData = document.extracted ?? document.final;
+  const sourceData = invoiceData(document.extracted ?? document.final);
 
   let body;
   if (document.pages.length > 0) {

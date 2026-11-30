@@ -36,11 +36,11 @@ from digital_mailroom.db.models import (
     invoice_seller_nip,
 )
 from digital_mailroom.domain.document import DocType, FindingTarget
-from digital_mailroom.domain.status import DocumentStatus, Stage, can_transition, next_stage
+from digital_mailroom.domain.status import DocumentStatus, Stage, can_transition
 from digital_mailroom.domain.types.invoice import Invoice
+from digital_mailroom.export.schedule import enqueue_export_after_approval
 from digital_mailroom.messaging.events import status_changed
-from digital_mailroom.messaging.messages import StageMessage
-from digital_mailroom.messaging.outbox import enqueue_event, enqueue_stage
+from digital_mailroom.messaging.outbox import enqueue_event
 from digital_mailroom.pipeline import actions as pipeline_actions
 from digital_mailroom.pipeline.actions import PROCESSING_STATUSES
 from digital_mailroom.pipeline.contracts import Finding
@@ -293,6 +293,9 @@ async def approve(
             for finding in final_rows
         )
         await session.flush()
+    await enqueue_export_after_approval(
+        session, document_id=document.id, doc_type=doc_type, version=row.version
+    )
     return await _announce(session, document, status, row)
 
 
@@ -454,7 +457,7 @@ async def _guarded_update(session: AsyncSession, document: Document, **values: A
 async def _announce(
     session: AsyncSession, document: Document, status: DocumentStatus, row: _Written
 ) -> ActionOutcome:
-    """Queue the status event (and the next stage, if the new status has one)."""
+    """Queue the status event for the new version."""
     await enqueue_event(
         session,
         status_changed(
@@ -466,19 +469,6 @@ async def _announce(
             uploaded_by=row.uploaded_by,
         ),
     )
-    # APPROVED goes on to `export` only for types with an exporter (stage 6).
-    following = next_stage(status)
-    if following is not None:  # pragma: no cover (no exporter before stage 6)
-        await enqueue_stage(
-            session,
-            StageMessage(
-                document_id=document.id,
-                stage=following,
-                attempt=1,
-                correlation_id=uuid.uuid4(),
-                version=row.version,
-            ),
-        )
     return ActionOutcome(
         document_id=document.id,
         status=status,

@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  REST invoice export, version 1. Each invoice was received during the inclusive range
+  and is approved or exported. Invoice data is in snake_case and optional values are
+  omitted when absent. Timestamps are ISO 8601 with a timezone.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="urn:digital-mailroom:export:invoices:1"
+           xmlns:ie="urn:digital-mailroom:export:invoices:1"
+           targetNamespace="urn:digital-mailroom:export:invoices:1"
+           elementFormDefault="qualified"
+           attributeFormDefault="unqualified">
+
+  <!-- ============================================================= root -->
+
+  <xs:element name="invoices">
+    <xs:annotation>
+      <xs:documentation>The approved invoices received in one date range.</xs:documentation>
+    </xs:annotation>
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="invoice" type="Invoice" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="from" use="required" type="xs:date"/>
+      <xs:attribute name="to" use="required" type="xs:date"/>
+    </xs:complexType>
+    <xs:unique name="UniqueDocument">
+      <xs:selector xpath="ie:invoice"/>
+      <xs:field xpath="@document-id"/>
+    </xs:unique>
+  </xs:element>
+
+  <!-- ========================================================== invoice -->
+
+  <xs:complexType name="Invoice">
+    <xs:sequence>
+      <!-- FA(3) P_2: the number exactly as printed. -->
+      <xs:element name="number" type="Text256"/>
+      <!-- P_1 -->
+      <xs:element name="issue_date" type="xs:date"/>
+      <!-- P_6: date of sale or delivery. -->
+      <xs:element name="sale_date" type="xs:date"/>
+      <!-- P_1M -->
+      <xs:element name="place_of_issue" type="Text256" minOccurs="0"/>
+      <xs:element name="currency" type="Currency"/>
+      <xs:element name="seller" type="Party"/>
+      <xs:element name="buyer" type="Party"/>
+      <xs:element name="lines">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="line" type="Line" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+        <xs:unique name="UniqueLinePosition">
+          <xs:selector xpath="ie:line"/>
+          <xs:field xpath="ie:position"/>
+        </xs:unique>
+      </xs:element>
+      <xs:element name="rate_totals">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="rate_total" type="RateTotal" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="total_net" type="Money"/>
+      <xs:element name="total_vat" type="Money"/>
+      <!-- P_15 -->
+      <xs:element name="total_gross" type="Money"/>
+      <xs:element name="payment" type="Payment"/>
+      <!-- P_19A: legal basis of a VAT exemption, with exempt (zw) lines only. -->
+      <xs:element name="exemption_basis" type="Text256" minOccurs="0"/>
+    </xs:sequence>
+    <!-- The id of the document in Digital Mailroom. -->
+    <xs:attribute name="document-id" use="required" type="Uuid"/>
+    <xs:attribute name="received-date" use="required" type="xs:date"/>
+    <xs:attribute name="approved-at" use="required" type="xs:dateTime"/>
+    <xs:attribute name="approved-by" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="Party">
+    <xs:sequence>
+      <xs:element name="name" type="Text512"/>
+      <xs:element name="nip" type="Nip"/>
+      <!-- Street and number, or the whole address on one line (FA(3) AdresL1). -->
+      <xs:element name="address_line1" type="Text512"/>
+      <!-- Postal code and city (AdresL2). -->
+      <xs:element name="address_line2" type="Text512" minOccurs="0"/>
+      <xs:element name="country_code" type="CountryCode"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Line">
+    <xs:sequence>
+      <xs:element name="position" type="xs:positiveInteger"/>
+      <!-- P_7 -->
+      <xs:element name="name" type="Text512"/>
+      <!-- P_8A -->
+      <xs:element name="unit" type="Text256" minOccurs="0"/>
+      <!-- P_8B -->
+      <xs:element name="quantity" type="Quantity" minOccurs="0"/>
+      <!-- P_9A -->
+      <xs:element name="unit_net_price" type="UnitPrice" minOccurs="0"/>
+      <!-- P_11 -->
+      <xs:element name="net_value" type="Money"/>
+      <!-- P_12 -->
+      <xs:element name="vat_rate" type="VatRate"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="RateTotal">
+    <xs:sequence>
+      <xs:element name="rate" type="VatRate"/>
+      <xs:element name="net" type="Money"/>
+      <!-- 0.00 for 0 KR and zw. -->
+      <xs:element name="vat" type="Money"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Payment">
+    <xs:sequence>
+      <xs:element name="due_date" type="xs:date" minOccurs="0"/>
+      <xs:element name="form" type="PaymentForm" minOccurs="0"/>
+      <!-- The seller's account (NRB). -->
+      <xs:element name="bank_account" type="Nrb" minOccurs="0"/>
+      <!-- true only when the invoice states it is paid in full. -->
+      <xs:element name="paid" type="xs:boolean"/>
+      <xs:element name="payment_date" type="xs:date" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <!-- ============================================================ types -->
+
+  <xs:simpleType name="Uuid">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Text256">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="256"/>
+      <xs:pattern value="\S(.*\S)?"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Text512">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="512"/>
+      <xs:pattern value="\S(.*\S)?"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Currency">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="PLN"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Polish tax id: 10 digits, no separators (FA(3) TNrNIP). -->
+  <xs:simpleType name="Nip">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[1-9]((\d[1-9])|([1-9]\d))\d{7}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Polish bank account number: 26 digits, no spaces, no PL. -->
+  <xs:simpleType name="Nrb">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9]{26}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="CountryCode">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[A-Z]{2}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- An amount in PLN: exactly 2 decimal places, at most 16 integer digits. -->
+  <xs:simpleType name="Money">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="-?(0|[1-9][0-9]{0,15})\.[0-9]{2}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Unit net price: not negative, 2 to 8 decimal places. -->
+  <xs:simpleType name="UnitPrice">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="(0|[1-9][0-9]{0,15})\.[0-9]{2,8}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Quantity: greater than zero, up to 6 decimal places, no trailing zeros. -->
+  <xs:simpleType name="Quantity">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[1-9][0-9]{0,15}(\.[0-9]{0,5}[1-9])?"/>
+      <xs:pattern value="0\.[0-9]{0,5}[1-9]"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- VAT rate code as in FA(3) P_12: 23, 8 and 5 %, domestic 0 % (0 KR), exempt (zw). -->
+  <xs:simpleType name="VatRate">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="23"/>
+      <xs:enumeration value="8"/>
+      <xs:enumeration value="5"/>
+      <xs:enumeration value="0 KR"/>
+      <xs:enumeration value="zw"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- FA(3) FormaPlatnosci: 1 cash, 2 card, 3 voucher, 4 cheque, 5 credit,
+       6 bank transfer, 7 mobile payment. -->
+  <xs:simpleType name="PaymentForm">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="1"/>
+      <xs:enumeration value="2"/>
+      <xs:enumeration value="3"/>
+      <xs:enumeration value="4"/>
+      <xs:enumeration value="5"/>
+      <xs:enumeration value="6"/>
+      <xs:enumeration value="7"/>
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>

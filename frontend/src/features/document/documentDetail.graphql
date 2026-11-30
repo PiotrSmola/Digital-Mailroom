@@ -29,9 +29,13 @@ query DocumentDetail($id: ID!) {
     }
     extracted {
       ...DetailInvoice
+      ...DetailTraineeRequest
+      ...DetailCustomerEmail
     }
     final {
       ...DetailInvoice
+      ...DetailTraineeRequest
+      ...DetailCustomerEmail
     }
     findings {
       ...DetailFinding
@@ -148,4 +152,23 @@ fragment DetailInvoice on Invoice {
     paymentDate
   }
   exemptionBasis
+}
+
+fragment DetailTraineeRequest on TraineeRequest {
+  __typename
+  fullName
+  traineeNumber
+  courseCode
+  requestKind
+  justification
+  requestDate
+}
+
+fragment DetailCustomerEmail on CustomerEmail {
+  __typename
+  sender
+  subject
+  category
+  urgency
+  summary
 }

@@ -127,6 +127,13 @@ class FindingCode(StrEnum):
     seller_not_buyer = "seller_not_buyer"
     issue_date = "issue_date"
     duplicate = "duplicate"
+    trainee_number_format = "trainee_number_format"
+    request_kind = "request_kind"
+    trainee_registry = "trainee_registry"
+    request_date = "request_date"
+    sender_address = "sender_address"
+    email_category = "email_category"
+    email_urgency = "email_urgency"
     # review reasons (stages classify and extract)
     unknown_doc_type = "unknown_doc_type"
     fake_provider_unknown_file = "fake_provider_unknown_file"
@@ -160,6 +167,13 @@ class FindingKind(StrEnum):
     organization_seller = "organization_seller"
     after_reference_date = "after_reference_date"
     already_received = "already_received"
+    invalid_format = "invalid_format"
+    not_allowed = "not_allowed"
+    unknown_trainee = "unknown_trainee"
+    name_mismatch = "name_mismatch"
+    unknown_course = "unknown_course"
+    not_enrolled = "not_enrolled"
+    invalid_address = "invalid_address"
     # UnsupportedVariant (unsupported_variant)
     not_fa3 = "not_fa3"
     correction = "correction"
@@ -203,6 +217,14 @@ class StageErrorCode(StrEnum):
     llm_provider_unavailable = "llm_provider_unavailable"
     llm_request_rejected = "llm_request_rejected"
     invalid_stage_input = "invalid_stage_input"
+    export_invalid_data = "export_invalid_data"
+    no_exporter_for_type = "no_exporter_for_type"
+    webhook_timeout = "webhook_timeout"
+    webhook_unreachable = "webhook_unreachable"
+    webhook_busy = "webhook_busy"
+    webhook_server_error = "webhook_server_error"
+    webhook_rejected = "webhook_rejected"
+    webhook_unexpected_status = "webhook_unexpected_status"
 
 
 @strawberry.enum(name="RejectionReason")

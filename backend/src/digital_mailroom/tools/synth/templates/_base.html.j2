@@ -5,7 +5,7 @@
 <html lang="pl">
 <head>
 <meta charset="utf-8">
-<title>Faktura VAT {{ record.number }}</title>
+<title>{% block title %}Faktura VAT {{ record.number }}{% endblock %}</title>
 <style>
 {{ stylesheet("common.css") }}
 {% block layout_css %}{% endblock %}

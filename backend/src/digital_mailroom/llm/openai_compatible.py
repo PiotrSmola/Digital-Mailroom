@@ -69,7 +69,7 @@ from openai.types.shared_params import ResponseFormatJSONSchema
 
 from digital_mailroom.config import Settings
 from digital_mailroom.domain.document import ContentKind, DocType
-from digital_mailroom.domain.types.invoice import Invoice
+from digital_mailroom.domain.registry import spec_for
 from digital_mailroom.llm import prompts
 from digital_mailroom.llm.answers import AnswerNotJson, parse_answer, to_json_data
 from digital_mailroom.llm.images import page_images
@@ -108,9 +108,6 @@ RENDER_TIMEOUT_SECONDS: Final = 60.0
 MAX_PROBLEMS: Final = 10
 MAX_DETAIL_LENGTH: Final = 300
 MAX_INPUT_PREVIEW: Final = 60
-
-# The Pydantic model the extraction of each type must satisfy.
-EXTRACTION_MODELS: Final[Mapping[DocType, type[pydantic.BaseModel]]] = {DocType.INVOICE: Invoice}
 
 # A refusal that is about the model, not the request: a missing or unloaded model.
 _MISSING_MODEL: Final = re.compile(
@@ -293,8 +290,8 @@ class OpenAICompatibleProvider:
         return Classification(DocType.UNKNOWN, model, review_code=INVALID_MODEL_ANSWER)
 
     async def extract(self, doc_type: DocType, document: ModelInput) -> Extraction:
-        target = EXTRACTION_MODELS.get(doc_type)
-        if target is None:
+        spec = spec_for(doc_type)
+        if spec is None:
             raise ProviderNotConfigured(f"no extraction schema for document type {doc_type}")
         model, content = await self._content(
             document,
@@ -303,7 +300,7 @@ class OpenAICompatibleProvider:
             pdf_images=self._config.pdf_page_images,
         )
         conversation = _Conversation(prompts.extract_system(doc_type), content)
-        schema = response_schema(target)
+        schema = response_schema(spec.model)
         last_data: dict[str, Any] | None = None
         problems: list[str] = []
         for attempt in range(self._config.correction_attempts + 1):
@@ -320,7 +317,7 @@ class OpenAICompatibleProvider:
                 purpose="extract",
                 attempt=attempt + 1,
             )
-            data, problems = self._read_extraction(answer, target, model)
+            data, problems = self._read_extraction(answer, spec.model, model)
             if data is not None and not problems:
                 return Extraction(data, model)
             if data is not None:
@@ -376,7 +373,9 @@ class OpenAICompatibleProvider:
         with `pdf_images`, a PDF's page images (the source to read) plus its text layer
         (only a hint: it need not match what is printed)."""
         text = (document.source_text or "").strip()
-        if text and document.content_kind is not ContentKind.IMAGE:
+        if document.content_kind is ContentKind.EMAIL or (
+            text and document.content_kind is not ContentKind.IMAGE
+        ):
             if pdf_images and document.content_kind is ContentKind.TEXT:
                 images = await self._images(document.file_path, max_pages, document.deadline)
                 return self._config.vision_model, [

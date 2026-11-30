@@ -20,6 +20,7 @@ from pydantic import SecretStr
 
 from digital_mailroom.config import Settings
 from digital_mailroom.domain.document import ContentKind, DocType, FieldState
+from digital_mailroom.domain.rules.trainee_request import TraineeEnrolment
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.extraction.grounding import ground_fields
@@ -260,6 +261,12 @@ class NoDuplicates:
         self, *, seller_nip: str, number: str, exclude: uuid.UUID
     ) -> Sequence[uuid.UUID]:
         return []
+
+    async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
+        return ()
+
+    async def course_known(self, *, course_code: str) -> bool:
+        return False
 
 
 def snapshot(kind: ContentKind, text: str | None, extracted: dict[str, Any]) -> DocumentSnapshot:

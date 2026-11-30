@@ -1,8 +1,9 @@
 """The stage handlers (agent C): `build_handlers(settings)` gives the runner one per stage.
 
 Each handler is a coroutine `handle(ctx, document) -> StageResult` (see
-`pipeline/contracts.py` and `pipeline/README.md`). Stage 2 has no export handler: APPROVED
-is final until stage 6, and the runner consumes only the stages in this mapping.
+`pipeline/contracts.py` and `pipeline/README.md`). The runner consumes only the stages in
+this mapping. `export` delivers approved invoices to the accounting system (the webhook
+in `export.webhook`); for types without an exporter APPROVED is final.
 
 The language-model provider is built on first use, not here: when it cannot work (an
 unknown `LLM_PROVIDER`, the `fake` provider without its manifest, a wrong base URL or a
@@ -20,13 +21,14 @@ from digital_mailroom.domain.status import Stage
 from digital_mailroom.llm import LlmProvider, build_provider
 from digital_mailroom.pipeline.contracts import StageHandler
 from digital_mailroom.pipeline.stages.classify import ClassifyStage
+from digital_mailroom.pipeline.stages.export import ExportStage
 from digital_mailroom.pipeline.stages.extract import ExtractStage
 from digital_mailroom.pipeline.stages.text import TextStage
 from digital_mailroom.pipeline.stages.validate import ValidateStage
 
 
 def build_handlers(settings: Settings) -> Mapping[Stage, StageHandler]:
-    """The handlers of stages text, classify, extract and validate (no export yet)."""
+    """The handlers of every stage: text, classify, extract, validate and export."""
 
     @cache
     def provider() -> LlmProvider:
@@ -39,6 +41,7 @@ def build_handlers(settings: Settings) -> Mapping[Stage, StageHandler]:
             Stage.CLASSIFY: ClassifyStage(provider),
             Stage.EXTRACT: ExtractStage(provider),
             Stage.VALIDATE: ValidateStage(),
+            Stage.EXPORT: ExportStage.from_settings(settings),
         }
     )
 

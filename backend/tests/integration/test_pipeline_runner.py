@@ -234,8 +234,10 @@ async def test_advance_replaces_the_stage_findings_and_ends_at_approved(
     ]
     nip = next(row for row in rows if row.code == "seller_nip")
     assert (nip.kind, nip.params) == ("checksum", {"n": 1})
-    # APPROVED is final in stage 2: only the event, no next stage.
-    [event_row] = await _outbox(session_factory)
+    # An approved invoice goes on to `export` (stage 6): the event and the export message.
+    event_row, export_row = await _outbox(session_factory)
+    assert export_row.routing_key == "stage.export"
+    assert StageMessage.model_validate(export_row.payload).version == document.version
     event = DocumentEvent.model_validate(event_row.payload)
     assert (event.status, event.department) == (DocumentStatus.APPROVED, Department.ACCOUNTING)
 

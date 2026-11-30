@@ -31,6 +31,9 @@ Findings, in this order:
 
 APPROVED when no finding failed (which includes "no uncertain field"); `final` is then a
 copy of `extracted`. Otherwise NEEDS_REVIEW.
+
+Trainee requests and customer e-mails go to `validate_records.validate_record` (their
+rules, the registry's field kinds and the same finding shapes).
 """
 
 import asyncio
@@ -44,6 +47,7 @@ from typing import Any, Final
 import pydantic
 
 from digital_mailroom.domain.document import ContentKind, DocType, FieldState
+from digital_mailroom.domain.registry import spec_for
 from digital_mailroom.domain.rules.consistency import ConsistencyCheck, consistency_problems
 from digital_mailroom.domain.rules.invoice import InvoiceRule, invoice_rule_problems
 from digital_mailroom.domain.status import DocumentStatus
@@ -61,6 +65,7 @@ from digital_mailroom.pipeline.contracts import (
 )
 from digital_mailroom.pipeline.stages.codes import INVALID_STAGE_INPUT
 from digital_mailroom.pipeline.stages.extract import no_extractor_for_type
+from digital_mailroom.pipeline.stages.validate_records import VALIDATED_TYPES, validate_record
 
 # Fields a passed rule vouches for even without grounding: identifiers whose checksum (or
 # exact expected value) a wrong reading would almost never pass.
@@ -247,6 +252,10 @@ def field_state_findings(
 
 class ValidateStage:
     async def __call__(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult:
+        if document.doc_type in VALIDATED_TYPES:
+            spec = spec_for(document.doc_type)
+            if spec is not None:
+                return await validate_record(ctx, document, spec)
         if document.doc_type is not DocType.INVOICE:
             return no_extractor_for_type(document.doc_type)
         if document.extracted is None:

@@ -1,4 +1,6 @@
 {
+  "exportCsv": "Pobierz faktury jako CSV",
+  "exportXml": "Pobierz faktury jako XML",
   "title": "Statystyki",
   "description": "Przepustowość, czas do decyzji, czas etapów, odsetek błędów i ręcznych weryfikacji.",
   "loading": "Wczytywanie statystyk…",

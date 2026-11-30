@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from test_api_rest_support import (
     SELLER_NIP,
     VALID_INVOICE,
@@ -21,7 +22,7 @@ from test_api_rest_support import (
 )
 
 from digital_mailroom.config import Settings
-from digital_mailroom.db.models import Department
+from digital_mailroom.db.models import Department, Export, ExportStatus
 from digital_mailroom.domain.document import DocType, FieldState, FindingTarget
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.messaging.messages import DocumentEvent, StageMessage
@@ -89,7 +90,35 @@ async def test_approve_without_data_keeps_the_extracted_invoice(env: RestEnv) ->
         Department.ACCOUNTING,
     )
     assert event.previous_department == "accounting"
-    assert await stage_messages(env) == []  # no exporter before stage 6
+    [export] = await stage_messages(env)
+    assert (export.document_id, export.stage, export.version) == (document_id, Stage.EXPORT, 4)
+    async with env.factory() as session:
+        delivery = await session.scalar(select(Export).where(Export.document_id == document_id))
+        assert delivery is not None and delivery.status is ExportStatus.PENDING
+
+
+@pytest.mark.parametrize(
+    ("extension", "media_type"), [("csv", "text/csv"), ("xml", "application/xml")]
+)
+async def test_invoice_export_download_checks_department_and_dates(
+    env: RestEnv, extension: str, media_type: str
+) -> None:
+    included = await env.add_document(status=DocumentStatus.APPROVED, final=invoice())
+    excluded = await env.add_document()
+    endpoint = f"/api/exports/invoices.{extension}"
+    query = {"from": "2026-11-25", "to": "2026-11-25"}
+    assert (await env.http.get(endpoint, params=query)).status_code == 401
+    forbidden = await env.http.get(endpoint, params=query, headers=env.trainee.headers)
+    assert (forbidden.status_code, forbidden.json()["code"]) == (403, "forbidden")
+    response = await env.http.get(endpoint, params=query, headers=env.accounting.headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(media_type)
+    assert f"invoices-2026-11-25-2026-11-25.{extension}" in response.headers["content-disposition"]
+    assert str(included) in response.text and str(excluded) not in response.text
+    invalid = await env.http.get(
+        endpoint, params=query | {"to": "2026-11-24"}, headers=env.accounting.headers
+    )
+    assert (invalid.status_code, invalid.json()["code"]) == (422, "invalid_date_range")
 
 
 async def test_approve_without_a_body_and_without_version(env: RestEnv) -> None:

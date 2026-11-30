@@ -21,9 +21,14 @@ import {
   type LineFormValues,
   type RateTotalFormValues,
 } from '../../lib/invoiceSchema';
+import type { DetailDocument } from './fieldStates';
 import type { DetailInvoiceFragment } from './documentDetail.generated';
 
 export { normalizeBankAccount, normalizeDecimal, normalizeNip };
+
+export function invoiceData(value: DetailDocument['extracted']): DetailInvoiceFragment | null {
+  return value && 'number' in value ? value : null;
+}
 
 /** Where a row came from: the index of the extracted row, or null when added by hand. */
 interface Origin {

@@ -672,7 +672,6 @@ paths:
         is prefixed with `'` (spreadsheet formula injection).
         `Content-Disposition: attachment; filename="invoices-<from>-<to>.csv"`.
       x-roles: [admin, 'reviewer(accounting)']
-      x-implementation: stage-6
       parameters:
         - $ref: '#/components/parameters/ExportFrom'
         - $ref: '#/components/parameters/ExportTo'
@@ -705,7 +704,6 @@ paths:
         omitted. UTF-8. The XSD is published with the exporter (stage 6).
         `Content-Disposition: attachment; filename="invoices-<from>-<to>.xml"`.
       x-roles: [admin, 'reviewer(accounting)']
-      x-implementation: stage-6
       parameters:
         - $ref: '#/components/parameters/ExportFrom'
         - $ref: '#/components/parameters/ExportTo'

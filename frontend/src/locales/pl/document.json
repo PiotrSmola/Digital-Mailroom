@@ -1,4 +1,17 @@
 {
+  "record": {
+    "fullName": "Imię i nazwisko",
+    "traineeNumber": "Numer kursanta",
+    "courseCode": "Kod kursu",
+    "requestKind": "Rodzaj wniosku",
+    "justification": "Uzasadnienie",
+    "requestDate": "Data wniosku",
+    "sender": "Nadawca",
+    "subject": "Temat",
+    "category": "Kategoria",
+    "urgency": "Pilność",
+    "summary": "Streszczenie"
+  },
   "title": "Dokument",
   "description": "Podgląd dokumentu, odczytane dane i historia przetwarzania.",
   "back": "Wróć do skrzynki",

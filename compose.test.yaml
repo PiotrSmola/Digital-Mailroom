@@ -67,6 +67,7 @@ services:
       - ./docs/api:/contract:ro
       - ./compose.yaml:/repo/compose.yaml:ro
       - ./.env.example:/repo/.env.example:ro
+      - ./docs/export-xml.xsd:/docs/export-xml.xsd:ro
     environment:
       CONTRACT_DIR: /contract
       LOG_LEVEL: WARNING
@@ -118,3 +119,10 @@ services:
     volumes:
       - ./docs/api:/workspace/docs/api:ro
       - ./frontend/test-results:/workspace/out
+
+  # Accounting mock (Laravel): composer validate, Pint, PHPUnit (SQLite in memory).
+  php-tests:
+    build:
+      context: ./accounting-mock
+      target: dev
+    command: ["sh", "docker/check.sh"]

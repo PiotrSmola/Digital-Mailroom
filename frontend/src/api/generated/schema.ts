@@ -50,6 +50,15 @@ export type ContentKind =
   /** KSeF FA(3) XML, parsed without a model. */
   | 'xml';
 
+export type CustomerEmail = {
+  __typename?: 'CustomerEmail';
+  category: Scalars['String']['output'];
+  sender: Scalars['String']['output'];
+  subject?: Maybe<Scalars['String']['output']>;
+  summary: Scalars['String']['output'];
+  urgency: Scalars['String']['output'];
+};
+
 /** Counts per day (Europe/Warsaw). */
 export type DailyThroughput = {
   __typename?: 'DailyThroughput';
@@ -194,7 +203,7 @@ export type DocumentConnection = {
  * requests and customer e-mails join the union when their schemas exist (stage 6,
  * a contract change). Select with `... on Invoice { ... }`.
  */
-export type DocumentData = Invoice;
+export type DocumentData = CustomerEmail | Invoice | TraineeRequest;
 
 export type DocumentFailure = {
   __typename?: 'DocumentFailure';
@@ -379,6 +388,8 @@ export type FindingCode =
   | 'buyer_organization'
   | 'due_date'
   | 'duplicate'
+  | 'email_category'
+  | 'email_urgency'
   | 'exemption_basis'
   | 'fake_provider_unknown_file'
   | 'invalid_extraction'
@@ -390,9 +401,14 @@ export type FindingCode =
   | 'no_extractor_for_type'
   | 'payment'
   | 'rate_totals'
+  | 'request_date'
+  | 'request_kind'
   | 'seller_nip'
   | 'seller_not_buyer'
+  | 'sender_address'
   | 'totals'
+  | 'trainee_number_format'
+  | 'trainee_registry'
   | 'unknown_doc_type'
   | 'unsupported_variant';
 
@@ -420,15 +436,20 @@ export type FindingKind =
   | 'gross_pricing'
   | 'historical_vat_rate'
   | 'incomplete_line'
+  | 'invalid_address'
+  | 'invalid_format'
   | 'ksef_xml'
   | 'margin_scheme'
   | 'mismatch'
   | 'missing'
   | 'missing_rate'
   | 'model'
+  | 'name_mismatch'
   | 'net_mismatch'
   | 'new_means_of_transport'
   | 'no_lines'
+  | 'not_allowed'
+  | 'not_enrolled'
   | 'not_fa3'
   | 'not_organization'
   | 'not_sequential'
@@ -447,6 +468,8 @@ export type FindingKind =
   | 'triangular'
   | 'unexpected'
   | 'unexpected_rate'
+  | 'unknown_course'
+  | 'unknown_trainee'
   | 'vat_mismatch';
 
 /**
@@ -652,6 +675,7 @@ export type StageDuration = {
 export type StageErrorCode =
   /** The file claims a format it does not follow (broken PDF or XML). */
   | 'corrupt_file'
+  | 'export_invalid_data'
   /** The stored file was not found (retryable). */
   | 'file_not_found'
   /** The document lacks what the stage needs (e.g. no extracted data). */
@@ -664,12 +688,19 @@ export type StageErrorCode =
   | 'llm_provider_unavailable'
   /** The model server refused the request itself (HTTP 4xx, e.g. a document too long for the model; not retryable). */
   | 'llm_request_rejected'
+  | 'no_exporter_for_type'
   /** The stage did not finish within its time limit (retryable). */
   | 'stage_timeout'
   /** The stage raised an unexpected exception (retryable). */
   | 'unexpected_error'
   /** Not a PDF, JPEG, PNG, e-mail or KSeF XML. */
-  | 'unsupported_file_type';
+  | 'unsupported_file_type'
+  | 'webhook_busy'
+  | 'webhook_rejected'
+  | 'webhook_server_error'
+  | 'webhook_timeout'
+  | 'webhook_unexpected_status'
+  | 'webhook_unreachable';
 
 /** How one run of a stage ended (`domain/status.py` StageOutcome). */
 export type StageOutcome =
@@ -735,6 +766,16 @@ export type StatusCount = {
   __typename?: 'StatusCount';
   count: Scalars['Int']['output'];
   status: DocumentStatus;
+};
+
+export type TraineeRequest = {
+  __typename?: 'TraineeRequest';
+  courseCode: Scalars['String']['output'];
+  fullName: Scalars['String']['output'];
+  justification?: Maybe<Scalars['String']['output']>;
+  requestDate?: Maybe<Scalars['Date']['output']>;
+  requestKind: Scalars['String']['output'];
+  traineeNumber: Scalars['String']['output'];
 };
 
 export type User = {

@@ -8,6 +8,7 @@ code, not prose: read them first.
 | Statuses, stages, allowed transitions, `next_stage`, `can_transition` | `domain/status.py` |
 | Content kinds, document types, field states | `domain/document.py` |
 | Tables `documents`, `stage_runs`, `validation_results`, `outbox` | `db/models.py`, migration `0002` |
+| Table `exports` (webhook deliveries), queueing `export`, recording attempts | `db/models.py`, migration `0004`, `export/schedule.py` |
 | `StageMessage`, `DocumentEvent` (JSON bodies) | `messaging/messages.py` |
 | Exchanges, queues, retry delays, `retry_exchange_for` | `messaging/topology.py` |
 | Writing messages: `enqueue`, `enqueue_stage`, `enqueue_event` | `messaging/outbox.py` |
@@ -90,7 +91,7 @@ What each stage sets:
 | classify | TEXT_READY | CLASSIFIED, or NEEDS_REVIEW for `unknown` (`unknown_doc_type`, `invalid_model_answer`, `fake_provider_unknown_file`) | `doc_type`, `department` (invoice -> `accounting`); KSeF XML and `.eml` without a model, everything else by the model |
 | extract | CLASSIFIED | EXTRACTED, or NEEDS_REVIEW (`unsupported_variant`, `ksef_schema_invalid`, `invalid_extraction`, `invalid_model_answer`, `fake_provider_unknown_file`, `no_extractor_for_type`) | `extracted` (JSON of `Invoice`, amounts as strings); KSeF XML by `parse_fa3`, everything else by the model |
 | validate | EXTRACTED | APPROVED (all rules passed, no `uncertain` field) or NEEDS_REVIEW | `final` = `extracted` when APPROVED; findings with field states |
-| export | APPROVED | EXPORTED | stage 6; in stage 2 `next_stage(APPROVED)` is None, APPROVED is final |
+| export | APPROVED | EXPORTED | nothing on the document; the attempt goes to `exports` (types with an exporter only, `export.has_exporter`: invoices) |
 
 The text stage by file (`pipeline/stages/text.py`):
 
@@ -160,8 +161,28 @@ The text stage by file (`pipeline/stages/text.py`):
   invoices alike: `true` needs "do zapłaty" followed by 0, or "zapłacono" followed by
   the gross amount, and no amount left to pay; `false` needs an amount above 0 to pay or
   a due date, and no such proof of payment.
-- The workers consume only the stages `build_handlers()` returns (no export before
-  stage 6).
+- The workers consume only the stages `build_handlers()` returns.
+
+## Export (stage 6)
+
+- An APPROVED document of a type with an exporter (`export.has_exporter`, invoices) goes
+  on to `export`; for every other type APPROVED is final. Every writer of APPROVED queues
+  it in its own transaction with `export.schedule.enqueue_export` (the runner after
+  `validate`) or `enqueue_export_after_approval` (the review action "approve", stage 4),
+  which also creates the `exports` row (`pending`).
+- The handler (`pipeline/stages/export.py`) makes one webhook attempt (contract
+  `docs/webhook.md`, client `export/webhook.py`) and returns `Advance(EXPORTED)`, `Retry`
+  (timeout, connection error, 408/425/429, 5xx) or `Fail` (any other 4xx), each with
+  `http_status`. A `Retry` may carry `retry_after` (a `Retry-After` on 429/503): the
+  runner then uses the first retry queue whose delay is at least that long (at most
+  `retry.120s`); the attempt still counts.
+- For `export` runs the runner also calls `export.schedule.record_export_attempt` in the
+  same transaction: `exports.status` (`delivered`, `retrying`, `failed`), `http_status`,
+  `attempts + 1`, the error, `last_attempt_at`, `delivered_at`.
+- The delivery id (`X-Mailroom-Delivery`) is `delivery_id_for(document_id)` (UUIDv5):
+  the same for every scheduled retry and every manual "retry".
+- The handler reads when and by whom the document was approved through
+  `ctx.lookups.approval` (`ApprovalLookups`, implemented by the runner's lookups).
 
 A review reason is a `Finding(code=..., passed=False)` attached to the `Advance` to
 NEEDS_REVIEW (`UNKNOWN_DOC_TYPE`, `FAKE_PROVIDER_UNKNOWN_FILE`, `UNSUPPORTED_VARIANT`,

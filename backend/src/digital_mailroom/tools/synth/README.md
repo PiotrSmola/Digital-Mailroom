@@ -20,11 +20,13 @@ Add `--build` to `run` after changing the code (the `tools` image contains the s
 | `--seed N` | `20261115` (`DEFAULT_SEED`; `20261101`, `EXAMPLES_SEED`, with `--examples`) | seed of the whole data set |
 | `--count N` | 30 (3 with `--examples`) | number of records; each gives one file per form |
 | `--out DIR` | `datasets/generated` (`datasets/examples` with `--examples`) | output directory, relative to `/app`, where `./datasets` of the repository is mounted |
-| `--forms LIST` | `ksef_xml,pdf,image` | comma-separated subset of the forms |
+| `--forms LIST` | `ksef_xml,pdf,image,eml` | comma-separated subset of the forms; each type renders the forms it has (invoices `ksef_xml,pdf,image`, trainee requests `pdf,image`, e-mails `eml`) |
 | `--image-profiles LIST` | `scan,phone` | image profiles used in turn by record index, from `scan`, `phone`, `phone_hard` (e.g. `phone_hard` for the stage-7 set); a repeated name weights it; an unknown name is a usage error (exit 2) |
 | `--reference-date YYYY-MM-DD` | `2026-11-15` (`REFERENCE_DATE`) | issue dates fall within 60 days before it; with `ksef_xml` in `--forms` it must lie in 2025-10-31..2049-12-02 (FA(3) dates an invoice's creation, derived from the issue date, from 2025-09-01 and accepts no date after 2050-01-01), otherwise a usage error (exit 2) |
 | `--clean` | off | delete the output directory first; refused outside `datasets/` and for `datasets/` itself |
-| `--examples` | off | the small committed preset: 3 records of their own seed (`EXAMPLES_SEED`) into `datasets/examples/`, cleaned first |
+| `--trainee-requests N` | 20 (3 with `--examples`) | trainee requests: one file each, PDF and scanned image in turn (of `--forms`); 0 for none |
+| `--emails N` | 20 (3 with `--examples`) | customer e-mails, one `.eml` each (needs `eml` in `--forms`); 0 for none |
+| `--examples` | off | the small committed preset: 3 invoice records, 3 trainee requests and 3 e-mails of their own seed (`EXAMPLES_SEED`) into `datasets/examples/`, cleaned first; the trainee requests and e-mails follow a fixed defect plan (`EXAMPLES_TRAINEE_DEFECTS`, `EXAMPLES_EMAIL_DEFECTS`, `EXAMPLES_EMAIL_HTML` in `cli.py`) |
 
 Without `--clean`, files of an earlier, larger run stay next to the new ones (only the
 manifest lists what this run wrote). The run ends with exit code 1 and no manifest when a
@@ -73,6 +75,33 @@ seed the examples would be records 0-2 of every default set (record `i` does not
 `--count`), byte-identical files that the pipeline would refuse as duplicates.
 
 Code, names and comments are English; the document content is Polish (it is data).
+
+### Trainee requests and customer e-mails (stage 6)
+
+```
+<out>/
+  trainee_request/pdf/0000.pdf          the trainee office's form (layout "form"), text layer
+  trainee_request/image/0001-scan.jpg   the same form scanned (profiles as for invoices)
+  customer_email/eml/0000.eml           RFC 5322, CRLF, UTF-8 quoted-printable
+```
+
+- **Trainee requests** (`trainee_requests.py`): a trainee of the demo roster
+  (`trainees.py`, the same rows `tools/seed.py` loads into the `trainees` table) asks for
+  one of `RequestKind` (ticked box) with a Polish justification. The printed form number
+  (`WK/<year>/<5 digits>`, a block of numbers per seed) is the entry's `key`, by which the
+  `fake` model provider finds the file whatever its bytes. About 25 % carry one defect
+  (`TraineeDefect`): `trainee_number_format` (a digit missing or extra),
+  `unknown_trainee`, `unknown_course` (one digit off a real code),
+  `trainee_course_mismatch`. `record_problems` checks every record against the roster.
+- **E-mails** (`emails.py`): a scenario per category (enrolment, payments, platform,
+  certificates, complaint, other) with its urgency and Polish summary (the expected
+  `model_judgement` values), from a trainee or a prospective customer (Faker names at
+  `.example` domains); about 40 % carry an HTML alternative (no attachments), about 15 %
+  the defect `invalid_sender_address` (the top-level domain left off, or a dot for the
+  `@`). Headers: Return-Path, Received, Message-ID, Date, From, To, Subject, User-Agent.
+  The bytes depend on the standard library only, so the `fake` provider finds an e-mail
+  by its SHA-256.
+- Splits and image seeds hash the type with `(seed, index)`; invoices keep their values.
 
 ## Where things run
 

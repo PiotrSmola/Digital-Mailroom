@@ -4,7 +4,10 @@ Each entry names a file (relative to the directory holding the manifest), its SH
 how it was made (document type, form, layout, degradation profile and the values drawn
 for it, split, seed) and the ground truth: `expected` is the record the pipeline should
 extract, as JSON-safe data (Decimals as strings, dates ISO), and `defects` lists the
-deliberate defects.
+deliberate defects. `key` (trainee requests) is the form number printed on the document.
+
+Document types and their forms (`TYPE_FORMS`): invoices as KSeF XML, PDF and image;
+trainee requests as PDF and image; customer e-mails as `.eml`.
 
 Locations, relative to the working directory (`/app` in the tools image, where
 `./datasets` of the repository is mounted):
@@ -22,7 +25,23 @@ from typing import Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
+from digital_mailroom.tools.synth.emails import CustomerEmailDocument, CustomerEmailRecord
+from digital_mailroom.tools.synth.emails import record_from_json as customer_email_from_json
+from digital_mailroom.tools.synth.emails import record_to_json as customer_email_to_json
 from digital_mailroom.tools.synth.records import InvoiceRecord, record_from_json, record_to_json
+from digital_mailroom.tools.synth.trainee_requests import (
+    TraineeRequestDocument,
+    TraineeRequestRecord,
+)
+from digital_mailroom.tools.synth.trainee_requests import (
+    record_from_json as trainee_request_from_json,
+)
+from digital_mailroom.tools.synth.trainee_requests import (
+    record_to_json as trainee_request_to_json,
+)
+
+# Layout of the trainee request PDF (and of its images); `render_pdf` renders it.
+TRAINEE_REQUEST_LAYOUT: Final = "form"
 
 # Values drawn by `degrade.pdf_to_image_with_params` for one image: flat, JSON-safe.
 type DegradationParams = dict[str, str | float | int | bool]
@@ -37,12 +56,23 @@ _DRIVE: Final = re.compile(r"^[A-Za-z]:")
 
 class DocType(StrEnum):
     INVOICE = "invoice"
+    TRAINEE_REQUEST = "trainee_request"
+    CUSTOMER_EMAIL = "customer_email"
 
 
 class DocForm(StrEnum):
     KSEF_XML = "ksef_xml"
     PDF = "pdf"
     IMAGE = "image"
+    EML = "eml"
+
+
+# The forms each document type is rendered to.
+TYPE_FORMS: Final[dict[DocType, tuple[DocForm, ...]]] = {
+    DocType.INVOICE: (DocForm.KSEF_XML, DocForm.PDF, DocForm.IMAGE),
+    DocType.TRAINEE_REQUEST: (DocForm.PDF, DocForm.IMAGE),
+    DocType.CUSTOMER_EMAIL: (DocForm.EML,),
+}
 
 
 class Split(StrEnum):
@@ -58,8 +88,9 @@ class ManifestEntry(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     doc_type: DocType
     form: DocForm
-    # Layout id: the PDF template ("basic", ...), "fa3" for KSeF XML; an image keeps the
-    # layout of the PDF it was rasterised from.
+    # Layout id: the PDF template ("basic", "form", ...), "fa3" for KSeF XML, "plain" or
+    # "html" (with an HTML alternative) for an e-mail; an image keeps the layout of the
+    # PDF it was rasterised from.
     layout: str = Field(min_length=1)
     # Degradation profile ("scan", "phone", "phone_hard") for images; None for XML and PDF.
     profile: str | None = None
@@ -70,6 +101,11 @@ class ManifestEntry(BaseModel):
     seed: int
     expected: dict[str, JsonValue]
     defects: tuple[str, ...] = ()
+    # A token printed in the document that identifies the file, for the `fake` model
+    # provider (`llm/fake.py`): a trainee request's form number. None: the invoice's
+    # number in `expected` serves, and an e-mail is found by its SHA-256 (its bytes do
+    # not depend on library versions).
+    key: str | None = Field(default=None, min_length=1)
 
     @field_validator("path")
     @classmethod
@@ -87,6 +123,12 @@ class ManifestEntry(BaseModel):
         ):
             raise ValueError(f"must be a normalised relative POSIX file path, got {value!r}")
         return value
+
+    @model_validator(mode="after")
+    def _form_fits_type(self) -> Self:
+        if self.form not in TYPE_FORMS[self.doc_type]:
+            raise ValueError(f"a {self.doc_type.value} is not rendered as {self.form.value}")
+        return self
 
     @model_validator(mode="after")
     def _degradation_matches_form(self) -> Self:
@@ -110,6 +152,18 @@ class ManifestEntry(BaseModel):
         if self.doc_type is not DocType.INVOICE:
             raise ValueError(f"not an invoice entry: {self.doc_type}")
         return record_from_json(dict(self.expected))
+
+    def expected_trainee_request(self) -> TraineeRequestRecord:
+        """The ground truth as a record (doc_type `trainee_request` only)."""
+        if self.doc_type is not DocType.TRAINEE_REQUEST:
+            raise ValueError(f"not a trainee request entry: {self.doc_type}")
+        return trainee_request_from_json(dict(self.expected))
+
+    def expected_customer_email(self) -> CustomerEmailRecord:
+        """The ground truth as a record (doc_type `customer_email` only)."""
+        if self.doc_type is not DocType.CUSTOMER_EMAIL:
+            raise ValueError(f"not a customer e-mail entry: {self.doc_type}")
+        return customer_email_from_json(dict(self.expected))
 
 
 def sha256_hex(data: bytes) -> str:
@@ -144,6 +198,53 @@ def invoice_entry(
         seed=seed,
         expected=record_to_json(record),
         defects=record.defects,
+    )
+
+
+def trainee_request_entry(
+    *,
+    path: str,
+    data: bytes,
+    document: TraineeRequestDocument,
+    form: DocForm,
+    split: Split,
+    seed: int,
+    profile: str | None = None,
+    degradation: DegradationParams | None = None,
+) -> ManifestEntry:
+    """Manifest entry for a rendered trainee request (PDF, or an image of the PDF)."""
+    record = document.record
+    return ManifestEntry(
+        path=path,
+        sha256=sha256_hex(data),
+        doc_type=DocType.TRAINEE_REQUEST,
+        form=form,
+        layout=TRAINEE_REQUEST_LAYOUT,
+        profile=profile,
+        degradation=degradation,
+        split=split,
+        seed=seed,
+        expected=trainee_request_to_json(record),
+        defects=tuple(defect.value for defect in record.defects),
+        key=document.reference,
+    )
+
+
+def customer_email_entry(
+    *, path: str, data: bytes, document: CustomerEmailDocument, split: Split, seed: int
+) -> ManifestEntry:
+    """Manifest entry for a rendered `.eml` message."""
+    record = document.record
+    return ManifestEntry(
+        path=path,
+        sha256=sha256_hex(data),
+        doc_type=DocType.CUSTOMER_EMAIL,
+        form=DocForm.EML,
+        layout="html" if document.html else "plain",
+        split=split,
+        seed=seed,
+        expected=customer_email_to_json(record),
+        defects=tuple(defect.value for defect in record.defects),
     )
 
 

@@ -31,8 +31,9 @@ import { DocumentFacts, DocumentStatusNotice, isStuckRetry } from './DocumentSta
 import { FindingsSummary } from './FindingsSummary';
 import { indexFindings, pathSegments, type DetailDocument } from './fieldStates';
 import { InvoiceForm } from './InvoiceForm';
-import { changedFields, invoiceSchema, toFormPath, toFormValues, toInvoiceInput, type FieldChange, type InvoiceFormValues } from './invoiceModel';
+import { changedFields, invoiceData, invoiceSchema, toFormPath, toFormValues, toInvoiceInput, type FieldChange, type InvoiceFormValues } from './invoiceModel';
 import { InvoiceView } from './InvoiceView';
+import { OtherDocumentData } from './OtherDocumentData';
 import { SectionHeading } from './SectionHeading';
 import { StageHistory } from './StageHistory';
 import { useMediaQuery, WIDE_LAYOUT } from './useMediaQuery';
@@ -89,7 +90,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
   const [snapshot, setSnapshot] = useState(document);
   const form = useForm<InvoiceFormValues>({
     resolver: zodResolver(invoiceSchema),
-    defaultValues: toFormValues(snapshot.final ?? snapshot.extracted),
+    defaultValues: toFormValues(invoiceData(snapshot.final ?? snapshot.extracted)),
     mode: 'onTouched',
   });
   const isDirty = form.formState.isDirty;
@@ -98,7 +99,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
     setSnapshot(document);
   }
   useEffect(() => {
-    form.reset(toFormValues(snapshot.final ?? snapshot.extracted));
+    form.reset(toFormValues(invoiceData(snapshot.final ?? snapshot.extracted)));
   }, [snapshot, form]);
 
   const actions = document.availableActions;
@@ -203,7 +204,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
     void form.handleSubmit(
       async (values) => {
         const input = toInvoiceInput(values);
-        const changes = changedFields(snapshot.extracted, input);
+        const changes = changedFields(invoiceData(snapshot.extracted), input);
         // What the rules say about the corrected data, shown before the person confirms.
         let validation: ValidationResult | null = null;
         setChecking(true);
@@ -301,11 +302,13 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
                 </Notice>
               ) : null}
             </div>
-            <InvoiceForm index={formIndex} extracted={snapshot.extracted} />
+            <InvoiceForm index={formIndex} extracted={invoiceData(snapshot.extracted)} />
           </form>
         </FormProvider>
+      ) : shownData && 'number' in shownData ? (
+        <InvoiceView invoice={shownData} extracted={invoiceData(document.extracted)} correctedFields={document.review?.correctedFields ?? []} index={viewIndex} />
       ) : shownData ? (
-        <InvoiceView invoice={shownData} extracted={document.extracted} correctedFields={document.review?.correctedFields ?? []} index={viewIndex} />
+        <OtherDocumentData data={shownData} />
       ) : (
         <p className="rounded-lg border border-border bg-surface px-4 py-6 text-fg-muted">{noDataText(document, t)}</p>
       )}
@@ -339,7 +342,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
           role="status"
           title={t('stale.lostTitle')}
           onDismiss={() => {
-            form.reset(toFormValues(document.final ?? document.extracted));
+            form.reset(toFormValues(invoiceData(document.final ?? document.extracted)));
           }}
         >
           {t('stale.lostBody')}
@@ -547,4 +550,3 @@ function noDataText(document: DetailDocument, t: ReturnType<typeof useTranslatio
   if (document.status === 'REJECTED') return t('data.rejected');
   return t('data.notYet');
 }
-

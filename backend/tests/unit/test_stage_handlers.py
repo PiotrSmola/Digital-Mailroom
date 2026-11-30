@@ -27,12 +27,12 @@ from digital_mailroom.config import LlmProvider, Settings
 from digital_mailroom.db.models import Department
 from digital_mailroom.domain.document import ContentKind, DocType, FieldState
 from digital_mailroom.domain.organization import ORGANIZATION_NIP
+from digital_mailroom.domain.rules.trainee_request import TraineeEnrolment
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.extraction import pdf_layer
 from digital_mailroom.pipeline.contracts import (
     FAKE_PROVIDER_UNKNOWN_FILE,
     FIELD_STATE,
-    NO_EXTRACTOR_FOR_TYPE,
     STAGE_TIMEOUT,
     UNEXPECTED_ERROR,
     UNSUPPORTED_VARIANT,
@@ -97,6 +97,12 @@ class Lookups:
     ) -> Sequence[uuid.UUID]:
         self.calls.append((seller_nip, number, exclude))
         return self.duplicates
+
+    async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
+        return []
+
+    async def course_known(self, *, course_code: str) -> bool:
+        return False
 
 
 def make_settings(data_dir: Path, examples_dir: Path, provider: LlmProvider = "fake") -> Settings:
@@ -252,8 +258,9 @@ def make_pdf(lines: Sequence[str]) -> bytes:
 # ----------------------------------------------------------------- build_handlers
 
 
-def test_build_handlers_has_no_export_stage(pipeline: Pipeline) -> None:
-    assert set(pipeline.handlers) == {Stage.TEXT, Stage.CLASSIFY, Stage.EXTRACT, Stage.VALIDATE}
+def test_build_handlers_has_every_stage(pipeline: Pipeline) -> None:
+    # Stage 6 adds `export` (the invoice webhook).
+    assert set(pipeline.handlers) == set(Stage)
 
 
 # --------------------------------------------------------------- official samples
@@ -306,7 +313,11 @@ def _manifest() -> list[dict[str, Any]]:
 
 
 @needs_examples
-@pytest.mark.parametrize("entry", _manifest(), ids=lambda entry: entry["path"])
+@pytest.mark.parametrize(
+    "entry",
+    [entry for entry in _manifest() if entry["doc_type"] == "invoice"],
+    ids=lambda entry: entry["path"],
+)
 async def test_committed_example_with_the_fake_provider(
     pipeline: Pipeline, tmp_path: Path, entry: dict[str, Any]
 ) -> None:
@@ -414,7 +425,7 @@ async def test_pdf_without_text_is_an_image(pipeline: Pipeline, tmp_path: Path) 
     assert (result.updates.content_kind, result.updates.source_text) == (ContentKind.IMAGE, None)
 
 
-async def test_email_is_a_customer_email_without_an_extractor(
+async def test_email_unknown_to_the_fake_provider_goes_to_a_person(
     pipeline: Pipeline, tmp_path: Path
 ) -> None:
     eml = (
@@ -443,7 +454,8 @@ async def test_email_is_a_customer_email_without_an_extractor(
     extract = results[Stage.EXTRACT]
     assert isinstance(extract, Advance)
     assert extract.status is DocumentStatus.NEEDS_REVIEW
-    assert [f.code for f in extract.findings] == [NO_EXTRACTOR_FOR_TYPE]
+    # E-mails are extracted since stage 6; the fake provider does not know this one.
+    assert [f.code for f in extract.findings] == [FAKE_PROVIDER_UNKNOWN_FILE]
 
 
 async def test_html_only_email_is_read_as_text(pipeline: Pipeline, tmp_path: Path) -> None:

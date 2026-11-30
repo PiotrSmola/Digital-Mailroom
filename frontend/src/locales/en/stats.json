@@ -1,4 +1,6 @@
 {
+  "exportCsv": "Download invoices as CSV",
+  "exportXml": "Download invoices as XML",
   "title": "Statistics",
   "description": "Throughput, time to a decision, stage durations, failure and manual review rates.",
   "loading": "Loading statistics…",

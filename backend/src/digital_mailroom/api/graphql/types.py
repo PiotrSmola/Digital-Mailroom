@@ -36,6 +36,8 @@ from digital_mailroom.api.schemas import camel_path
 from digital_mailroom.db.models import Document, StageRun, User, ValidationResult
 from digital_mailroom.domain.document import DocType, FindingTarget
 from digital_mailroom.domain.status import DocumentStatus, StageOutcome
+from digital_mailroom.domain.types.customer_email import CustomerEmail
+from digital_mailroom.domain.types.trainee_request import TraineeRequest
 from digital_mailroom.log import get_logger
 from digital_mailroom.review.actions import available_actions
 from digital_mailroom.review.data import corrected_fields
@@ -221,8 +223,51 @@ class InvoiceNode:
         )
 
 
-# v1 has invoices only; stage 6 adds members (a contract change).
-DocumentData = Annotated[InvoiceNode, strawberry.union("DocumentData")]
+@strawberry.type(name="TraineeRequest")
+class TraineeRequestNode:
+    full_name: str
+    trainee_number: str
+    course_code: str
+    request_kind: str
+    justification: str | None
+    request_date: Date | None
+
+    @classmethod
+    def from_data(cls, data: Mapping[str, Any]) -> "TraineeRequestNode":
+        record = TraineeRequest.model_validate(data)
+        return cls(
+            full_name=record.full_name,
+            trainee_number=record.trainee_number,
+            course_code=record.course_code,
+            request_kind=record.request_kind,
+            justification=record.justification,
+            request_date=Date(record.request_date) if record.request_date is not None else None,
+        )
+
+
+@strawberry.type(name="CustomerEmail")
+class CustomerEmailNode:
+    sender: str
+    subject: str | None
+    category: str
+    urgency: str
+    summary: str
+
+    @classmethod
+    def from_data(cls, data: Mapping[str, Any]) -> "CustomerEmailNode":
+        record = CustomerEmail.model_validate(data)
+        return cls(
+            sender=record.sender,
+            subject=record.subject,
+            category=record.category,
+            urgency=record.urgency,
+            summary=record.summary,
+        )
+
+
+DocumentData = Annotated[
+    InvoiceNode | TraineeRequestNode | CustomerEmailNode, strawberry.union("DocumentData")
+]
 
 
 @strawberry.type(name="DocumentSummary")
@@ -555,16 +600,40 @@ class DocumentNode:
         user = await info.context.loaders.users.load(self.row.uploaded_by)
         return UserNode.from_row(user) if user is not None else None
 
-    def _data(self, data: Mapping[str, Any] | None) -> InvoiceNode | None:
-        # v1 has a data schema for invoices only (`DocumentData`).
-        if data is None or self.row.doc_type is not DocType.INVOICE:
+    def _data(self, data: Mapping[str, Any] | None) -> DocumentData | None:
+        if data is None:
             return None
-        return InvoiceNode.from_data(data)
+        match self.row.doc_type:
+            case DocType.INVOICE:
+                return InvoiceNode.from_data(data)
+            case DocType.TRAINEE_REQUEST:
+                return TraineeRequestNode.from_data(data)
+            case DocType.CUSTOMER_EMAIL:
+                return CustomerEmailNode.from_data(data)
+            case _:
+                return None
 
     @strawberry.field
     def summary(self) -> DocumentSummaryNode | None:
-        invoice = self._data(self.row.final if self.row.final is not None else self.row.extracted)
-        return DocumentSummaryNode.from_invoice(invoice) if invoice is not None else None
+        data = self._data(self.row.final if self.row.final is not None else self.row.extracted)
+        reference: str | None
+        match data:
+            case InvoiceNode():
+                return DocumentSummaryNode.from_invoice(data)
+            case TraineeRequestNode():
+                reference, name, issued = data.trainee_number, data.full_name, data.request_date
+            case CustomerEmailNode():
+                reference, name, issued = data.subject, data.sender, None
+            case None:
+                return None
+        return DocumentSummaryNode(
+            reference=reference,
+            counterparty_name=name,
+            counterparty_nip=None,
+            total_gross=None,
+            currency=None,
+            issue_date=issued,
+        )
 
     @strawberry.field
     def extracted(self) -> DocumentData | None:

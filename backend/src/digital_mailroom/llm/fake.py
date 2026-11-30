@@ -8,13 +8,18 @@ the workers run in the `runtime` image, which has no `synth` dependency group.
 
 Which entry answers for a document:
 
-1. the invoice number: an entry matches when its `expected.number` occurs in the
-   document's source text as a whole token (not inside a longer number or identifier),
-   and exactly one entry matches. PDF and JPEG bytes depend on library versions in the
-   image, the printed number does not;
+1. the printed key: an entry matches when its key occurs in the document's source text
+   as a whole token (not inside a longer number or identifier), and exactly one entry
+   matches. The key is the entry's `key` (a trainee request's form number) or else its
+   `expected.number` (the invoice number). PDF and JPEG bytes depend on library versions
+   in the image, the printed key does not;
 2. otherwise (no text, as for images before OCR, or no unique match) the file's SHA-256;
 3. otherwise nothing: classification answers `unknown` with the review code
    `fake_provider_unknown_file`, and the document goes to a person, never to FAILED.
+
+E-mails have no key: `.eml` bytes come from the standard library alone and do not change
+between image builds, so their SHA-256 finds them; images before OCR have no text and
+are found the same way.
 
 An answer is the entry's `doc_type` (classification) and its `expected` record without
 `defects` (extraction).
@@ -51,6 +56,7 @@ class ManifestAnswer:
     path: str
     sha256: str
     doc_type: DocType
+    # The token printed in the document that identifies it (form or invoice number).
     number: str | None
     expected: Mapping[str, Any]
 
@@ -83,7 +89,8 @@ def read_answers(manifest: Path) -> list[ManifestAnswer]:
             expected = entry["expected"]
             if not isinstance(expected, dict):
                 raise TypeError("expected must be an object")
-            number = expected.get("number")
+            key = entry.get("key")
+            number = key if isinstance(key, str) and key.strip() else expected.get("number")
             answers.append(
                 ManifestAnswer(
                     path=str(entry["path"]),
@@ -102,7 +109,7 @@ def read_answers(manifest: Path) -> list[ManifestAnswer]:
 
 
 def find_answer(answers: Sequence[ManifestAnswer], document: ModelInput) -> ManifestAnswer | None:
-    """The entry answering for `document`: by printed number, else by SHA-256."""
+    """The entry answering for `document`: by printed key, else by SHA-256."""
     text = document.source_text or ""
     if text:
         by_number = [

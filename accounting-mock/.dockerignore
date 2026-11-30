@@ -1,0 +1,13 @@
+.env
+.env.*
+vendor
+storage/logs/*.log
+storage/framework/cache/data/*
+storage/framework/views/*.php
+bootstrap/cache/*.php
+database/*.sqlite*
+.phpunit.cache
+.phpunit.result.cache
+Dockerfile
+.dockerignore
+README.md

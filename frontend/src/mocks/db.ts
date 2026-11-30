@@ -4,7 +4,7 @@
 // uploaded, retried and reclassified documents on with timed status changes. Every change
 // is announced to subscribers, which is what the mocked WebSocket sends on.
 import { DEPARTMENT_OF_TYPE, type Stage } from '../api/enums';
-import type { Finding, Invoice, StageRun } from '../api/generated/schema';
+import type { DocumentData, Finding, Invoice, StageRun } from '../api/generated/schema';
 import type {
   ActionResult,
   ApproveRequest,
@@ -108,8 +108,8 @@ export function warsawDate(date: Date): string {
   }).format(date);
 }
 
-function summaryOf(data: Invoice | null | undefined): DocumentRecord['summary'] {
-  if (!data) return null;
+function summaryOf(data: DocumentData | null | undefined): DocumentRecord['summary'] {
+  if (!data || !('number' in data)) return null;
   return {
     reference: data.number,
     counterpartyName: data.seller.name,
@@ -489,7 +489,7 @@ export class MockDb {
       .filter((other) => other.id !== document.id && other.status !== 'REJECTED' && other.docType === 'invoice')
       .filter((other) => {
         const data = other.final ?? other.extracted;
-        return data?.seller.nip === invoice.seller.nip && data.number === invoice.number;
+        return data && 'number' in data && data.seller.nip === invoice.seller.nip && data.number === invoice.number;
       })
       .map((other) => other.id);
     return validateInvoice(invoice, { referenceDate: document.referenceDate, duplicates });
@@ -510,7 +510,7 @@ export class MockDb {
     let rules: ValidationResult = { findings: [], fieldStates: [] };
     if (request.data === undefined) {
       if (document.docType === 'invoice') {
-        if (!document.extracted) throw new MockApiError(422, 'document_data_required');
+        if (!document.extracted || !('number' in document.extracted)) throw new MockApiError(422, 'document_data_required');
         final = structuredClone(document.extracted);
       } else {
         // No data schema for the other types until stage 6: approved without data.

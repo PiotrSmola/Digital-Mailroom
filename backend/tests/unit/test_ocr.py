@@ -8,6 +8,7 @@ and scans, skipped when `datasets/examples` is not mounted.
 import io
 import json
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from pydantic import SecretStr
 
 from digital_mailroom.config import Settings
 from digital_mailroom.domain.document import ContentKind
+from digital_mailroom.domain.rules.trainee_request import TraineeEnrolment
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.extraction import ocr
 from digital_mailroom.extraction.grounding import ground_fields
@@ -184,6 +186,12 @@ def _settings(tmp_path: Path) -> Settings:
 class _Lookups:
     async def invoice_duplicates(self, **_: object) -> list[uuid.UUID]:
         return []
+
+    async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
+        return ()
+
+    async def course_known(self, *, course_code: str) -> bool:
+        return False
 
 
 def _stored(tmp_path: Path, data: bytes, extension: str, content_type: str) -> DocumentSnapshot:

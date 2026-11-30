@@ -72,7 +72,7 @@ project_ports=""
 if [ "$daemon_up" -eq 1 ]; then
     project_ports=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Ports}}' 2>/dev/null || true)
 fi
-for spec in WEB_PORT:8080 RABBITMQ_MANAGEMENT_PORT:15672; do
+for spec in WEB_PORT:8080 RABBITMQ_MANAGEMENT_PORT:15672 ACCOUNTING_PORT:8081; do
     key=${spec%%:*}
     port=$(env_value "$key" "${spec#*:}")
     if ! port_in_use "$port"; then

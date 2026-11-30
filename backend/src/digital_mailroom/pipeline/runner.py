@@ -58,12 +58,16 @@ from digital_mailroom.db.models import (
     CODE_LENGTH,
     Department,
     Document,
+    ExportStatus,
     StageRun,
+    User,
     ValidationResult,
     invoice_number,
     invoice_seller_nip,
 )
+from digital_mailroom.db.trainees import Trainee
 from digital_mailroom.domain.document import DocType, FindingTarget
+from digital_mailroom.domain.rules.trainee_request import TraineeEnrolment
 from digital_mailroom.domain.status import (
     STAGE_INPUT,
     DocumentStatus,
@@ -72,6 +76,9 @@ from digital_mailroom.domain.status import (
     is_stage_success,
     next_stage,
 )
+from digital_mailroom.export import has_exporter
+from digital_mailroom.export.data import APPROVAL_TIME
+from digital_mailroom.export.schedule import enqueue_export, record_export_attempt
 from digital_mailroom.log import get_logger
 from digital_mailroom.messaging.events import status_changed
 from digital_mailroom.messaging.messages import (
@@ -82,6 +89,8 @@ from digital_mailroom.messaging.messages import (
 from digital_mailroom.messaging.outbox import enqueue, enqueue_event, enqueue_stage
 from digital_mailroom.messaging.topology import (
     DEAD_EXCHANGE,
+    RETRY_DELAYS_SECONDS,
+    retry_exchange,
     retry_exchange_for,
     stage_routing_key,
 )
@@ -90,6 +99,7 @@ from digital_mailroom.pipeline.contracts import (
     STAGE_TIMEOUT,
     UNEXPECTED_ERROR,
     Advance,
+    Approval,
     DocumentSnapshot,
     Fail,
     Retry,
@@ -162,6 +172,24 @@ def _code(code: str) -> str:
 
 def _stage_and_later(stage: Stage) -> tuple[Stage, ...]:
     return _STAGE_ORDER[_STAGE_ORDER.index(stage) :]
+
+
+def retry_exchange_after(attempt: int, retry_after: float | None) -> str | None:
+    """`retry_exchange_for(attempt)`, or a longer wait when the handler asked for one.
+
+    With `retry_after` (an HTTP `Retry-After`) longer than the scheduled delay, the first
+    retry delay at least that long is used, or the longest one when none is. None once
+    retries are exhausted, whatever `retry_after` says.
+    """
+    scheduled = retry_exchange_for(attempt)
+    if scheduled is None or retry_after is None:
+        return scheduled
+    if retry_after <= RETRY_DELAYS_SECONDS[attempt - 1]:
+        return scheduled
+    for delay in RETRY_DELAYS_SECONDS:
+        if delay >= retry_after:
+            return retry_exchange(delay)
+    return retry_exchange(RETRY_DELAYS_SECONDS[-1])
 
 
 def _causes(exc: BaseException) -> list[BaseException]:
@@ -266,6 +294,34 @@ class DatabaseLookups:
         )
         async with self._session_factory() as session:
             return list((await session.scalars(statement)).all())
+
+    async def approval(self, document_id: uuid.UUID) -> Approval:
+        statement = (
+            select(APPROVAL_TIME, User.email)
+            .select_from(Document)
+            .outerjoin(User, User.id == Document.reviewer_id)
+            .where(Document.id == document_id)
+        )
+        async with self._session_factory() as session:
+            row = (await session.execute(statement)).one_or_none()
+        if row is None:
+            raise LookupError(f"document {document_id} does not exist")
+        return Approval(approved_at=row.approved_at, approved_by=row.email)
+
+    async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
+        statement = (
+            select(Trainee.trainee_number, Trainee.full_name, Trainee.course_code)
+            .where(Trainee.trainee_number == trainee_number)
+            .order_by(Trainee.course_code)
+        )
+        async with self._session_factory() as session:
+            rows = (await session.execute(statement)).all()
+        return [TraineeEnrolment(*row) for row in rows]
+
+    async def course_known(self, *, course_code: str) -> bool:
+        statement = select(Trainee.id).where(Trainee.course_code == course_code).limit(1)
+        async with self._session_factory() as session:
+            return (await session.scalar(statement)) is not None
 
 
 # -------------------------------------------------------------------------- runner
@@ -569,9 +625,14 @@ class StageRunner:
     async def _record(self, run: _Run, result: StageResult) -> dict[str, Any]:
         """Write `result` in one transaction; return log fields. Raises _StaleWrite."""
         if isinstance(result, Retry):
-            exchange = retry_exchange_for(run.message.attempt)
+            exchange = retry_exchange_after(run.message.attempt, result.retry_after)
             if exchange is None:  # retries exhausted
-                result = Fail(result.error_code, result.message, model=result.model)
+                result = Fail(
+                    result.error_code,
+                    result.message,
+                    model=result.model,
+                    http_status=result.http_status,
+                )
             else:
                 return await self._record_retry(run, result, exchange)
         if isinstance(result, Fail):
@@ -665,9 +726,22 @@ class StageRunner:
                 for finding in result.findings
             )
             session.add(self._stage_run(run, StageOutcome.OK, model=result.model))
+            if message.stage is Stage.EXPORT:
+                await self._record_export(
+                    session, run, ExportStatus.DELIVERED, http_status=result.http_status
+                )
             await enqueue_event(session, self._event(run, result.status, written))
-            following = next_stage(result.status)
-            if following is not None:
+            doc_type = result.updates.doc_type or run.snapshot.doc_type
+            following = next_stage(result.status, has_exporter=has_exporter(doc_type))
+            if following is Stage.EXPORT:
+                # Also creates the `exports` row (`pending`) in this transaction.
+                await enqueue_export(
+                    session,
+                    document_id=message.document_id,
+                    correlation_id=message.correlation_id,
+                    version=run.new_version,
+                )
+            elif following is not None:
                 await enqueue_stage(
                     session,
                     StageMessage(
@@ -703,6 +777,15 @@ class StageRunner:
                     error_message=error_message,
                 )
             )
+            if message.stage is Stage.EXPORT:
+                await self._record_export(
+                    session,
+                    run,
+                    ExportStatus.RETRYING,
+                    http_status=result.http_status,
+                    error_code=_code(result.error_code),
+                    error_message=error_message,
+                )
             await enqueue_stage(
                 session, message.retried(version=run.new_version), exchange=exchange
             )
@@ -735,6 +818,15 @@ class StageRunner:
                     error_message=error_message,
                 )
             )
+            if message.stage is Stage.EXPORT:
+                await self._record_export(
+                    session,
+                    run,
+                    ExportStatus.FAILED,
+                    http_status=result.http_status,
+                    error_code=_code(result.error_code),
+                    error_message=error_message,
+                )
             await enqueue_event(session, self._event(run, DocumentStatus.FAILED, written))
             await enqueue(
                 session,
@@ -748,6 +840,27 @@ class StageRunner:
             "status": DocumentStatus.FAILED.value,
             "error_code": result.error_code,
         }
+
+    async def _record_export(
+        self,
+        session: AsyncSession,
+        run: _Run,
+        status: ExportStatus,
+        *,
+        http_status: int | None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Count an `export` attempt in `exports`, in the transaction recording the run."""
+        await record_export_attempt(
+            session,
+            document_id=run.message.document_id,
+            status=status,
+            at=max(run.started_at, self._clock()),
+            http_status=http_status,
+            error_code=error_code,
+            error_message=error_message,
+        )
 
 
 class _StageTimeout(Exception):

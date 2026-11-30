@@ -57,6 +57,13 @@
       "reviewer": "Reviewer"
     },
     "FindingCode": {
+      "trainee_number_format": "Trainee number",
+      "request_kind": "Request type",
+      "trainee_registry": "Trainee registry",
+      "request_date": "Request date",
+      "sender_address": "Sender address",
+      "email_category": "Email category",
+      "email_urgency": "Email urgency",
       "line_positions": "Line numbering",
       "line_net_value": "Line net values",
       "rate_totals": "VAT rate summary",
@@ -80,6 +87,13 @@
       "invalid_model_answer": "No usable reading"
     },
     "FindingKind": {
+      "invalid_format": "invalid format",
+      "not_allowed": "value outside allowed codes",
+      "unknown_trainee": "trainee not found",
+      "name_mismatch": "trainee name mismatch",
+      "unknown_course": "course not found",
+      "not_enrolled": "trainee not enrolled",
+      "invalid_address": "invalid address",
       "not_sequential": "lines out of order",
       "mismatch": "value does not match",
       "missing_rate": "rate missing",
@@ -128,6 +142,14 @@
       "model": "read automatically"
     },
     "StageErrorCode": {
+      "export_invalid_data": "No valid invoice data to export",
+      "no_exporter_for_type": "No exporter for this document type",
+      "webhook_timeout": "Delivery timed out",
+      "webhook_unreachable": "The receiver is unreachable",
+      "webhook_busy": "The receiver is busy",
+      "webhook_server_error": "Receiver server error",
+      "webhook_rejected": "Delivery rejected by the receiver",
+      "webhook_unexpected_status": "Unexpected receiver response",
       "unexpected_error": "Unexpected stage error",
       "stage_timeout": "The stage took too long",
       "invalid_stage_result": "The stage returned an invalid result",
@@ -243,6 +265,30 @@
     },
     "duplicate": {
       "already_received": "Invoice {{number}} from the seller with NIP {{seller_nip}} has already been received."
+    },
+    "trainee_number_format": {
+      "invalid_format": "Trainee number {{trainee_number}} must start with K followed by six digits."
+    },
+    "request_kind": {
+      "not_allowed": "Request kind {{request_kind}} is not supported. Allowed kinds are {{allowed}}."
+    },
+    "trainee_registry": {
+      "unknown_trainee": "Trainee number {{trainee_number}} was not found in the registry.",
+      "name_mismatch": "The registry lists {{expected}} for trainee {{trainee_number}}, but the request says {{full_name}}.",
+      "unknown_course": "Course {{course_code}} was not found in the registry.",
+      "not_enrolled": "Trainee {{trainee_number}} is not enrolled in {{course_code}}. Enrolments on record are {{enrolled}}."
+    },
+    "request_date": {
+      "after_reference_date": "The request date {{request_date}} is later than the day received, {{reference_date}}."
+    },
+    "sender_address": {
+      "invalid_address": "{{sender}} is not a valid sender email address."
+    },
+    "email_category": {
+      "not_allowed": "Email category {{category}} is not supported. Allowed categories are {{allowed}}."
+    },
+    "email_urgency": {
+      "not_allowed": "Urgency level {{urgency}} is not supported. Allowed levels are {{allowed}}."
     },
     "unknown_doc_type": {
       "default": "The document type could not be recognised automatically. Choose the type by hand."

@@ -57,6 +57,13 @@
       "reviewer": "Weryfikator"
     },
     "FindingCode": {
+      "trainee_number_format": "Numer kursanta",
+      "request_kind": "Rodzaj wniosku",
+      "trainee_registry": "Rejestr kursantów",
+      "request_date": "Data wniosku",
+      "sender_address": "Adres nadawcy",
+      "email_category": "Kategoria e-maila",
+      "email_urgency": "Pilność e-maila",
       "line_positions": "Numeracja pozycji",
       "line_net_value": "Wartości netto pozycji",
       "rate_totals": "Podsumowanie stawek VAT",
@@ -80,6 +87,13 @@
       "invalid_model_answer": "Brak użytecznego odczytu"
     },
     "FindingKind": {
+      "invalid_format": "błędny format",
+      "not_allowed": "niedozwolona wartość",
+      "unknown_trainee": "nie znaleziono kursanta",
+      "name_mismatch": "niezgodne dane kursanta",
+      "unknown_course": "nie znaleziono kursu",
+      "not_enrolled": "kursant nie jest zapisany",
+      "invalid_address": "błędny adres",
       "not_sequential": "pozycje nie po kolei",
       "mismatch": "niezgodna wartość",
       "missing_rate": "brak stawki",
@@ -128,6 +142,14 @@
       "model": "odczytane automatycznie"
     },
     "StageErrorCode": {
+      "export_invalid_data": "Brak poprawnych danych faktury",
+      "no_exporter_for_type": "Brak eksportera dla typu dokumentu",
+      "webhook_timeout": "Przekroczono czas dostawy",
+      "webhook_unreachable": "Odbiorca jest niedostępny",
+      "webhook_busy": "Odbiorca jest zajęty",
+      "webhook_server_error": "Błąd serwera odbiorcy",
+      "webhook_rejected": "Odbiorca odrzucił dostawę",
+      "webhook_unexpected_status": "Nieoczekiwana odpowiedź odbiorcy",
       "unexpected_error": "Nieoczekiwany błąd etapu",
       "stage_timeout": "Etap trwał zbyt długo",
       "invalid_stage_result": "Etap zwrócił niepoprawny wynik",
@@ -243,6 +265,30 @@
     },
     "duplicate": {
       "already_received": "Faktura {{number}} od sprzedawcy o NIP {{seller_nip}} została już otrzymana."
+    },
+    "trainee_number_format": {
+      "invalid_format": "Numer kursanta {{trainee_number}} musi zaczynać się od litery K, po której następuje sześć cyfr."
+    },
+    "request_kind": {
+      "not_allowed": "Typ wniosku {{request_kind}} nie jest obsługiwany. Dozwolone typy to {{allowed}}."
+    },
+    "trainee_registry": {
+      "unknown_trainee": "W rejestrze brakuje kursanta o numerze {{trainee_number}}.",
+      "name_mismatch": "We wniosku podano {{full_name}}. W rejestrze pod numerem {{trainee_number}} widnieje {{expected}}.",
+      "unknown_course": "W rejestrze brakuje kursu o kodzie {{course_code}}.",
+      "not_enrolled": "Kursant {{trainee_number}} nie jest zapisany na kurs {{course_code}}. Kursy w rejestrze to {{enrolled}}."
+    },
+    "request_date": {
+      "after_reference_date": "Data wniosku {{request_date}} jest późniejsza niż dzień otrzymania {{reference_date}}."
+    },
+    "sender_address": {
+      "invalid_address": "Adres e-mail nadawcy {{sender}} jest nieprawidłowy."
+    },
+    "email_category": {
+      "not_allowed": "Kategoria wiadomości {{category}} nie jest obsługiwana. Dozwolone kategorie to {{allowed}}."
+    },
+    "email_urgency": {
+      "not_allowed": "Poziom pilności {{urgency}} nie jest obsługiwany. Dozwolone poziomy to {{allowed}}."
     },
     "unknown_doc_type": {
       "default": "Nie udało się automatycznie rozpoznać typu dokumentu. Wybierz typ ręcznie."

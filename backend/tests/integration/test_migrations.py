@@ -15,6 +15,8 @@ ALL_TABLES = {
     "validation_results",
     "outbox",
     "login_failures",
+    "trainees",
+    "exports",
 }
 
 

@@ -1,0 +1,4 @@
+# The export golden files are compared byte for byte (the CSV format has CRLF line
+# ends and a byte order mark): never normalise their line endings.
+*.csv -text
+*.xml -text
