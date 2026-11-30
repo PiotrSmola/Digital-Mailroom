@@ -269,6 +269,7 @@ async def stack(
     tmp_path: Path,
     amqp: AbstractRobustConnection,
     receiver: StubReceiver,
+    admin_headers: dict[str, str],
 ) -> AsyncIterator[Stack]:
     settings = migrated_database.model_copy(
         update={
@@ -285,7 +286,9 @@ async def stack(
     broker.start()
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", headers=admin_headers
+        ) as client:
             current = Stack(settings, create_session_factory(engine), client, broker, amqp)
             await current.start()
             try:

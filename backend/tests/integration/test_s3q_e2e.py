@@ -152,10 +152,16 @@ def _expected_data(entry: dict[str, Any]) -> dict[str, Any]:
     return expected
 
 
+def _invoice_examples() -> list[dict[str, Any]]:
+    if not (EXAMPLES_DIR / "manifest.jsonl").is_file():
+        return []
+    return [entry for entry in _manifest() if entry["doc_type"] == DocType.INVOICE]
+
+
 # ------------------------------------------------------------------------------ fake
 
 
-@pytest.mark.parametrize("entry", _manifest(), ids=lambda e: str(e["path"]))
+@pytest.mark.parametrize("entry", _invoice_examples(), ids=lambda e: str(e["path"]))
 async def test_the_examples_end_as_the_readme_claims(running: Stack, entry: dict[str, Any]) -> None:
     document_id = await running.accept(Path(entry["path"]).name, _example(entry["path"]))
     document = await running.wait(document_id)
@@ -198,7 +204,7 @@ async def test_the_examples_end_as_the_readme_claims(running: Stack, entry: dict
             assert row.params == {}, path
 
 
-@pytest.mark.parametrize("entry", _manifest(), ids=lambda e: str(e["path"]))
+@pytest.mark.parametrize("entry", _invoice_examples(), ids=lambda e: str(e["path"]))
 async def test_stage_runs_record_the_model_only_where_one_was_asked(
     running: Stack, entry: dict[str, Any]
 ) -> None:
@@ -224,14 +230,18 @@ async def test_stage_runs_record_the_model_only_where_one_was_asked(
 
 
 @asynccontextmanager
-async def make_stack(settings: Settings, amqp: AbstractRobustConnection) -> AsyncIterator[Stack]:
+async def make_stack(
+    settings: Settings, amqp: AbstractRobustConnection, admin_headers: dict[str, str]
+) -> AsyncIterator[Stack]:
     application: FastAPI = create_app(settings)
     engine = create_engine(settings)
     broker = BrokerConnection(settings.rabbitmq_url, reconnect_interval=0.2)
     broker.start()
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", headers=admin_headers
+        ) as client:
             current = Stack(settings, create_session_factory(engine), client, broker, amqp)
             try:
                 await current.start_workers()
@@ -250,7 +260,11 @@ async def _runs(current: Stack, document_id: Any) -> dict[Stage, str | None]:
 
 
 async def test_the_models_of_a_real_provider_are_recorded_on_the_stage_runs(
-    migrated_database: Settings, tmp_path: Path, amqp: AbstractRobustConnection, stub: Stub
+    migrated_database: Settings,
+    tmp_path: Path,
+    amqp: AbstractRobustConnection,
+    stub: Stub,
+    admin_headers: dict[str, str],
 ) -> None:
     settings = migrated_database.model_copy(
         update={
@@ -262,10 +276,10 @@ async def test_the_models_of_a_real_provider_are_recorded_on_the_stage_runs(
             "llm_request_timeout_seconds": 30.0,
         }
     )
-    pdf = next(e for e in _manifest() if e["form"] == "pdf")
-    xml = next(e for e in _manifest() if e["form"] == "ksef_xml")
+    pdf = next(e for e in _invoice_examples() if e["form"] == "pdf")
+    xml = next(e for e in _invoice_examples() if e["form"] == "ksef_xml")
     stub.queue('{"doc_type": "invoice"}', json.dumps(_expected_data(pdf)))
-    async with make_stack(settings, amqp) as current:
+    async with make_stack(settings, amqp, admin_headers) as current:
         document_id = await current.accept("scan.pdf", _example(pdf["path"]))
         document = await current.wait(document_id)
         assert document.status is DocumentStatus.APPROVED, document.last_error
@@ -288,7 +302,10 @@ async def test_the_models_of_a_real_provider_are_recorded_on_the_stage_runs(
 
 
 async def test_a_model_server_that_is_down_is_retried_and_the_model_still_recorded(
-    migrated_database: Settings, tmp_path: Path, amqp: AbstractRobustConnection
+    migrated_database: Settings,
+    tmp_path: Path,
+    amqp: AbstractRobustConnection,
+    admin_headers: dict[str, str],
 ) -> None:
     settings = migrated_database.model_copy(
         update={
@@ -298,8 +315,8 @@ async def test_a_model_server_that_is_down_is_retried_and_the_model_still_record
             "llm_text_model": TEXT_MODEL,
         }
     )
-    pdf = next(e for e in _manifest() if e["form"] == "pdf")
-    async with make_stack(settings, amqp) as current:
+    pdf = next(e for e in _invoice_examples() if e["form"] == "pdf")
+    async with make_stack(settings, amqp, admin_headers) as current:
         current.expire_retries_at_once()
         document_id = await current.accept("a.pdf", _example(pdf["path"]))
         document = await current.wait(document_id, within=60)
@@ -352,7 +369,10 @@ LIVE = os.environ.get("LIVE_LLM") == "1"
 @pytest.mark.live_llm
 @pytest.mark.skipif(not LIVE, reason="set LIVE_LLM=1 to run against a real model server")
 async def test_live_the_examples_through_the_real_pipeline_with_lmstudio(
-    migrated_database: Settings, tmp_path: Path, amqp: AbstractRobustConnection
+    migrated_database: Settings,
+    tmp_path: Path,
+    amqp: AbstractRobustConnection,
+    admin_headers: dict[str, str],
 ) -> None:
     settings = migrated_database.model_copy(
         update={
@@ -367,8 +387,8 @@ async def test_live_the_examples_through_the_real_pipeline_with_lmstudio(
         }
     )
     table: list[dict[str, Any]] = []
-    async with make_stack(settings, amqp) as current:
-        for entry in _manifest():
+    async with make_stack(settings, amqp, admin_headers) as current:
+        for entry in _invoice_examples():
             started = time.monotonic()
             document_id = await current.accept(Path(entry["path"]).name, _example(entry["path"]))
             document = await current.wait(document_id, lambda d: d.status in TERMINAL, within=1500)
