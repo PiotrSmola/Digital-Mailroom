@@ -726,8 +726,8 @@ async def test_a_server_that_refuses_the_schema_gets_it_in_the_prompt(
     assert log_events.events.count("llm_structured_output_unsupported") == 1
 
 
-async def test_other_document_types_have_no_extractor_yet(stages: Stages, stub: Stub) -> None:
-    result = await stages.run_extract(text_pdf(stages.settings, DocType.TRAINEE_REQUEST))
+async def test_an_unknown_document_type_has_no_extractor(stages: Stages, stub: Stub) -> None:
+    result = await stages.run_extract(text_pdf(stages.settings, DocType.UNKNOWN))
 
     assert isinstance(result, Advance)
     assert result.status is DocumentStatus.NEEDS_REVIEW
