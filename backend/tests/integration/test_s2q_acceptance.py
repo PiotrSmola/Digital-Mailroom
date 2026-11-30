@@ -742,9 +742,10 @@ async def test_duplicate_and_stale_stage_messages_do_not_change_state(running: S
     runs_before = await running.runs(document_id)
     outbox_before = len(await running.outbox())
 
-    # Every old message again (stale versions), plus ones that match neither status nor version.
+    # Replay the stages this test's worker consumes, plus messages with mismatched state.
+    replayed = [row for row in stage_rows if row.payload["stage"] != Stage.EXPORT.value]
     async with running.factory() as session, session.begin():
-        for row in stage_rows:
+        for row in replayed:
             await enqueue_stage(session, StageMessage.model_validate(row.payload))
         await enqueue_stage(
             session,
@@ -764,7 +765,7 @@ async def test_duplicate_and_stale_stage_messages_do_not_change_state(running: S
                 correlation_id=uuid.uuid4(),
             ),
         )
-    sent = len(stage_rows) + 2
+    sent = len(replayed) + 2
 
     async def settled() -> list[tuple[Stage, StageOutcome, int]]:
         deadline = asyncio.get_running_loop().time() + 20
