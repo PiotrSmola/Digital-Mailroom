@@ -456,7 +456,7 @@ describe('DocumentPage: field states and findings at their fields', () => {
   it('puts a finding about an absent value at its field in the read-only view too', async () => {
     useWideLayout();
     const document = record(IDS.approvedCorrected);
-    if (!document.final) throw new Error('no data');
+    if (!document.final || !('payment' in document.final)) throw new Error('no invoice');
     document.final.payment.paymentDate = null;
     document.final.payment.paid = true;
     document.finalFieldStates = document.finalFieldStates.filter((entry) => entry.path !== 'payment.paymentDate');

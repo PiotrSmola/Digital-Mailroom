@@ -8,6 +8,7 @@ and scans, skipped when `datasets/examples` is not mounted.
 import io
 import json
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any

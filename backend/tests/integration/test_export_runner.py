@@ -655,11 +655,19 @@ async def test_deleting_a_document_deletes_its_export(factory: Factory) -> None:
     assert await _export(factory, document_id) is None
 
 
-async def test_migration_downgrade_and_upgrade(migrated_database: Settings, alembic: Any) -> None:
-    down = alembic(migrated_database, "downgrade", "-1")
+async def test_migration_downgrade_and_upgrade(
+    migrated_database: Settings, factory: Factory, alembic: Any
+) -> None:
+    # Select the export branch explicitly because the merge revision has two parents.
+    down = alembic(migrated_database, "downgrade", "0003_trainees")
     assert down.returncode == 0, down.stderr
+    async with factory() as session:
+        assert await session.scalar(text("SELECT to_regclass('public.exports')")) is None
+        assert await session.scalar(text("SELECT to_regclass('public.login_failures')")) is not None
     up = alembic(migrated_database, "upgrade", "head")
     assert up.returncode == 0, up.stderr
+    async with factory() as session:
+        assert await session.scalar(text("SELECT to_regclass('public.exports')")) is not None
 
 
 # ------------------------------------------------------------- the export files
