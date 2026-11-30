@@ -94,11 +94,13 @@ describe('form values', () => {
       lines: invoice.lines.map((line) => ({ ...line, quantity: '2.5', unitNetPrice: '1.005' })),
     };
     const values = toFormValues(extracted);
-    values.lines[0]!.quantity = '2.500';
-    values.lines[0]!.unitNetPrice = '1.0050';
+    const [line] = values.lines;
+    if (!line) throw new Error('Expected the invoice fixture to contain a line');
+    line.quantity = '2.500';
+    line.unitNetPrice = '1.0050';
     expect(changedFields(extracted, toInvoiceInput(values))).toEqual([]);
 
-    values.lines[0]!.unitNetPrice = '1.0051';
+    line.unitNetPrice = '1.0051';
     expect(changedFields(extracted, toInvoiceInput(values))).toEqual([
       { path: 'lines[0].unitNetPrice', before: '1.005', after: '1.0051' },
     ]);
