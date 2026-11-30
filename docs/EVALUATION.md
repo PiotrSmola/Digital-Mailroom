@@ -20,6 +20,13 @@ The XML parser matched all 626 fields across 15 invoices. The pipeline approved 
 invoices and sent both invoices with a deliberate defect for review. An extraction-only policy would
 have approved all 15 because all 15 had structured data. The rules caught both defects.
 
+## Held-out PDF layouts
+
+With the expected extraction supplied by the fixture provider, all 15 PDFs reached validation.
+The validator grounded and approved the 13 correct invoices and withheld both invoices with
+deliberate defects. This run checks the visible PDF text, grounding and validation against the
+date grid and labelled party columns. The live model results are below.
+
 ## Live model on CPU
 
 Qwen3-VL 2B ran in llama.cpp with Docker Model Runner weights in `UD-Q4_K_XL` format. The run used an 8,192-token context and 1,280-pixel image size limit. The application used
