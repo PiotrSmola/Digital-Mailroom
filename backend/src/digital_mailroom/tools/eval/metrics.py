@@ -124,7 +124,7 @@ def markdown(observations: Sequence[Observation], *, provider: str) -> str:
         [
             "",
             "The first two policies are comparisons on the same run. They use the observed "
-            "extraction and rule results. The final row shows actual pipeline approvals.",
+            "extraction and rule results. The full pipeline row shows actual approvals.",
             "",
             "| Policy | Accurate approvals | Documents needing attention withheld "
             "| Correct documents withheld |",
