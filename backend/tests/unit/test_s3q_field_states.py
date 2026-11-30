@@ -127,12 +127,18 @@ def test_without_source_text_only_rule_vouched_fields_are_confirmed(corpus: list
             rows = evaluate(data, blank)
             confirmed = {p for p, r in rows.items() if r.field_state is FieldState.CONFIRMED}
             assert {rows[p].params["basis"] for p in confirmed} <= {"rule"}
-            assert {"seller.nip", "buyer.nip", "payment.bank_account"} <= confirmed
-            others = confirmed - {"seller.nip", "buyer.nip", "payment.bank_account"}
+            assert {"seller.nip", "buyer.nip"} <= confirmed
+            others = confirmed - {"seller.nip", "buyer.nip"}
             assert all(re.fullmatch(r"lines\[\d+\]\.position", p) for p in others), others
             unconfirmed = set(rows) - confirmed
             assert {rows[p].field_state for p in unconfirmed} == {FieldState.UNCERTAIN}
-            assert {"number", "issue_date", "total_gross", "seller.name"} <= unconfirmed
+            assert {
+                "number",
+                "issue_date",
+                "total_gross",
+                "seller.name",
+                "payment.bank_account",
+            } <= unconfirmed
 
 
 # ------------------------------------------------------------------------ precedence

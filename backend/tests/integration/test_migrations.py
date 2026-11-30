@@ -65,3 +65,36 @@ async def test_upgrade_is_idempotent_at_head(migrated_database: Settings, alembi
     result = alembic(migrated_database, "upgrade", "head")
 
     assert result.returncode == 0, result.stderr
+
+
+async def test_upgrade_replaces_legacy_json_nulls(
+    empty_database: Settings, alembic: Alembic
+) -> None:
+    before = alembic(empty_database, "upgrade", "0005")
+    assert before.returncode == 0, before.stderr
+    connection = await asyncpg.connect(
+        host=empty_database.postgres_host,
+        port=empty_database.postgres_port,
+        user=empty_database.postgres_user,
+        password=empty_database.postgres_password.get_secret_value(),
+        database=empty_database.postgres_db,
+    )
+    try:
+        await connection.execute("""
+            INSERT INTO documents
+            (id, sha256, original_filename, stored_path, content_type, size_bytes,
+             reference_date, extracted, final)
+            VALUES (gen_random_uuid(), repeat('a', 64), 'a.pdf', 'a.pdf', 'application/pdf', 1,
+                    DATE '2026-11-23', '{"number": "FV/1"}', 'null'),
+                   (gen_random_uuid(), repeat('b', 64), 'b.pdf', 'b.pdf', 'application/pdf', 1,
+                    DATE '2026-11-23', 'null', '{"number": "FV/2"}')
+            """)
+        after = alembic(empty_database, "upgrade", "head")
+        assert after.returncode == 0, after.stderr
+        rows = await connection.fetch("""
+            SELECT extracted IS NULL, final IS NULL, coalesce(final, extracted)->>'number'
+            FROM documents ORDER BY sha256
+            """)
+        assert [tuple(row) for row in rows] == [(False, True, "FV/1"), (True, False, "FV/2")]
+    finally:
+        await connection.close()

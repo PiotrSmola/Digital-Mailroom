@@ -70,6 +70,8 @@ WEBHOOK_UNREACHABLE: Final = "webhook_unreachable"
 WEBHOOK_BUSY: Final = "webhook_busy"
 WEBHOOK_SERVER_ERROR: Final = "webhook_server_error"
 WEBHOOK_REJECTED: Final = "webhook_rejected"
+_REJECTION_MESSAGE: Final = "the receiver refused the invoice: "
+INVALID_PAYLOAD_MESSAGE: Final = _REJECTION_MESSAGE + "HTTP 422"
 WEBHOOK_UNEXPECTED_STATUS: Final = "webhook_unexpected_status"
 
 # A receiver error code is shown only when it looks like one (snake_case, short).
@@ -275,7 +277,7 @@ def classify_response(
             DeliveryOutcome.REJECTED,
             http_status=status,
             error_code=WEBHOOK_REJECTED,
-            message=f"the receiver refused the invoice: {described}",
+            message=_REJECTION_MESSAGE + described,
         )
     return DeliveryResult(
         DeliveryOutcome.REJECTED,

@@ -68,11 +68,11 @@ def _cell(value: str | Decimal | date | bool | None) -> str:
 def _row(item: ExportedInvoice) -> list[str]:
     invoice = item.invoice
     payment = invoice.payment
-    amounts = {
-        (total.rate.value, name): amount
-        for total in invoice.rate_totals
-        for name, amount in (("net", total.net), ("vat", total.vat))
-    }
+    amounts: dict[tuple[str, str], Decimal] = {}
+    for total in invoice.rate_totals:
+        for name, amount in (("net", total.net), ("vat", total.vat)):
+            key = (total.rate.value, name)
+            amounts[key] = amounts.get(key, Decimal(0)) + amount
     values = (
         str(item.document_id),
         item.received_date,

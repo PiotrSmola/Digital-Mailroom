@@ -192,8 +192,8 @@ Every data area has a designed loading, empty and error state:
 
 - All UI text comes from the view's namespace: `useTranslation('failed')`, keys added to
   **both** `pl` and `en` files with identical structure (the parity test fails
-  otherwise). Polish is the source; write plain sentence case, use automated-reading wording (say
-  "odczytano automatycznie"), errors say what happened and what to do.
+  otherwise). Polish is the source. Use plain sentence case and refer to automated reading
+  as "odczytano automatycznie". Error messages say what happened and what to do.
 - Contract codes are never shown raw and never translated in a view namespace:
   `enumLabel('DocType', doc.docType)`, `StatusBadge`, `FieldStateBadge`,
   `errorMessage(error)`, `findingMessage(finding)`, `vatRateLabel`, `paymentFormLabel`.

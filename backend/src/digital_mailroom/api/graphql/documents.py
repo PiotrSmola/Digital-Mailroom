@@ -170,7 +170,7 @@ def received_between(first_day: date | None, last_day: date | None) -> list[Colu
     conditions: list[ColumnElement[bool]] = []
     if first_day is not None:
         conditions.append(Document.created_at >= day_start(first_day))
-    if last_day is not None:
+    if last_day is not None and last_day < date.max:
         conditions.append(Document.created_at < day_start(last_day + timedelta(days=1)))
     return conditions
 

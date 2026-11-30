@@ -321,6 +321,11 @@ async def test_received_day_filter_uses_warsaw_days(gql_env: GqlEnv) -> None:
     assert ids(on_24th) == [str(late.id)]
     assert ids(on_23rd) == [str(early.id)]
 
+    through_max = await inbox(
+        gql_env, gql_env.admin, filter={"receivedFrom": "2026-11-24", "receivedTo": "9999-12-31"}
+    )
+    assert ids(through_max) == [str(late.id)]
+
     bad = await gql_env.errors(gql_env.admin, INBOX, {"filter": {"receivedFrom": "24.11.2026"}})
     assert bad[0]["extensions"]["code"] == "invalid_request"
 

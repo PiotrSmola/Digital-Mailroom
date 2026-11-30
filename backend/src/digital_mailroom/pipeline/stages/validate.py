@@ -23,7 +23,8 @@ Findings, in this order:
      vouches for a `contradicted` value: one printed in another role's place (the
      buyer's NIP read as the seller's, another row's quantity). Without source text
      nothing is grounded: such a document (an image Tesseract could not read) always
-     goes to a person.
+     goes to a person. Bank accounts require source evidence. A labeled payment form or
+     account missing from the extraction is marked uncertain.
 
    The `params` of a field-state row say why: `basis` = `xml`, `source_text` (with
    `start` and `end`, the evidence's character offsets in the source text) or `rule`
@@ -73,7 +74,6 @@ RULE_CONFIRMED_FIELDS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
     {
         ConsistencyCheck.SELLER_NIP.value: ("seller.nip",),
         ConsistencyCheck.BUYER_NIP.value: ("buyer.nip",),
-        ConsistencyCheck.BANK_ACCOUNT.value: ("payment.bank_account",),
         InvoiceRule.BUYER_ORGANIZATION.value: ("buyer.nip",),
     }
 )
@@ -180,7 +180,7 @@ def field_state_findings(
     states: dict[str, FieldState] = {}
     params: dict[str, dict[str, str]] = {}
     groundings = groundings or {}
-    for path in leaf_paths(extracted):
+    for path in dict.fromkeys((*leaf_paths(extracted), *groundings)):
         grounding = groundings.get(path)
         if from_xml:
             states[path], params[path] = FieldState.CONFIRMED, {"basis": "xml"}
@@ -282,6 +282,7 @@ class ValidateStage:
                 extracted,
                 document.source_text,
                 ocr=document.content_kind is ContentKind.IMAGE,
+                require_printed_payment=True,
             )
         fields = field_state_findings(extracted, rules, from_xml=from_xml, groundings=groundings)
         findings = (*rules, *fields)

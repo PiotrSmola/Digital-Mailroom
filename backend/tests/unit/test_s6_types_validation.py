@@ -227,7 +227,12 @@ def test_leaf_values_skip_nulls() -> None:
 async def validate(tmp_path: Path, **fields: Any) -> StageResult:
     config = settings(tmp_path)
     handler = build_handlers(config)[Stage.VALIDATE]
-    return await handler(context(config, Stage.VALIDATE), snapshot(**fields))
+    document = snapshot(**fields)
+    if document.content_kind is ContentKind.EMAIL and document.source_text is not None:
+        path = document.file_path(config.data_dir)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(document.source_text.encode())
+    return await handler(context(config, Stage.VALIDATE), document)
 
 
 async def test_validate_approves_a_grounded_clean_request(tmp_path: Path) -> None:
@@ -281,6 +286,39 @@ async def test_validate_email(tmp_path: Path) -> None:
         "urgency": FieldState.MODEL_JUDGEMENT,
         "summary": FieldState.MODEL_JUDGEMENT,
     }
+
+
+@pytest.mark.parametrize(
+    ("sender", "subject", "status"),
+    [
+        ("jan@example.com", "Pytanie o kurs", DocumentStatus.APPROVED),
+        ("recipient@example.com", "Pytanie o kurs", DocumentStatus.NEEDS_REVIEW),
+        ("quoted@example.com", "Pytanie o kurs", DocumentStatus.NEEDS_REVIEW),
+        ("jan@example.com", "Kurs", DocumentStatus.NEEDS_REVIEW),
+        ("jan@example.com", "Stary temat", DocumentStatus.NEEDS_REVIEW),
+        ("jan@example.com", None, DocumentStatus.NEEDS_REVIEW),
+    ],
+)
+async def test_validate_email_uses_the_original_headers(
+    tmp_path: Path, sender: str, subject: str | None, status: DocumentStatus
+) -> None:
+    result = await validate(
+        tmp_path,
+        doc_type=DocType.CUSTOMER_EMAIL,
+        content_kind=ContentKind.EMAIL,
+        extracted={
+            "sender": sender,
+            "subject": subject,
+            "category": "other",
+            "urgency": "low",
+            "summary": "Pytanie.",
+        },
+        source_text=(
+            "From: Jan <jan@example.com>\nTo: recipient@example.com\n"
+            "Subject: Pytanie\n o kurs\n\nFrom: quoted@example.com\nSubject: Stary temat"
+        ),
+    )
+    assert isinstance(result, Advance) and result.status is status
 
 
 async def test_validate_refuses_data_that_is_not_the_type(tmp_path: Path) -> None:

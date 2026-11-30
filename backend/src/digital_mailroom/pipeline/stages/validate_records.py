@@ -28,6 +28,7 @@ take the registry's field kinds; values shorter than `SHORT_VALUE_LENGTH` letter
 digits are never grounded, since they would be found by chance.
 """
 
+import asyncio
 import re
 import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
@@ -36,7 +37,7 @@ from typing import Any, Final
 
 import pydantic
 
-from digital_mailroom.domain.document import DocType, FieldState
+from digital_mailroom.domain.document import ContentKind, DocType, FieldState
 from digital_mailroom.domain.registry import DocTypeSpec, FieldKind, FieldSpec
 from digital_mailroom.domain.rules.customer_email import customer_email_problems
 from digital_mailroom.domain.rules.problems import RuleProblem
@@ -51,10 +52,12 @@ from digital_mailroom.pipeline.contracts import (
     DocumentUpdates,
     Fail,
     Finding,
+    Retry,
     StageContext,
     StageResult,
 )
-from digital_mailroom.pipeline.stages.codes import INVALID_STAGE_INPUT
+from digital_mailroom.pipeline.stages.codes import FILE_NOT_FOUND, INVALID_STAGE_INPUT
+from digital_mailroom.pipeline.stages.text import email_header_values
 
 SHORT_VALUE_LENGTH: Final = 4
 
@@ -171,6 +174,8 @@ def field_state_findings(
     rules: Sequence[Finding],
     spec: DocTypeSpec,
     source_text: str | None,
+    *,
+    email_headers: Mapping[str, str] | None = None,
 ) -> list[Finding]:
     """One `field_state` finding per extracted leaf field (see the module documentation)."""
     passed = {finding.code for finding in rules if finding.passed}
@@ -193,6 +198,12 @@ def field_state_findings(
             state, params = FieldState.RULE_FAILED, {"basis": "rule", "rule": failed[path]}
         elif field is not None and not field.groundable:
             state = FieldState.MODEL_JUDGEMENT
+        elif email_headers is not None and path in ("sender", "subject"):
+            header = email_headers.get(path)
+            if header is not None and normalise_text(str(value)) == normalise_text(header):
+                state, params = FieldState.CONFIRMED, {"basis": "source_text"}
+            else:
+                state = FieldState.UNCERTAIN
         elif field is not None and ground_value(value, field.kind, source_text):
             state, params = FieldState.CONFIRMED, {"basis": "source_text"}
         elif path in vouched:
@@ -206,6 +217,16 @@ def field_state_findings(
                 field=path,
                 params=params,
                 field_state=state,
+            )
+        )
+    if (
+        email_headers
+        and email_headers.get("subject", "").strip()
+        and extracted.get("subject") is None
+    ):
+        findings.append(
+            Finding(
+                code=FIELD_STATE, passed=False, field="subject", field_state=FieldState.UNCERTAIN
             )
         )
     return findings
@@ -249,7 +270,16 @@ async def validate_record(
             f"({error.error_count()} errors)",
         )
     rules = rule_findings(await _problems(ctx, document, record), spec.rule_codes)
-    fields = field_state_findings(record.model_dump(mode="json"), rules, spec, document.source_text)
+    headers = None
+    if isinstance(record, CustomerEmail) and document.content_kind is ContentKind.EMAIL:
+        try:
+            data = await asyncio.to_thread(document.file_path(ctx.data_dir).read_bytes)
+        except FileNotFoundError:
+            return Retry(FILE_NOT_FOUND, f"stored file not found: {document.stored_path}")
+        headers = await asyncio.to_thread(email_header_values, data)
+    fields = field_state_findings(
+        record.model_dump(mode="json"), rules, spec, document.source_text, email_headers=headers
+    )
     findings = (*rules, *fields)
     if spec.auto_approve and all(finding.passed for finding in findings):
         return Advance(

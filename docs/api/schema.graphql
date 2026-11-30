@@ -513,7 +513,7 @@ type Document {
   rows are in `fieldStates`. Paths address `extracted`.
   """
   findings: [Finding!]!
-  "One entry per extracted leaf field (absent optional values have none), about `extracted`."
+  "Field states for extracted values and for missing values detected in the source."
   fieldStates: [FieldStateEntry!]!
   """
   The rules re-run on `final` when a person approved with corrected or typed-in data

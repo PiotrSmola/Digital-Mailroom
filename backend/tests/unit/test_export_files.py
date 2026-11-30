@@ -240,6 +240,18 @@ def test_csv_has_one_row_per_invoice_in_receipt_order() -> None:
     assert c["due_date"] == ""
 
 
+def test_csv_sums_all_rows_for_the_same_vat_rate() -> None:
+    item = exported(
+        DOC_A,
+        rate_totals=[
+            {"rate": "23", "net": "300.00", "vat": "69.00"},
+            {"rate": "23", "net": "150.00", "vat": "34.50"},
+        ],
+    )
+    row = dict(zip(COLUMNS, _csv_rows(render_csv([item]))[1], strict=True))
+    assert (row["net_23"], row["vat_23"]) == ("450.00", "103.50")
+
+
 def test_csv_quotes_separators_and_quotes_inside_fields() -> None:
     name = 'Spółka, "Premium"'
     item = exported(DOC_A, seller={**SELLER, "name": name})

@@ -624,6 +624,32 @@ class _Grounder:
                 self._ground_special(field)
         return {path: self._result(field) for path, field in self.fields.items()}
 
+    def missing_payment(self) -> Iterator[str]:
+        """Absent payment fields with labeled evidence in the source."""
+        if self.source is None:
+            return
+        form = "payment.form"
+        if form not in self.fields and (form_spec := self.registry.get(form)) is not None:
+            words = tuple(
+                word for names in normalizers.PAYMENT_FORM_WORDS.values() for word in names
+            )
+            pattern = normalizers.words_pattern(words, folded=self.source.ocr)
+            if pattern and any(
+                re.match(rf"[ \t:-]*(?:\n[ \t]*)?{pattern}", self.source.text[end:])
+                for _, end in self._label_spans(form_spec.labels)
+            ):
+                yield form
+        account = "payment.bank_account"
+        if (
+            account not in self.fields
+            and (account_spec := self.registry.get(account)) is not None
+            and self._label_spans(account_spec.labels)
+            and self._account_placed(
+                account_spec, tuple((start, end) for start, end, _ in self._accounts())
+            )
+        ):
+            yield account
+
     def _result(self, field: _Field) -> Grounding:
         groundable = field.spec.groundable
         evidence = None
@@ -825,7 +851,7 @@ class _Grounder:
         if spec.kind is FieldKind.IDENTIFIER:
             spans = self._number_placed(field, spans)
         if spec.kind is FieldKind.NRB:
-            spans = self._account_placed(field, spans)
+            spans = self._account_placed(spec, spans)
         return spans
 
     def _number_placed(self, field: _Field, spans: tuple[Span, ...]) -> tuple[Span, ...]:
@@ -1164,7 +1190,7 @@ class _Grounder:
             previous_tag_end = behind.end() if behind is not None else end
         return tagged
 
-    def _account_placed(self, field: _Field, spans: tuple[Span, ...]) -> tuple[Span, ...]:
+    def _account_placed(self, spec: FieldSpec, spans: tuple[Span, ...]) -> tuple[Span, ...]:
         """The payment account: not in the buyer's block (its own account), and, when an
         account label is printed, the first account after one, VAT and foreign-currency
         accounts left out. Valid or not: an account Tesseract misread still holds its
@@ -1176,7 +1202,7 @@ class _Grounder:
             for span in spans
             if not any(self._in_region(span, region, tail=True) for region in buyer)
         )
-        labels = self._label_spans(field.spec.labels)
+        labels = self._label_spans(spec.labels)
         tagged = self._tagged_accounts()
         candidates = [start for start, _, _ in self._accounts() if start not in tagged]
         if not labels:
@@ -1330,9 +1356,18 @@ def ground_fields(
     *,
     ocr: bool,
     fields: Mapping[str, FieldSpec] = INVOICE_FIELDS,
+    require_printed_payment: bool = False,
 ) -> dict[str, Grounding]:
     """One `Grounding` per non-null leaf of `extracted` (path -> result), in the order
     of the data. `ocr`: the source text is Tesseract output (diacritics folded, amounts
-    also without a decimal separator). Without source text nothing is grounded."""
+    also without a decimal separator). Without source text nothing is grounded.
+    When requested, also report missing payment fields evidenced by a labeled value."""
     source = SourceText(source_text, ocr=ocr) if source_text and source_text.strip() else None
-    return _Grounder(extracted, source, fields).run()
+    grounder = _Grounder(extracted, source, fields)
+    result = grounder.run()
+    if require_printed_payment:
+        result.update(
+            (path, Grounding(path, groundable=True, grounded=False))
+            for path in grounder.missing_payment()
+        )
+    return result

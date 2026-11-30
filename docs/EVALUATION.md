@@ -29,7 +29,8 @@ date grid and labelled party columns. The live model results are below.
 
 ## Live model on CPU
 
-Qwen3-VL 2B ran in llama.cpp with Docker Model Runner weights in `UD-Q4_K_XL` format. The run used an 8,192-token context and 1,280-pixel image size limit. The application used
+Qwen3-VL 2B ran in llama.cpp with Docker Model Runner weights in `UD-Q4_K_XL` format.
+The run used an 8,192-token context and 1,280-pixel image size limit. The application used
 the existing LM Studio provider against the OpenAI-compatible endpoint.
 
 | Example | Correct fields | Pipeline outcome | Time across stages |

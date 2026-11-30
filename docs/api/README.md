@@ -107,6 +107,7 @@ within 15 minutes, `POST /api/auth/login` and `/api/auth/token` answer
 | `NEEDS_REVIEW`, invoice with extracted data | `approve`, `approve_with_corrections`, `reject`, `reclassify` |
 | `NEEDS_REVIEW`, invoice without data (unsupported KSeF variant, refused extraction) | `approve_with_corrections`, `reject`, `reclassify` |
 | `NEEDS_REVIEW`, other known types (no data schema until stage 6) | `approve` (without data: `final` stays null), `reject`, `reclassify` |
+| `FAILED`, invoice rejected with HTTP 422 during export | `approve_with_corrections`, `retry`, `reject` |
 | `FAILED` | `retry`, `reject` |
 | `RECEIVED`, `TEXT_READY`, `CLASSIFIED`, `EXTRACTED` with `updatedAt` more than 15 minutes ago ("stuck"), **admin only** | `retry` (queues the stage for the status again) |
 | anything else | none |
@@ -163,7 +164,7 @@ rests on, from the `params` of the backend's field-state row (`basis`, `start`, 
 |---|---|---|---|
 | `confirmed` (KSeF XML) | `xml` | null | null |
 | `confirmed` (found in the source text) | `source_text` | character offsets of the evidence in the source text (0-based, `end` exclusive), or null when not known | null |
-| `confirmed` (vouched for by a passed rule: a NIP or account checksum, or arithmetic tying a short value to grounded ones) | `rule` | null | that rule's code |
+| `confirmed` (vouched for by a passed rule, such as a NIP checksum or arithmetic tying a short value to grounded ones) | `rule` | null | that rule's code |
 | `rule_failed` | `rule` | null | the code of one of its `findings` |
 | `uncertain`, `model_judgement` | null | null | null |
 
@@ -272,7 +273,7 @@ a session gets HTTP 401 `{"code": "not_authenticated"}` before GraphQL runs.
 | `document_not_found` | 404 | `/api/documents/{id}/...` | missing, malformed id, or outside scope |
 | `page_not_found` | 404 | page preview | no such page |
 | `document_version_conflict` | 409 | actions | `status`, `version` now |
-| `document_not_reviewable` | 409 | approve, validate | not NEEDS_REVIEW; `status` |
+| `document_not_reviewable` | 409 | approve, validate | action unavailable for the current `status` |
 | `document_not_rejectable` | 409 | reject | not NEEDS_REVIEW or FAILED; `status` |
 | `document_not_retryable` | 409 | retry | neither FAILED nor a processing status; `status` |
 | `document_not_stuck` | 409 | retry | a processing status, but `updatedAt` is less than 15 minutes old or the caller is not an admin; `status` |

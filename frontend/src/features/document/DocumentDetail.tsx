@@ -113,7 +113,10 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
   const viewIndex = hasFinalChecks
     ? indexFindings({ findings: document.finalFindings, fieldStates: document.finalFieldStates })
     : liveIndex;
-  const formIndex = indexFindings(snapshot);
+  const formHasFinalChecks = snapshot.finalFindings.length > 0;
+  const formIndex = formHasFinalChecks
+    ? indexFindings({ findings: snapshot.finalFindings, fieldStates: snapshot.finalFieldStates })
+    : indexFindings(snapshot);
   const shownData = document.final ?? document.extracted;
   // The findings of what the data tab shows (the form, or the approved data with its checks).
   const failedCount = (editable ? formIndex : viewIndex).failed.length;
@@ -276,7 +279,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
     <div className="flex flex-col gap-5">
       <FindingsSummary
         index={editable ? formIndex : viewIndex}
-        target={!editable && hasFinalChecks ? 'final' : 'extracted'}
+        target={(editable ? formHasFinalChecks : hasFinalChecks) ? 'final' : 'extracted'}
         onGoToField={editable ? goToField : undefined}
       />
       {editable ? (

@@ -112,7 +112,7 @@ export type Document = {
   extracted?: Maybe<DocumentData>;
   /** Set exactly when `status` is FAILED. */
   failure?: Maybe<DocumentFailure>;
-  /** One entry per extracted leaf field (absent optional values have none), about `extracted`. */
+  /** Field states for extracted values and for missing values detected in the source. */
   fieldStates: Array<FieldStateEntry>;
   file: DocumentFile;
   /** The data as approved (automatically: a copy of `extracted`; by a person: with corrections). */

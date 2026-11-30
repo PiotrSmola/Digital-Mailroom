@@ -121,7 +121,7 @@ def states(
     invoice = Invoice.model_validate(data)
     extracted = invoice.model_dump(mode="json")
     rules = rule_findings(invoice, reference_date=REFERENCE, duplicates=[])
-    groundings = ground_fields(extracted, text, ocr=ocr)
+    groundings = ground_fields(extracted, text, ocr=ocr, require_printed_payment=True)
     findings = field_state_findings(extracted, rules, from_xml=False, groundings=groundings)
     return {f.field or "": f.field_state for f in findings if f.field_state is not None}
 
@@ -147,8 +147,33 @@ def test_without_source_text_only_rules_confirm() -> None:
     still confirm their fields, everything else is uncertain (a person checks it)."""
     result = states(None, ocr=True)
     confirmed = {path for path, state in result.items() if state is FieldState.CONFIRMED}
-    assert confirmed == {"seller.nip", "buyer.nip", "payment.bank_account", *positions()}
+    assert confirmed == {"seller.nip", "buyer.nip", *positions()}
     assert result["number"] is FieldState.UNCERTAIN
+
+
+def test_checksum_cannot_confirm_an_account_absent_from_the_source() -> None:
+    data = {
+        **INVOICE,
+        "payment": {**INVOICE["payment"], "bank_account": "61109010140000071219812874"},
+    }
+    invoice = Invoice.model_validate(data)
+    rules = rule_findings(invoice, reference_date=REFERENCE, duplicates=[])
+    assert any(f.code == "bank_account" and f.passed for f in rules)
+    assert states(TEXT, data)["payment.bank_account"] is FieldState.UNCERTAIN
+
+
+def test_labeled_payment_values_missing_from_extraction_are_uncertain() -> None:
+    data = {**INVOICE, "payment": {**INVOICE["payment"], "form": None, "bank_account": None}}
+    result = states(TEXT, data)
+    assert result["payment.form"] is FieldState.UNCERTAIN
+    assert result["payment.bank_account"] is FieldState.UNCERTAIN
+
+    text = TEXT.replace("Forma płatności: przelew", "").replace(
+        "Numer rachunku: 62 2489 8071 2084 8187 3330 1700", ""
+    )
+    result = states(text, data)
+    assert "payment.form" not in result
+    assert "payment.bank_account" not in result
 
 
 def positions() -> set[str]:

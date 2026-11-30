@@ -216,8 +216,8 @@ class Document(Base):
     source_text: Mapped[str | None] = mapped_column(Text)
     # What extraction produced (JSON of the type's schema, e.g. `Invoice`), and the data
     # as approved (automatically, or by a person with corrections).
-    extracted: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    final: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    extracted: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    final: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     # The "today" of every rule: the intake date (fixed in tests and the evaluation).
     reference_date: Mapped[date] = mapped_column(Date)
 

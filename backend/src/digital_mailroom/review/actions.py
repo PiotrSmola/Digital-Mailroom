@@ -39,6 +39,7 @@ from digital_mailroom.domain.document import DocType, FindingTarget
 from digital_mailroom.domain.status import DocumentStatus, Stage, can_transition
 from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.export.schedule import enqueue_export_after_approval
+from digital_mailroom.export.webhook import INVALID_PAYLOAD_MESSAGE, WEBHOOK_REJECTED
 from digital_mailroom.messaging.events import status_changed
 from digital_mailroom.messaging.outbox import enqueue_event
 from digital_mailroom.pipeline import actions as pipeline_actions
@@ -92,6 +93,20 @@ def is_stuck(document: Document, *, now: datetime | None = None) -> bool:
     return document.status in PROCESSING_STATUSES and document.updated_at < moment - STUCK_AFTER
 
 
+def _can_correct_export(document: Document) -> bool:
+    # The runner also retains this HTTP 422 message on documents from older releases.
+    message = document.last_error or ""
+    return (
+        document.status is DocumentStatus.FAILED
+        and document.doc_type is DocType.INVOICE
+        and document.failed_stage is Stage.EXPORT
+        and document.last_error_code == WEBHOOK_REJECTED
+        and (
+            message == INVALID_PAYLOAD_MESSAGE or message.startswith(INVALID_PAYLOAD_MESSAGE + " ")
+        )
+    )
+
+
 def available_actions(
     document: Document, user: CurrentUser, *, now: datetime | None = None
 ) -> list[DocumentAction]:
@@ -114,6 +129,8 @@ def available_actions(
             actions.add(DocumentAction.APPROVE)
     elif status is DocumentStatus.FAILED:
         actions |= {DocumentAction.RETRY, DocumentAction.REJECT}
+        if _can_correct_export(document):
+            actions.add(DocumentAction.APPROVE_WITH_CORRECTIONS)
     elif user.is_admin and is_stuck(document, now=now):
         actions.add(DocumentAction.RETRY)
     return [action for action in DocumentAction if action in actions]
@@ -156,8 +173,10 @@ def _check_version(document: Document, expected: int | None) -> None:
         raise DocumentVersionConflict(document.status, document.version)
 
 
-def _check_reviewable(document: Document) -> DocType:
-    """NEEDS_REVIEW with a known type; that type."""
+def _check_reviewable(document: Document, *, correcting: bool = False) -> DocType:
+    """The known document type when review or export correction is allowed."""
+    if correcting and _can_correct_export(document):
+        return DocType.INVOICE
     if document.status is not DocumentStatus.NEEDS_REVIEW:
         raise DocumentNotReviewable(document.status)
     if document.doc_type is None or document.doc_type is DocType.UNKNOWN:
@@ -217,7 +236,7 @@ async def validate(
 ) -> ResultView:
     """The findings and field states the rules give for corrected `data`; writes nothing."""
     document = await load_document(session, user, document_id)
-    doc_type = _check_reviewable(document)
+    doc_type = _check_reviewable(document, correcting=True)
     invoice = _corrected_invoice(doc_type, data)
     findings = await _rule_results(session, document, invoice)
     return result_view((finding, Stage.VALIDATE) for finding in findings)
@@ -232,7 +251,7 @@ async def approve(
     data: Mapping[str, Any] | None = None,
     now: datetime | None = None,
 ) -> ActionOutcome:
-    """NEEDS_REVIEW -> APPROVED by `user`, with corrected data or as it is.
+    """Approve a document in review, or correct and resubmit a refused invoice.
 
     Without `data`: an invoice keeps its extracted data (`final` = `extracted`;
     `DocumentDataRequired` when nothing was extracted), another known type is approved
@@ -243,7 +262,7 @@ async def approve(
     moment = now or _utc_now()
     document = await load_document(session, user, document_id, lock=True)
     _check_version(document, expected_version)
-    doc_type = _check_reviewable(document)
+    doc_type = _check_reviewable(document, correcting=data is not None)
 
     final: dict[str, Any] | None
     final_rows: list[Finding] | None = None
@@ -265,6 +284,7 @@ async def approve(
         session,
         document,
         status=status,
+        failed_stage=None,
         final=final,
         reviewer_id=user.id,
         reviewed_at=moment,

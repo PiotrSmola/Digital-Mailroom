@@ -378,9 +378,11 @@ paths:
     post:
       tags: [documents]
       operationId: approveDocument
-      summary: Approve a document in NEEDS_REVIEW
+      summary: Approve a document or resubmit a corrected invoice
       description: |
         `NEEDS_REVIEW -> APPROVED` by a person.
+        An invoice that failed export with HTTP 422 can return to `APPROVED` with
+        corrected `data`. It is sent again with its original delivery ID.
 
         - **Without `data`**: an invoice is approved with its extracted data as it is
           (`final` = `extracted`; `422 document_data_required` when nothing was
@@ -427,7 +429,7 @@ paths:
           $ref: '#/components/responses/DocumentNotFound'
         '409':
           description: |
-            `document_not_reviewable` (not NEEDS_REVIEW; `details.status`),
+            `document_not_reviewable` (action unavailable for `details.status`),
             `document_type_required` (type `unknown`: reclassify first), or
             `document_version_conflict` (`details.status`, `details.version`).
           content:
@@ -462,8 +464,8 @@ paths:
         The panel calls it before showing the confirmation of "approve with corrections",
         so the person sees what still does not add up; approval is allowed anyway.
 
-        Allowed while `approve_with_corrections` is in `availableActions` (an invoice in
-        NEEDS_REVIEW). A POST for the `Origin` check, though it changes nothing.
+        Allowed while `approve_with_corrections` is in `availableActions`. A POST for
+        the `Origin` check, though it changes nothing.
       x-roles: [admin, reviewer]
       x-implementation: stage-4
       parameters:
@@ -489,7 +491,7 @@ paths:
           $ref: '#/components/responses/DocumentNotFound'
         '409':
           description: |
-            `document_not_reviewable` (not NEEDS_REVIEW; `details.status`) or
+            `document_not_reviewable` (action unavailable for `details.status`) or
             `document_type_required` (type `unknown`).
           content:
             application/json:

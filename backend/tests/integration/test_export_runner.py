@@ -20,7 +20,9 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_api_rest_support import invoice_input
 
+from digital_mailroom.api.auth import CurrentUser
 from digital_mailroom.config import Settings
 from digital_mailroom.db.models import (
     Department,
@@ -66,6 +68,9 @@ from digital_mailroom.pipeline.runner import (
     retry_exchange_after,
 )
 from digital_mailroom.pipeline.stages.export import ExportStage
+from digital_mailroom.review.actions import approve, available_actions, validate
+from digital_mailroom.review.codes import DocumentAction
+from digital_mailroom.review.errors import DocumentNotReviewable
 
 Factory = async_sessionmaker[AsyncSession]
 SECRET = "test-webhook-secret-not-for-production-0123456789"  # noqa: S105
@@ -217,9 +222,11 @@ async def _runs(factory: Factory, document_id: uuid.UUID) -> list[StageRun]:
         return list(await session.scalars(statement.order_by(StageRun.id)))
 
 
-async def _approve(factory: Factory, settings: Settings, document_id: uuid.UUID) -> StageMessage:
+async def _approve(
+    factory: Factory, settings: Settings, document_id: uuid.UUID, *, final: dict[str, Any] = INVOICE
+) -> StageMessage:
     """Run `validate` to APPROVED; return the export message it queued."""
-    result = Advance(DocumentStatus.APPROVED, updates=DocumentUpdates(final=copy.deepcopy(INVOICE)))
+    result = Advance(DocumentStatus.APPROVED, updates=DocumentUpdates(final=copy.deepcopy(final)))
     runner = _runner(factory, settings, {Stage.VALIDATE: _returning(result)})
     message = StageMessage(
         document_id=document_id, stage=Stage.VALIDATE, correlation_id=uuid.uuid4(), version=1
@@ -430,6 +437,56 @@ async def test_a_refusal_fails_the_document_at_export(
     dead = [row for row in await _outbox(factory) if row.exchange == DEAD_EXCHANGE]
     assert [row.headers for row in dead] == [{"x-error-code": WEBHOOK_REJECTED}]
     assert len(receiver.requests) == 1
+
+
+async def test_a_refused_invoice_can_be_corrected_and_sent_with_the_same_delivery_id(
+    factory: Factory, migrated_database: Settings
+) -> None:
+    invoice = copy.deepcopy(INVOICE)
+    invoice["seller"]["nip"] = "1111111112"
+    document_id = await _add(factory, extracted=invoice)
+    message = await _approve(factory, migrated_database, document_id, final=invoice)
+    receiver = Receiver(
+        httpx.Response(422, json={"code": "invalid_payload"}),
+        httpx.Response(201, json={"status": "accepted", "invoiceId": 7}),
+    )
+    runner = _runner(factory, migrated_database, {Stage.EXPORT: receiver.stage()})
+    assert await runner.process(Stage.EXPORT, message.to_json_bytes()) is Disposition.ACK
+    failed = await _document(factory, document_id)
+
+    async with factory() as session, session.begin():
+        user = User(
+            email="reviewer@example.com",
+            password_hash="x",  # noqa: S106
+            display_name="Reviewer",
+            role=UserRole.ADMIN,
+        )
+        session.add(user)
+        await session.flush()
+        reviewer = CurrentUser.from_row(user)
+        actions = available_actions(failed, reviewer)
+        assert DocumentAction.APPROVE_WITH_CORRECTIONS in actions
+        assert DocumentAction.APPROVE not in actions
+        with pytest.raises(DocumentNotReviewable):
+            await approve(session, reviewer, document_id)
+        corrected_data = invoice_input(INVOICE)
+        await validate(session, reviewer, document_id, corrected_data)
+        outcome = await approve(
+            session, reviewer, document_id, expected_version=failed.version, data=corrected_data
+        )
+    assert outcome.status is DocumentStatus.APPROVED
+    corrected = await _document(factory, document_id)
+    assert (corrected.failed_stage, corrected.final) == (None, INVOICE)
+
+    queued = StageMessage.model_validate((await _stage_rows(factory, Stage.EXPORT))[-1].payload)
+    assert queued.version == outcome.version
+    assert await runner.process(Stage.EXPORT, queued.to_json_bytes()) is Disposition.ACK
+    assert (await _document(factory, document_id)).status is DocumentStatus.EXPORTED
+    export = await _export(factory, document_id)
+    assert export is not None and (export.status, export.attempts) == (ExportStatus.DELIVERED, 2)
+    first, second = receiver.requests
+    assert first.headers["x-mailroom-delivery"] == second.headers["x-mailroom-delivery"]
+    assert b"1111111112" in first.content and b"7792433421" in second.content
 
 
 async def test_exhausted_retries_fail_the_document(

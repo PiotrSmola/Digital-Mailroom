@@ -109,7 +109,7 @@ def markdown(observations: Sequence[Observation], *, provider: str) -> str:
         "A document needs attention when it has a deliberate defect, the classification is wrong, "
         "or an extracted field differs from the manifest after normalization.",
         "",
-        "| Document type | Form | Field accuracy | Pipeline failures |",
+        "| Document type | Form | Field accuracy | Failures before export |",
         "| --- | --- | ---: | ---: |",
     ]
     for (doc_type, form), rows in sorted(groups.items()):

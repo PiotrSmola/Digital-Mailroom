@@ -11,7 +11,7 @@ from datetime import date
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -891,6 +891,20 @@ async def test_reclassify_resumes_at_extraction_with_fresh_data(
     stage_row, _event_row = await _outbox(session_factory)
     queued = StageMessage.model_validate(stage_row.payload)
     assert (queued.stage, queued.version, queued.attempt) == (Stage.EXTRACT, 6, 1)
+
+    async with session_factory() as session, session.begin():
+        await session.execute(
+            update(Document)
+            .where(Document.id == document_id)
+            .values(
+                status=DocumentStatus.EXTRACTED,
+                extracted={"number": "FV/7/2026", "seller": {"nip": "5260250274"}},
+            )
+        )
+    duplicates = await DatabaseLookups(session_factory).invoice_duplicates(
+        seller_nip="5260250274", number="FV/7/2026", exclude=uuid.uuid4()
+    )
+    assert list(duplicates) == [document_id]
 
 
 async def test_reclassify_refuses_other_statuses_and_unknown(session_factory: Factory) -> None:
