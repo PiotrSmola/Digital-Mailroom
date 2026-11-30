@@ -37,6 +37,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LLM_TEXT_MODEL",
         "LLM_VISION_MODEL",
         "DEMO_USER_PASSWORD",
+        "OLLAMA_NUM_CTX",
+        "OCR_CONCURRENCY",
         *(f"STAGE_TIMEOUT_{stage.name}" for stage in Stage),
     ):
         monkeypatch.delenv(name, raising=False)
@@ -314,3 +316,31 @@ def test_an_empty_extra_allowed_hosts_keeps_only_the_built_in_names(
     monkeypatch.setenv("EXTRA_ALLOWED_HOSTS", " , ,")
 
     assert Settings().allowed_hosts == list(BUILTIN_ALLOWED_HOSTS)
+
+
+def test_ollama_num_ctx_defaults_to_32k_and_empty_means_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings().ollama_num_ctx == 32768
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "16384")
+    assert Settings().ollama_num_ctx == 16384
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "")  # Compose passes `OLLAMA_NUM_CTX=` like this
+    assert Settings().ollama_num_ctx is None
+    monkeypatch.setenv("OLLAMA_NUM_CTX", "512")
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_ocr_concurrency_defaults_to_the_cpus_of_the_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("os.process_cpu_count", lambda: 6)
+    monkeypatch.setenv("OCR_CONCURRENCY", "")
+    assert (Settings().ocr_concurrency, Settings().ocr_slots) == (None, 6)
+    monkeypatch.setattr("os.process_cpu_count", lambda: None)
+    assert Settings().ocr_slots == 1
+    monkeypatch.setenv("OCR_CONCURRENCY", "2")
+    assert Settings().ocr_slots == 2
+    monkeypatch.setenv("OCR_CONCURRENCY", "0")
+    with pytest.raises(ValidationError):
+        Settings()
