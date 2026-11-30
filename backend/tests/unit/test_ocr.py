@@ -21,8 +21,9 @@ from digital_mailroom.config import Settings
 from digital_mailroom.domain.document import ContentKind
 from digital_mailroom.domain.rules.trainee_request import TraineeEnrolment
 from digital_mailroom.domain.status import DocumentStatus, Stage
-from digital_mailroom.extraction import ocr
+from digital_mailroom.extraction import normalizers, ocr
 from digital_mailroom.extraction.grounding import ground_fields
+from digital_mailroom.extraction.pdf_layer import PdfLayer, PdfPage
 from digital_mailroom.messaging.topology import MAX_ATTEMPTS
 from digital_mailroom.pipeline.contracts import (
     STAGE_TIMEOUT,
@@ -147,12 +148,17 @@ def test_ocr_reads_the_example_images(entry: dict[str, Any]) -> None:
     outcome, result = ocr.ocr_image((EXAMPLES / entry["path"]).read_bytes())
     assert outcome == "ok" and isinstance(result, ocr.OcrResult)
     expected = {k: v for k, v in entry["expected"].items() if k != "defects"}
-    groundings = ground_fields(expected, result.text, ocr=True)
-    for path in ("number", "issue_date", "seller.nip", "buyer.nip", "payment.bank_account",
-                 "total_gross", "rate_totals[0].net"):  # fmt: skip
-        assert groundings[path].grounded, (path, result.text)
-    grounded = sum(g.grounded for g in groundings.values())
-    assert grounded >= 0.85 * len(groundings)
+    if entry["doc_type"] == "trainee_request":
+        text = normalizers.normal(result.text, folded=True)
+        for field in ("full_name", "trainee_number", "course_code"):
+            assert normalizers.normal(expected[field], folded=True) in text, (field, result.text)
+    else:
+        groundings = ground_fields(expected, result.text, ocr=True)
+        for path in ("number", "issue_date", "seller.nip", "buyer.nip", "payment.bank_account",
+                     "total_gross", "rate_totals[0].net"):  # fmt: skip
+            assert groundings[path].grounded, (path, result.text)
+        grounded = sum(g.grounded for g in groundings.values())
+        assert grounded >= 0.85 * len(groundings)
     assert result.words and all(0 <= word.confidence <= 100 for word in result.words)
 
 
@@ -160,7 +166,9 @@ def test_ocr_reads_the_example_images(entry: dict[str, Any]) -> None:
 @needs_examples
 def test_ocr_reads_a_scanned_pdf() -> None:
     """An image-only PDF (the scan saved as PDF): its page is rendered and read."""
-    [entry] = [e for e in _manifest("image") if e["profile"] == "scan"][:1]
+    entry = next(
+        e for e in _manifest("image") if e["doc_type"] == "invoice" and e["profile"] == "scan"
+    )
     image = Image.open(EXAMPLES / entry["path"])
     buffer = io.BytesIO()
     image.save(buffer, format="PDF", resolution=200)
@@ -277,7 +285,8 @@ async def test_a_scanned_pdf_keeps_its_layer_text_before_the_ocr_text(
 ) -> None:
     async def fake(fn: object, *args: object, time_limit: float) -> object:
         if fn is text_stage.read_pdf:
-            return "text", "skan 7"
+            page = PdfPage(text="skan 7", shown=6, hidden=0)
+            return "text", PdfLayer(pages=(page,), page_count=1)
         assert fn is ocr.ocr_pdf_pages
         return "ok", ocr.OcrResult(text="Faktura VAT nr 7/2026")
 
@@ -287,3 +296,4 @@ async def test_a_scanned_pdf_keeps_its_layer_text_before_the_ocr_text(
     assert isinstance(result, Advance)
     assert result.updates.content_kind is ContentKind.IMAGE
     assert result.updates.source_text == "skan 7\n\nFaktura VAT nr 7/2026"
+    assert result.updates.page_count == 1
