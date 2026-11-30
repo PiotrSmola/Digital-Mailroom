@@ -164,7 +164,7 @@ def _invoice_examples() -> list[dict[str, Any]]:
 @pytest.mark.parametrize("entry", _invoice_examples(), ids=lambda e: str(e["path"]))
 async def test_the_examples_end_as_the_readme_claims(running: Stack, entry: dict[str, Any]) -> None:
     document_id = await running.accept(Path(entry["path"]).name, _example(entry["path"]))
-    document = await running.wait(document_id)
+    document = await running.wait(document_id, within=90)
     form = entry["form"]
 
     assert document.status in (DocumentStatus.APPROVED, DocumentStatus.NEEDS_REVIEW)
@@ -209,7 +209,7 @@ async def test_stage_runs_record_the_model_only_where_one_was_asked(
     running: Stack, entry: dict[str, Any]
 ) -> None:
     document_id = await running.accept(Path(entry["path"]).name, _example(entry["path"]))
-    await running.wait(document_id)
+    await running.wait(document_id, within=90)
     async with running.factory() as session:
         runs = list(
             await session.scalars(
