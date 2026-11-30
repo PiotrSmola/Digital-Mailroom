@@ -168,7 +168,7 @@ def day_start(day: date) -> datetime:
 def received_between(first_day: date | None, last_day: date | None) -> list[ColumnElement[bool]]:
     """Documents received on Europe/Warsaw days `first_day`..`last_day` (inclusive)."""
     conditions: list[ColumnElement[bool]] = []
-    if first_day is not None:
+    if first_day is not None and first_day > date.min:
         conditions.append(Document.created_at >= day_start(first_day))
     if last_day is not None and last_day < date.max:
         conditions.append(Document.created_at < day_start(last_day + timedelta(days=1)))

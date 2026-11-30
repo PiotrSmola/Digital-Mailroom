@@ -77,6 +77,32 @@ describe('form values', () => {
     expect(paths).toContain('lines[0].name');
     expect(paths).toContain('lines[1].netValue');
   });
+
+  it('reports edits to numeric-looking invoice numbers as text changes', () => {
+    const extracted = { ...extractedOf(RULE_FAILED_ID), number: '1.00' };
+    const values = toFormValues(extracted);
+    values.number = '1';
+    expect(changedFields(extracted, toInvoiceInput(values))).toEqual([
+      { path: 'number', before: '1.00', after: '1' },
+    ]);
+  });
+
+  it('compares decimal fields at their full precision', () => {
+    const invoice = extractedOf(RULE_FAILED_ID);
+    const extracted = {
+      ...invoice,
+      lines: invoice.lines.map((line) => ({ ...line, quantity: '2.5', unitNetPrice: '1.005' })),
+    };
+    const values = toFormValues(extracted);
+    values.lines[0]!.quantity = '2.500';
+    values.lines[0]!.unitNetPrice = '1.0050';
+    expect(changedFields(extracted, toInvoiceInput(values))).toEqual([]);
+
+    values.lines[0]!.unitNetPrice = '1.0051';
+    expect(changedFields(extracted, toInvoiceInput(values))).toEqual([
+      { path: 'lines[0].unitNetPrice', before: '1.005', after: '1.0051' },
+    ]);
+  });
 });
 
 describe('paths', () => {

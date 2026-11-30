@@ -23,6 +23,7 @@ import {
 } from '../../lib/invoiceSchema';
 import type { DetailDocument } from './fieldStates';
 import type { DetailInvoiceFragment } from './documentDetail.generated';
+import { kindOfPath } from './fields';
 
 export { normalizeBankAccount, normalizeDecimal, normalizeNip };
 
@@ -121,16 +122,20 @@ export function changedFields(extracted: DetailInvoiceFragment | null, input: In
   for (const path of paths) {
     const a = comparable(before.get(path));
     const b = comparable(after.get(path));
-    if (a !== b && !sameAmount(a, b)) changes.push({ path, before: a, after: b });
+    if (a === b) continue;
+    const kind = kindOfPath(path);
+    if ((kind === 'amount' || kind === 'decimal') && sameDecimal(a, b)) continue;
+    changes.push({ path, before: a, after: b });
   }
   return changes.sort((x, y) => comparePaths(x.path, y.path));
 }
 
-function sameAmount(a: unknown, b: unknown): boolean {
+function sameDecimal(a: unknown, b: unknown): boolean {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const ca = toCents(a);
-  const cb = toCents(b);
-  return ca !== null && cb !== null && ca === cb;
+  const canonical = (value: string) => normalizeDecimal(value)
+    .replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
+    .replace(/^-0$/, '0');
+  return canonical(a) === canonical(b);
 }
 
 /** Field order of the invoice, so lists of paths read top to bottom like the form. */

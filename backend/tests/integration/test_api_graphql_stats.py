@@ -214,6 +214,12 @@ async def test_the_longest_range_is_366_days_after_from(gql_env: GqlEnv) -> None
     assert len(result["throughput"]) == 367
 
 
+@pytest.mark.parametrize("day", ["0001-01-01", "9999-12-31"])
+async def test_stats_supports_the_calendar_boundaries(gql_env: GqlEnv, day: str) -> None:
+    result = await stats(gql_env, gql_env.admin, day, day)
+    assert [row["date"] for row in result["throughput"]] == [day]
+
+
 async def test_a_malformed_date_is_invalid_request(gql_env: GqlEnv) -> None:
     errors = await gql_env.errors(
         gql_env.admin, STATS, {"range": {"from": "2026-11-20T00:00", "to": "2026-11-21"}}

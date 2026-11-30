@@ -220,12 +220,11 @@ test('keyboard only: login, inbox, a document, approve', async ({ page }) => {
   await expect(dialog).toBeVisible();
   await expect(dialog.locator(':focus')).toHaveCount(1);
   await tabTo(page, dialog.getByRole('button', { name: /Zatwierdź/ }).last());
-  await page.keyboard.press('Enter');
-  const toast = page.getByText('Zatwierdzono dokument').first();
-  await expect(toast).toBeVisible();
   // The success is in a live region, so a screen reader hears it.
-  // (Radix speaks a toast through a separate hidden status region.)
-  await expect(page.locator('[role="status"], [role="alert"]', { hasText: 'Zatwierdzono dokument' }).first()).toBeAttached();
+  // Radix speaks through a separate, short-lived status region.
+  const announcement = page.locator('[role="status"], [role="alert"]', { hasText: 'Zatwierdzono dokument' }).first();
+  await Promise.all([expect(announcement).toBeAttached(), page.keyboard.press('Enter')]);
+  await expect(page.getByText('Zatwierdzono dokument').first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Decyzja' })).toHaveCount(0);
   // Focus is somewhere usable, not lost on the body.
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();

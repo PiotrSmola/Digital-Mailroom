@@ -241,8 +241,8 @@ async def compute_stats(db: Database, user: CurrentUser, first: date, last: date
         durations[Stage(stage)] = (int(runs), _int_or_none(mean_ms))
 
     throughput = []
-    day = first
-    while day <= last:
+    for offset in range((last - first).days + 1):
+        day = first + timedelta(days=offset)
         counts = days.get(day, _Day())
         throughput.append(
             DailyThroughput(
@@ -253,7 +253,6 @@ async def compute_stats(db: Database, user: CurrentUser, first: date, last: date
                 failed=counts.failed,
             )
         )
-        day += timedelta(days=1)
 
     return Stats(
         range=DateRangeValue(from_=Date(first), to=Date(last)),
