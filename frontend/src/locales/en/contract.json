@@ -266,6 +266,30 @@
     "duplicate": {
       "already_received": "Invoice {{number}} from the seller with NIP {{seller_nip}} has already been received."
     },
+    "trainee_number_format": {
+      "invalid_format": "Trainee number {{trainee_number}} must start with K followed by six digits."
+    },
+    "request_kind": {
+      "not_allowed": "Request kind {{request_kind}} is not supported. Allowed kinds are {{allowed}}."
+    },
+    "trainee_registry": {
+      "unknown_trainee": "Trainee number {{trainee_number}} was not found in the registry.",
+      "name_mismatch": "The registry lists {{expected}} for trainee {{trainee_number}}, but the request says {{full_name}}.",
+      "unknown_course": "Course {{course_code}} was not found in the registry.",
+      "not_enrolled": "Trainee {{trainee_number}} is not enrolled in {{course_code}}. Enrolments on record are {{enrolled}}."
+    },
+    "request_date": {
+      "after_reference_date": "The request date {{request_date}} is later than the day received, {{reference_date}}."
+    },
+    "sender_address": {
+      "invalid_address": "{{sender}} is not a valid sender email address."
+    },
+    "email_category": {
+      "not_allowed": "Email category {{category}} is not supported. Allowed categories are {{allowed}}."
+    },
+    "email_urgency": {
+      "not_allowed": "Urgency level {{urgency}} is not supported. Allowed levels are {{allowed}}."
+    },
     "unknown_doc_type": {
       "default": "The document type could not be recognised automatically. Choose the type by hand."
     },
