@@ -383,11 +383,21 @@ def test_an_overflowing_date_is_a_generation_error(
 def test_a_number_the_model_refuses_is_a_generation_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli, "sibling_numbers", lambda record, count: ("   ",) * count)
+    monkeypatch.setattr(cli, "sibling_numbers", lambda record, count, **kw: ("   ",) * count)
     with pytest.raises(GenerationError, match=r"^record 0 \(.+\): cannot give invoice/ksef_xml"):
         generate_dataset(Options(out=tmp_path, count=1, forms=(DocForm.KSEF_XML,)))
     assert not (tmp_path / MANIFEST_NAME).exists()
     assert cli.main(["--out", str(tmp_path), "--count", "1", "--forms", "ksef_xml"]) == 1
+
+
+def test_invoice_numbers_remain_unique_when_records_repeat_a_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (record,) = generate_invoice_records(DEFAULT_SEED, 1)
+    monkeypatch.setattr(cli, "generate_invoice_records", lambda *args: [record, record])
+    entries = generate_dataset(Options(out=tmp_path, count=2, forms=(DocForm.PDF,)))
+
+    assert [entry.expected["number"] for entry in entries] == list(sibling_numbers(record, 6)[1::3])
 
 
 def test_examples_do_not_overlap_the_default_data_set() -> None:
