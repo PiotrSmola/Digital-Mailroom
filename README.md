@@ -196,4 +196,6 @@ Use a fresh Compose project for each document form. The evaluation reports field
 accuracy of automatic approvals, documents withheld for review and stage timings.
 [Evaluation instructions](backend/src/digital_mailroom/tools/eval/README.md)
 
+[Cloud evaluation results](docs/EVALUATION.md)
+
 [Architecture](docs/ARCHITECTURE.md)
