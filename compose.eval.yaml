@@ -1,0 +1,37 @@
+# Start only migrate, relay and workers with this overlay in a fresh project.
+# See backend/src/digital_mailroom/tools/eval/README.md for the command.
+services:
+  worker-io:
+    environment:
+      # Keep this evaluation project isolated from configured webhook destinations.
+      WEBHOOK_URL: http://127.0.0.1:9/
+    volumes:
+      - ./datasets/${EVAL_DATASET_DIR:-generated}:/datasets/examples:ro
+
+  worker-llm:
+    volumes:
+      - ./datasets/${EVAL_DATASET_DIR:-generated}:/datasets/examples:ro
+
+  tools:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DATA_DIR: /data
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      LLM_VISION_MODEL: ${LLM_VISION_MODEL:-google/gemma-4-12b-qat}
+      LLM_API_KEY: ${LLM_API_KEY:-not-needed}
+      LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-240}
+
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-mailroom}
+      POSTGRES_USER: ${POSTGRES_USER:-mailroom}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-mailroom}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:?WEBHOOK_HMAC_SECRET is required}
+    volumes:
+      - data:/data

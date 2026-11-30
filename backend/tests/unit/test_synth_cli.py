@@ -42,7 +42,11 @@ from digital_mailroom.tools.synth.records import (
     generate_invoice_records,
     sibling_numbers,
 )
-from digital_mailroom.tools.synth.render_pdf import render_invoice_pdf
+from digital_mailroom.tools.synth.render_pdf import (
+    DEV_PDF_LAYOUTS,
+    TEST_PDF_LAYOUTS,
+    render_invoice_pdf,
+)
 
 COUNT = 3
 # Keys every image's degradation record has, whatever the profile kind.
@@ -379,11 +383,21 @@ def test_an_overflowing_date_is_a_generation_error(
 def test_a_number_the_model_refuses_is_a_generation_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli, "sibling_numbers", lambda record, count: ("   ",) * count)
+    monkeypatch.setattr(cli, "sibling_numbers", lambda record, count, **kw: ("   ",) * count)
     with pytest.raises(GenerationError, match=r"^record 0 \(.+\): cannot give invoice/ksef_xml"):
         generate_dataset(Options(out=tmp_path, count=1, forms=(DocForm.KSEF_XML,)))
     assert not (tmp_path / MANIFEST_NAME).exists()
     assert cli.main(["--out", str(tmp_path), "--count", "1", "--forms", "ksef_xml"]) == 1
+
+
+def test_invoice_numbers_remain_unique_when_records_repeat_a_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (record,) = generate_invoice_records(DEFAULT_SEED, 1)
+    monkeypatch.setattr(cli, "generate_invoice_records", lambda *args: [record, record])
+    entries = generate_dataset(Options(out=tmp_path, count=2, forms=(DocForm.PDF,)))
+
+    assert [entry.expected["number"] for entry in entries] == list(sibling_numbers(record, 6)[1::3])
 
 
 def test_examples_do_not_overlap_the_default_data_set() -> None:
@@ -396,3 +410,66 @@ def test_examples_do_not_overlap_the_default_data_set() -> None:
 
     examples = options_from_args(["--examples"])
     assert not keys(examples.seed, examples.count) & keys(DEFAULT_SEED, DEFAULT_COUNT)
+
+
+def test_varied_layouts_are_reserved_by_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Capture the PDF the image path receives without repeating the rasterisation
+    # tests. The PDF and image carry different numbers, so compare against the
+    # renderer invoked with each file's own ground truth.
+    image_pdfs: list[bytes] = []
+
+    def rasterise(pdf: bytes, *, seed: int, profile: str) -> tuple[bytes, dict[str, str]]:
+        image_pdfs.append(pdf)
+        return b"jpeg", {"profile": profile}
+
+    monkeypatch.setattr(cli, "pdf_to_image_with_params", rasterise)
+    options = options_from_args(
+        [
+            "--vary-invoice-layouts",
+            "--seed",
+            "7",
+            "--count",
+            "8",
+            "--out",
+            str(tmp_path),
+            "--trainee-requests",
+            "0",
+            "--emails",
+            "0",
+        ]
+    )
+    entries = generate_dataset(options)
+    pdfs = [entry for entry in entries if entry.form is DocForm.PDF]
+    images = [entry for entry in entries if entry.form is DocForm.IMAGE]
+    assert len(pdfs) == len(images) == 8
+    assert {entry.layout for entry in pdfs if entry.split is Split.DEV} == set(DEV_PDF_LAYOUTS)
+    assert {entry.layout for entry in pdfs if entry.split is Split.TEST} == set(TEST_PDF_LAYOUTS)
+    for pdf, image, source_pdf in zip(pdfs, images, image_pdfs, strict=True):
+        assert (pdf.layout, pdf.split) == (image.layout, image.split)
+        assert (tmp_path / pdf.path).read_bytes() == render_invoice_pdf(
+            pdf.expected_invoice(), pdf.layout
+        )
+        assert source_pdf == render_invoice_pdf(image.expected_invoice(), image.layout)
+    assert {entry.layout for entry in entries if entry.form is DocForm.KSEF_XML} == {"fa3"}
+
+
+def test_examples_keep_the_basic_layout() -> None:
+    with pytest.raises(SystemExit) as error:
+        options_from_args(["--examples", "--vary-invoice-layouts"])
+    assert error.value.code == 2
+
+
+def test_evaluation_invoices_label_schema_valid_defects(tmp_path: Path) -> None:
+    options = Options(
+        out=tmp_path, seed=7, count=15, forms=(DocForm.KSEF_XML,), invoice_defects=True
+    )
+    entries = generate_dataset(options)
+    assert {entry.defects for entry in entries if entry.defects} == {
+        ("totals",),
+        ("seller_nip",),
+        ("foreign_buyer_nip",),
+    }
+    assert sum(bool(entry.defects) for entry in entries) == 3
+    assert all(not validate_fa3((tmp_path / entry.path).read_bytes()) for entry in entries)

@@ -12,17 +12,17 @@
     <h1>Faktura VAT</h1>
     <div class="doc-number">nr <span class="text">{{ record.number | nobreak }}</span></div>
   </div>
-  {{ inv.issue_details(record) }}
+  {% block dates %}{{ inv.issue_details(record) }}{% endblock %}
 </header>
 
-<section class="parties">
+{% block parties %}<section class="parties">
   {{ inv.party("Sprzedawca", record.seller) }}
   {{ inv.party("Nabywca", record.buyer) }}
-</section>
+</section>{% endblock %}
 
 {{ inv.lines_table(record) }}
 
-<section class="summary">
+{% block summary %}<section class="summary">
   <div class="summary-left">
     {{ inv.payment(record) }}
     {{ inv.exemption(record) }}
@@ -30,7 +30,7 @@
   <div class="summary-right">
     {{ inv.rate_summary(record) }}
   </div>
-</section>
+</section>{% endblock %}
 
 {{ inv.total_due(record) }}
 

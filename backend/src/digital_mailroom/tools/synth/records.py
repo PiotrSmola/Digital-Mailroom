@@ -17,9 +17,11 @@ check to fail by listing its `ConsistencyCheck` code in `defects`; the record mu
 really fail it, and every other check still applies.
 """
 
+import itertools
 import random
 import re
 import string
+from collections.abc import Collection
 from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -253,12 +255,38 @@ def with_number(record: InvoiceRecord, number: str) -> InvoiceRecord:
     return InvoiceRecord.model_validate({**record.model_dump(), "number": number})
 
 
-def sibling_numbers(record: Invoice, count: int) -> tuple[str, ...]:
+def with_evaluation_defect(record: InvoiceRecord, seed: int, index: int) -> InvoiceRecord:
+    """Add one of three schema-valid defects to roughly one record in five."""
+    first = seed % 5
+    if index % 5 != first:
+        return record
+    variant = (index // 5 + seed) % 3
+    data = record.model_dump()
+    if variant == 0:
+        data["total_gross"] = record.total_gross + Decimal("1.00")
+        defect = Defect.TOTALS
+    elif variant == 1:
+        nip = record.seller.nip
+        data["seller"]["nip"] = nip[:-1] + str((int(nip[-1]) + 1) % 10)
+        defect = Defect.SELLER_NIP
+    else:
+        rng = random.Random(f"invoice-foreign-buyer:{seed}:{index}")
+        nip = generate_nip(rng)
+        while nip in (record.seller.nip, ORGANIZATION_NIP):
+            nip = generate_nip(rng)
+        data["buyer"]["nip"] = nip
+        defect = Defect.FOREIGN_BUYER_NIP
+    data["defects"] = (defect,)
+    return InvoiceRecord.model_validate(data)
+
+
+def sibling_numbers(record: Invoice, count: int, *, used: Collection[str] = ()) -> tuple[str, ...]:
     """`count` distinct invoice numbers of the record's seller, the record's own first.
 
     The others continue the seller's running number in the same style (`FV/12/11/2026`,
     `FV/13/11/2026`, ...), so each form of one record can carry its own, plausible number.
-    A number in none of the catalogue styles gets a suffix (`X/1-2`, `X/1-3`).
+    A number in none of the catalogue styles gets a suffix (`X/1-2`, `X/1-3`). Skip
+    numbers already reserved in the dataset.
     """
     if count < 1:
         raise ValueError("count must be at least 1")
@@ -266,9 +294,15 @@ def sibling_numbers(record: Invoice, count: int) -> tuple[str, ...]:
         match = _style_pattern(style, record.issue_date).fullmatch(record.number)
         if match is not None:
             seq = int(match.group("seq"))
-            others = [_format_number(style, seq + k, record.issue_date) for k in range(1, count)]
-            return (record.number, *others)
-    return (record.number, *[f"{record.number}-{k + 1}" for k in range(1, count)])
+            following = (
+                _format_number(style, candidate, record.issue_date)
+                for candidate in itertools.count(seq + 1)
+            )
+            break
+    else:
+        following = (f"{record.number}-{suffix}" for suffix in itertools.count(2))
+    candidates = itertools.chain((record.number,), following)
+    return tuple(itertools.islice((number for number in candidates if number not in used), count))
 
 
 def _date_fields(issue_date: date) -> dict[str, str]:

@@ -1,0 +1,28 @@
+.doc-head {
+  border-bottom: 3pt double #414141;
+}
+
+.parties {
+  display: block;
+  margin: 3mm 0 4mm;
+}
+
+.party + .party {
+  margin-top: 2mm;
+}
+
+.party-title {
+  padding: 1mm 2mm;
+  border-bottom: none;
+  background: #ececec;
+}
+
+.party-name {
+  font-size: 9pt;
+}
+
+.lines th,
+.lines td {
+  border-width: 0 0 0.5pt;
+  padding: 0.8mm 1.6mm;
+}
