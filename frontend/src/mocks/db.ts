@@ -15,6 +15,7 @@ import type {
   ReclassifyRequest,
   RejectRequest,
   RetryRequest,
+  ReviewAssignmentRequest,
   User,
   ValidateRequest,
   ValidationResult,
@@ -22,7 +23,7 @@ import type {
 import { computeActions, isProcessing, isStuck, STAGE_OF_PROCESSING_STATUS } from './actions';
 import { fixtureDocuments, MOCK_PASSWORD, MOCK_USERS, type DocumentRecord } from './fixtures';
 import { validateInvoice } from './rules';
-import { canSee } from './scope';
+import { assigneeOptions, canSee, reviewPending } from './scope';
 import { validateInvoiceInput } from './validate';
 
 export { computeActions } from './actions';
@@ -592,6 +593,24 @@ export class MockDb {
     return this.result(document, stage);
   }
 
+  assignReview(user: User, id: string, request: ReviewAssignmentRequest): ActionResult {
+    const document = this.findVisible(user, id);
+    this.checkVersion(document, request.version);
+    if (!reviewPending(document)) {
+      throw new MockApiError(409, 'document_not_reviewable', { status: document.status });
+    }
+    const options = assigneeOptions(user, document);
+    if (!options || (user.role !== 'admin' && !document.reviewAssignment?.assignee && !request.assigneeId)) {
+      throw new MockApiError(403, 'forbidden');
+    }
+    const assignee = options.find((option) => option.id === request.assigneeId) ?? null;
+    if (request.assigneeId && !assignee) throw new MockApiError(422, 'invalid_review_assignee');
+    this.update(document, (doc) => {
+      doc.reviewAssignment = { assignee, dueOn: request.dueOn, overdue: false };
+    });
+    return this.result(document, null);
+  }
+
   reclassify(user: User, id: string, request: ReclassifyRequest): ActionResult {
     const document = this.findVisible(user, id);
     this.checkVersion(document, request.version);
@@ -600,6 +619,9 @@ export class MockDb {
     }
     this.update(document, (doc) => {
       doc.docType = request.docType;
+      if (doc.reviewAssignment && doc.department !== DEPARTMENT_OF_TYPE[request.docType]) {
+        doc.reviewAssignment.assignee = null;
+      }
       doc.department = DEPARTMENT_OF_TYPE[request.docType];
       doc.status = 'CLASSIFIED';
       doc.extracted = null;

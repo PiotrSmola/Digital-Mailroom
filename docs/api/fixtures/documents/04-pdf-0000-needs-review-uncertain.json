@@ -22,6 +22,21 @@
   "receivedAt": "2026-11-16T08:12:05.000Z",
   "updatedAt": "2026-11-16T08:12:05.336Z",
   "referenceDate": "2026-11-16",
+  "reviewAssignment": {
+    "assignee": null,
+    "dueOn": null,
+    "overdue": false,
+    "assigneeOptions": [
+      {
+        "id": "92755754-3e8c-54c8-a4f2-c0db0b0d800f",
+        "displayName": "Anna Nowak"
+      },
+      {
+        "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+        "displayName": "Tomasz Lewandowski"
+      }
+    ]
+  },
   "uploadedBy": null,
   "summary": {
     "reference": "014/09/26",

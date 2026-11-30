@@ -34,6 +34,7 @@ import { InvoiceForm } from './InvoiceForm';
 import { changedFields, invoiceData, invoiceSchema, toFormPath, toFormValues, toInvoiceInput, type FieldChange, type InvoiceFormValues } from './invoiceModel';
 import { InvoiceView } from './InvoiceView';
 import { OtherDocumentData } from './OtherDocumentData';
+import { ReviewAssignment } from './ReviewAssignment';
 import { SectionHeading } from './SectionHeading';
 import { StageHistory } from './StageHistory';
 import { useMediaQuery, WIDE_LAYOUT } from './useMediaQuery';
@@ -88,24 +89,25 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
 
   // The version the form (and the approval) is based on.
   const [snapshot, setSnapshot] = useState(document);
+  const invoiceAtSnapshot = snapshot.final ?? snapshot.extracted;
   const form = useForm<InvoiceFormValues>({
     resolver: zodResolver(invoiceSchema),
-    defaultValues: toFormValues(invoiceData(snapshot.final ?? snapshot.extracted)),
+    defaultValues: toFormValues(invoiceData(invoiceAtSnapshot)),
     mode: 'onTouched',
   });
   const isDirty = form.formState.isDirty;
-  if (document.version !== snapshot.version && !isDirty) {
+  if (document.version > snapshot.version && !isDirty) {
     // No edits to keep: follow the live document (state adjusted while rendering).
     setSnapshot(document);
   }
   useEffect(() => {
-    form.reset(toFormValues(invoiceData(snapshot.final ?? snapshot.extracted)));
-  }, [snapshot, form]);
+    form.reset(toFormValues(invoiceData(invoiceAtSnapshot)));
+  }, [invoiceAtSnapshot, form]);
 
   const actions = document.availableActions;
   const isInvoice = document.docType === 'invoice';
   const editable = isInvoice && actions.includes('approve_with_corrections');
-  const stale = editable && isDirty && document.version !== snapshot.version;
+  const stale = editable && isDirty && document.version > snapshot.version;
   const lostEdits = !editable && isDirty && snapshot.availableActions.includes('approve_with_corrections');
   const liveIndex = indexFindings(document);
   // After an approval with corrections the rules were re-run on `final`: show those.
@@ -323,6 +325,10 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
     <div className="flex flex-col gap-6">
       <DocumentFacts document={document} />
       <DocumentStatusNotice document={document} />
+      <ReviewAssignment key={document.id} document={document} onSaved={(previousVersion, version) => {
+        // The accepted version proves that only our own assignment changed since the draft began.
+        setSnapshot((current) => current.version === previousVersion ? { ...current, version } : current);
+      }} />
 
       {stale ? (
         <Notice tone="warning" role="status" title={t('stale.title')}>
@@ -332,6 +338,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
             icon={RotateCcw}
             className="mt-2 max-lg:min-h-11"
             onClick={() => {
+              form.reset(toFormValues(invoiceData(document.final ?? document.extracted)));
               setSnapshot(document);
             }}
           >

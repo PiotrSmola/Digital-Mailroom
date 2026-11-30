@@ -433,6 +433,10 @@ input DocumentFilter {
   receivedFrom: Date
   "Last received day (inclusive), Europe/Warsaw."
   receivedTo: Date
+  "Pending reviews assigned to the caller."
+  assignedToMe: Boolean
+  "Pending reviews due before today in Europe/Warsaw."
+  reviewOverdue: Boolean
 }
 
 """
@@ -499,6 +503,8 @@ type Document {
   updatedAt: DateTime!
   "The \"today\" of the rules: the received day in Europe/Warsaw."
   referenceDate: Date!
+  "Assignment of a pending review or the saved assignment of an earlier review."
+  reviewAssignment: ReviewAssignment
   "Who uploaded it; null for the seed and for integrations without a user."
   uploadedBy: User
   "Key facts for lists, from `final` if set, else `extracted`; null without data."
@@ -673,6 +679,20 @@ type DocumentFailure {
   at: DateTime!
   "Attempts made in the failing pass (4 after exhausted retries, 1 for a permanent error)."
   attempts: Int!
+}
+
+type ReviewAssignee {
+  id: ID!
+  displayName: String!
+}
+
+type ReviewAssignment {
+  assignee: ReviewAssignee
+  "Inclusive deadline in Europe/Warsaw."
+  dueOn: Date
+  overdue: Boolean!
+  "Users who can take this review, or null when the caller cannot edit it."
+  assigneeOptions: [ReviewAssignee!]
 }
 
 type Review {

@@ -103,6 +103,7 @@ def test_routes_and_status_codes_match_the_contract(openapi: dict[str, Any]) -> 
         "/api/documents/{id}/reject",
         "/api/documents/{id}/retry",
         "/api/documents/{id}/reclassify",
+        "/api/documents/{id}/assignment",
     ):
         assert path in ours, path
         for method, operation in openapi["paths"][path].items():

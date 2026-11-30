@@ -158,6 +158,18 @@ export function InboxPage() {
             update({ status });
           }}
         />
+        <div role="group" aria-label={t('filters.reviewLabel')} className="flex flex-wrap gap-2">
+          <Button aria-pressed={filters.assignedToMe} variant={filters.assignedToMe ? 'primary' : 'secondary'} onClick={() => {
+            update({ assignedToMe: !filters.assignedToMe, status: null });
+          }}>
+            {t('filters.mine')}
+          </Button>
+          <Button aria-pressed={filters.reviewOverdue} variant={filters.reviewOverdue ? 'primary' : 'secondary'} onClick={() => {
+            update({ reviewOverdue: !filters.reviewOverdue, status: null });
+          }}>
+            {t('filters.overdue')}
+          </Button>
+        </div>
         <FilterBar filters={filters} update={update} showDepartment={showDepartment} />
       </div>
 

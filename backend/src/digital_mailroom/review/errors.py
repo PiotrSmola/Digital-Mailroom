@@ -102,6 +102,16 @@ class NoteRequired(ReviewError):
     http_status = 422
 
 
+class AssignmentForbidden(ReviewError):
+    code = "forbidden"
+    http_status = 403
+
+
+class InvalidReviewAssignee(ReviewError):
+    code = "invalid_review_assignee"
+    http_status = 422
+
+
 ALL_REVIEW_ERRORS: tuple[type[ReviewError], ...] = (
     DocumentNotFound,
     PageNotFound,
@@ -116,4 +126,6 @@ ALL_REVIEW_ERRORS: tuple[type[ReviewError], ...] = (
     DocumentDataRequired,
     DocumentDataNotSupported,
     NoteRequired,
+    AssignmentForbidden,
+    InvalidReviewAssignee,
 )

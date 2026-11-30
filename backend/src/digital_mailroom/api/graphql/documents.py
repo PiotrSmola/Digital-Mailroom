@@ -60,6 +60,7 @@ from digital_mailroom.domain.document import DocType
 from digital_mailroom.domain.rules.nip import normalize_nip
 from digital_mailroom.domain.status import DocumentStatus, StageOutcome
 from digital_mailroom.pipeline.contracts import BUSINESS_TIME_ZONE
+from digital_mailroom.review.assignments import review_pending_clause
 
 DEFAULT_PAGE_SIZE: Final = 25
 MAX_PAGE_SIZE: Final = 100
@@ -81,6 +82,8 @@ class DocumentFilterInput:
     search: str | None = strawberry.UNSET
     received_from: Date | None = strawberry.UNSET
     received_to: Date | None = strawberry.UNSET
+    assigned_to_me: bool | None = strawberry.UNSET
+    review_overdue: bool | None = strawberry.UNSET
 
 
 @strawberry.input(name="PageInput")
@@ -99,6 +102,8 @@ class Filter:
     search: str | None = None
     received_from: date | None = None
     received_to: date | None = None
+    assigned_to_me: bool = False
+    review_overdue: bool = False
 
     @classmethod
     def from_input(cls, value: DocumentFilterInput | None) -> "Filter":
@@ -119,6 +124,8 @@ class Filter:
             search=search or None,
             received_from=value.received_from or None,
             received_to=value.received_to or None,
+            assigned_to_me=bool(value.assigned_to_me),
+            review_overdue=bool(value.review_overdue),
         )
 
     def fingerprint_data(self) -> dict[str, Any]:
@@ -129,6 +136,8 @@ class Filter:
             "search": self.search,
             "receivedFrom": self.received_from.isoformat() if self.received_from else None,
             "receivedTo": self.received_to.isoformat() if self.received_to else None,
+            **({"assignedToMe": True} if self.assigned_to_me else {}),
+            **({"reviewOverdue": True} if self.review_overdue else {}),
         }
 
 
@@ -192,7 +201,9 @@ def _seller_name() -> ColumnElement[str]:
     return name
 
 
-def filter_conditions(filter_: Filter, *, with_status: bool) -> list[ColumnElement[bool]]:
+def filter_conditions(
+    filter_: Filter, user: CurrentUser, *, with_status: bool, today: date
+) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if with_status and filter_.status:
         conditions.append(Document.status.in_(filter_.status))
@@ -212,6 +223,12 @@ def filter_conditions(filter_: Filter, *, with_status: bool) -> list[ColumnEleme
             matches.append(invoice_seller_nip() == nip)
         conditions.append(or_(*matches))
     conditions.extend(received_between(filter_.received_from, filter_.received_to))
+    if filter_.assigned_to_me or filter_.review_overdue:
+        conditions.append(review_pending_clause())
+    if filter_.assigned_to_me:
+        conditions.append(Document.review_assignee_id == user.id)
+    if filter_.review_overdue:
+        conditions.append(Document.review_due_on < today)
     return conditions
 
 
@@ -385,6 +402,8 @@ def documents_connection(
     filter_input: DocumentFilterInput | None,
     page_input: PageInput | None,
     order: enums.DocumentOrder,
+    *,
+    today: date,
 ) -> DocumentConnection:
     filter_ = Filter.from_input(filter_input)
     page = Page.from_input(page_input)
@@ -392,8 +411,8 @@ def documents_connection(
     return DocumentConnection(
         db=db,
         user=user,
-        conditions=filter_conditions(filter_, with_status=True),
-        count_conditions=filter_conditions(filter_, with_status=False),
+        conditions=filter_conditions(filter_, user, with_status=True, today=today),
+        count_conditions=filter_conditions(filter_, user, with_status=False, today=today),
         order=sort,
         page=page,
         fingerprint=query_fingerprint("documents", filter_, sort.name),

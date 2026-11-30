@@ -168,6 +168,8 @@ class Document(Base):
         # A reviewer's inbox: their department, filtered by status, newest first.
         Index("ix_documents_department_status_created_at", "department", "status", "created_at"),
         Index("ix_documents_created_at", "created_at"),
+        Index("ix_documents_review_assignee_id", "review_assignee_id"),
+        Index("ix_documents_review_due_on", "review_due_on"),
         # A reviewer's own uploads that have no department yet (`api/scope.py`).
         Index(
             "ix_documents_uploaded_by_no_department",
@@ -230,6 +232,10 @@ class Document(Base):
     # set by the text stage; NULL until then and for XML and e-mails.
     page_count: Mapped[int | None] = mapped_column(Integer)
 
+    review_assignee_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_documents_review_assignee_id_users", ondelete="SET NULL")
+    )
+    review_due_on: Mapped[date | None] = mapped_column(Date)
     reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )

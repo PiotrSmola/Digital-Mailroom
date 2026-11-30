@@ -20,7 +20,7 @@ person acted on (`document_version_conflict`), then the status, then the type an
 import dataclasses
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
 from sqlalchemy import delete, select, update
@@ -31,6 +31,7 @@ from digital_mailroom.api.scope import can_see, scope_documents
 from digital_mailroom.db.models import (
     Department,
     Document,
+    User,
     ValidationResult,
     invoice_number,
     invoice_seller_nip,
@@ -39,16 +40,23 @@ from digital_mailroom.domain.document import DocType, FindingTarget
 from digital_mailroom.domain.status import DocumentStatus, Stage, can_transition
 from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.export.schedule import enqueue_export_after_approval
-from digital_mailroom.export.webhook import INVALID_PAYLOAD_MESSAGE, WEBHOOK_REJECTED
 from digital_mailroom.messaging.events import status_changed
 from digital_mailroom.messaging.outbox import enqueue_event
 from digital_mailroom.pipeline import actions as pipeline_actions
 from digital_mailroom.pipeline.actions import PROCESSING_STATUSES
 from digital_mailroom.pipeline.contracts import Finding
 from digital_mailroom.pipeline.stages.classify import DEPARTMENTS
+from digital_mailroom.review.assignments import (
+    can_correct_export,
+    can_edit_assignment,
+    eligible_assignees,
+    review_pending,
+    visible_assignee,
+)
 from digital_mailroom.review.codes import DocumentAction, RejectionReason
 from digital_mailroom.review.data import parse_invoice_input
 from digital_mailroom.review.errors import (
+    AssignmentForbidden,
     DocumentDataNotSupported,
     DocumentDataRequired,
     DocumentNotFound,
@@ -59,6 +67,7 @@ from digital_mailroom.review.errors import (
     DocumentNotStuck,
     DocumentTypeRequired,
     DocumentVersionConflict,
+    InvalidReviewAssignee,
     NoteRequired,
 )
 from digital_mailroom.review.findings import ResultView, final_findings, result_view
@@ -93,20 +102,6 @@ def is_stuck(document: Document, *, now: datetime | None = None) -> bool:
     return document.status in PROCESSING_STATUSES and document.updated_at < moment - STUCK_AFTER
 
 
-def _can_correct_export(document: Document) -> bool:
-    # The runner also retains this HTTP 422 message on documents from older releases.
-    message = document.last_error or ""
-    return (
-        document.status is DocumentStatus.FAILED
-        and document.doc_type is DocType.INVOICE
-        and document.failed_stage is Stage.EXPORT
-        and document.last_error_code == WEBHOOK_REJECTED
-        and (
-            message == INVALID_PAYLOAD_MESSAGE or message.startswith(INVALID_PAYLOAD_MESSAGE + " ")
-        )
-    )
-
-
 def available_actions(
     document: Document, user: CurrentUser, *, now: datetime | None = None
 ) -> list[DocumentAction]:
@@ -129,7 +124,7 @@ def available_actions(
             actions.add(DocumentAction.APPROVE)
     elif status is DocumentStatus.FAILED:
         actions |= {DocumentAction.RETRY, DocumentAction.REJECT}
-        if _can_correct_export(document):
+        if can_correct_export(document):
             actions.add(DocumentAction.APPROVE_WITH_CORRECTIONS)
     elif user.is_admin and is_stuck(document, now=now):
         actions.add(DocumentAction.RETRY)
@@ -175,7 +170,7 @@ def _check_version(document: Document, expected: int | None) -> None:
 
 def _check_reviewable(document: Document, *, correcting: bool = False) -> DocType:
     """The known document type when review or export correction is allowed."""
-    if correcting and _can_correct_export(document):
+    if correcting and can_correct_export(document):
         return DocType.INVOICE
     if document.status is not DocumentStatus.NEEDS_REVIEW:
         raise DocumentNotReviewable(document.status)
@@ -226,6 +221,47 @@ def _corrected_invoice(doc_type: DocType, data: Mapping[str, Any]) -> Invoice:
 
 
 # -------------------------------------------------------------------------- actions
+
+
+async def assign_review(
+    session: AsyncSession,
+    user: CurrentUser,
+    document_id: uuid.UUID | str,
+    *,
+    expected_version: int,
+    assignee_id: uuid.UUID | None,
+    due_on: date | None,
+) -> ActionOutcome:
+    """Change the pending review assignment under the same lock as review decisions."""
+    document = await load_document(session, user, document_id, lock=True)
+    _check_version(document, expected_version)
+    if not review_pending(document):
+        raise DocumentNotReviewable(document.status)
+    stored_owner = (
+        await session.get(User, document.review_assignee_id)
+        if document.review_assignee_id is not None
+        else None
+    )
+    owner = visible_assignee(document, stored_owner)
+    owner_id = owner.id if owner is not None else None
+    if not can_edit_assignment(document, user, owner_id) or (
+        not user.is_admin and owner_id is None and assignee_id is None
+    ):
+        raise AssignmentForbidden()
+    if not user.is_admin and assignee_id not in (None, user.id):
+        raise InvalidReviewAssignee()
+    if assignee_id is not None and assignee_id != owner_id:
+        assignee = await session.scalar(
+            eligible_assignees(document, user)
+            .where(User.id == assignee_id)
+            .with_for_update(read=True)
+        )
+        if assignee is None:
+            raise InvalidReviewAssignee()
+    row = await _guarded_update(
+        session, document, review_assignee_id=assignee_id, review_due_on=due_on
+    )
+    return await _announce(session, document, document.status, row)
 
 
 async def validate(

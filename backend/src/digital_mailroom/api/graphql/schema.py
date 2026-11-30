@@ -76,6 +76,7 @@ class Query:
             filter or None,
             page or None,
             order or enums.DocumentOrder.received_at_desc,
+            today=info.context.review_day,
         )
 
     @strawberry.field

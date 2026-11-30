@@ -22,6 +22,7 @@ from strawberry.fastapi import BaseContext
 from digital_mailroom.api.auth import CurrentUser
 from digital_mailroom.config import Settings
 from digital_mailroom.db.models import StageRun, User, ValidationResult
+from digital_mailroom.review.assignments import review_today
 
 
 class Database:
@@ -94,6 +95,7 @@ class GraphQLContext(BaseContext):
         super().__init__()
         self.user = user
         self.settings = settings
+        self.review_day = review_today()
         self.db = Database(session)
         self.loaders = Loaders(self.db)
         # One "now" per request, so every document of a response is judged alike

@@ -7,10 +7,12 @@ GraphQL); this module parses the bodies, commits, and turns a refused action
 runs centrally (`api/origin.py`).
 """
 
+from datetime import date
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Body, status
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from digital_mailroom.api.deps import CurrentUserDep, SessionDep
 from digital_mailroom.api.errors import ApiError, field_errors
@@ -68,6 +70,23 @@ KnownDocType = Literal[DocType.INVOICE, DocType.TRAINEE_REQUEST, DocType.CUSTOME
 class ReclassifyRequest(CamelModel):
     version: ExpectedVersion = None
     doc_type: KnownDocType
+
+
+class ReviewAssignmentRequest(CamelModel):
+    version: Annotated[int, Field(ge=1, strict=True)]
+    assignee_id: UUID | None
+    due_on: date | None
+
+    @field_validator("due_on", mode="before")
+    @classmethod
+    def calendar_day(cls, value: object) -> date | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            day = date.fromisoformat(value)
+            if day.isoformat() == value:
+                return day
+        raise ValueError("a date in YYYY-MM-DD format is required")
 
 
 class ActionResult(CamelModel):
@@ -159,6 +178,42 @@ _DOCUMENT_ERRORS: dict[int | str, dict[str, Any]] = {
 
 
 # ------------------------------------------------------------------------ endpoints
+
+
+@router.post(
+    "/{id}/assignment",
+    response_model=ActionResult,
+    summary="Assign a pending review and set its due date",
+    responses={
+        **_DOCUMENT_ERRORS,
+        status.HTTP_403_FORBIDDEN: {"description": "`forbidden` or `origin_not_allowed`."},
+        status.HTTP_409_CONFLICT: {
+            "description": "`document_not_reviewable` or `document_version_conflict`."
+        },
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": "`invalid_request` or `invalid_review_assignee`."
+        },
+    },
+)
+async def assign_document_review(
+    document_id: DocumentIdParam,
+    user: CurrentUserDep,
+    session: SessionDep,
+    body: ReviewAssignmentRequest,
+) -> ActionResult:
+    try:
+        outcome = await actions.assign_review(
+            session,
+            user,
+            document_id,
+            expected_version=body.version,
+            assignee_id=body.assignee_id,
+            due_on=body.due_on,
+        )
+    except ReviewError as error:
+        raise _api_error(error) from None
+    await session.commit()
+    return _result(outcome)
 
 
 @router.post(

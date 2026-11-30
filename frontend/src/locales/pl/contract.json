@@ -350,6 +350,7 @@
       "document_data_required": "Brak danych do zatwierdzenia. Wpisz je ręcznie.",
       "document_data_not_supported": "Dla tego typu dokumentu nie można jeszcze zapisywać danych.",
       "note_required": "Przy powodzie „Inny powód” wpisz uzasadnienie.",
+      "invalid_review_assignee": "Ta osoba nie może prowadzić tej sprawy. Wybierz inną osobę.",
       "invalid_cursor": "Lista zmieniła się w międzyczasie. Wróć do pierwszej strony.",
       "invalid_date_range": "Nieprawidłowy zakres dat: początek nie może być po końcu, a zakres nie może przekraczać 366 dni.",
       "network_error": "Brak połączenia z serwerem. Sprawdź sieć i spróbuj ponownie.",

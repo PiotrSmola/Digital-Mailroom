@@ -8,6 +8,7 @@ import type {
   ReclassifyRequest,
   RejectRequest,
   RetryRequest,
+  ReviewAssignmentRequest,
   ValidateRequest,
   ValidationResult,
 } from './types';
@@ -25,6 +26,10 @@ export function uploadDocument(file: File, signal?: AbortSignal): Promise<Docume
 
 export function approveDocument(id: string, request: ApproveRequest): Promise<ActionResult> {
   return restRequest<ActionResult>('POST', documentPath(id, 'approve'), { json: request });
+}
+
+export function assignDocumentReview(id: string, request: ReviewAssignmentRequest): Promise<ActionResult> {
+  return restRequest<ActionResult>('POST', documentPath(id, 'assignment'), { json: request });
 }
 
 /**

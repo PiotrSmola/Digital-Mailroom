@@ -44,6 +44,8 @@ export interface InboxFilters {
   from: string;
   to: string;
   order: DocumentOrder;
+  assignedToMe: boolean;
+  reviewOverdue: boolean;
 }
 
 export const EMPTY_FILTERS: InboxFilters = {
@@ -54,6 +56,8 @@ export const EMPTY_FILTERS: InboxFilters = {
   from: '',
   to: '',
   order: DEFAULT_ORDER,
+  assignedToMe: false,
+  reviewOverdue: false,
 };
 
 /** URL parameter of each filter. */
@@ -65,6 +69,8 @@ export const PARAM = {
   from: 'from',
   to: 'to',
   order: 'sort',
+  assignedToMe: 'mine',
+  reviewOverdue: 'overdue',
 } as const satisfies Record<keyof InboxFilters, string>;
 
 function oneOf<T extends string>(values: readonly T[], value: string | null): T | null {
@@ -87,6 +93,8 @@ export function parseFilters(params: URLSearchParams): InboxFilters {
     from: validDate(params.get(PARAM.from)),
     to: validDate(params.get(PARAM.to)),
     order: oneOf(DOCUMENT_ORDERS, params.get(PARAM.order)) ?? DEFAULT_ORDER,
+    assignedToMe: params.get(PARAM.assignedToMe) === '1',
+    reviewOverdue: params.get(PARAM.reviewOverdue) === '1',
   };
 }
 
@@ -104,6 +112,8 @@ export function writeFilters(params: URLSearchParams, filters: InboxFilters): UR
     from: filters.from || null,
     to: filters.to || null,
     order: filters.order === DEFAULT_ORDER ? null : filters.order,
+    assignedToMe: filters.assignedToMe ? '1' : null,
+    reviewOverdue: filters.reviewOverdue ? '1' : null,
   };
   for (const [key, value] of Object.entries(values) as [keyof InboxFilters, string | null][]) {
     if (value === null) next.delete(PARAM[key]);
@@ -119,7 +129,7 @@ export function dateRangeInvalid(filters: Pick<InboxFilters, 'from' | 'to'>): bo
 
 /** Whether anything but the order narrows the list (for "clear filters"). */
 export function hasActiveFilters(filters: InboxFilters): boolean {
-  return [filters.status, filters.docType, filters.department, filters.search.trim(), filters.from, filters.to].some(Boolean);
+  return [filters.status, filters.docType, filters.department, filters.search.trim(), filters.from, filters.to, filters.assignedToMe, filters.reviewOverdue].some(Boolean);
 }
 
 /** `DocumentFilter` for GraphQL; a backwards date range is not sent. */
@@ -128,6 +138,8 @@ export function toDocumentFilter(filters: InboxFilters): DocumentFilter {
   if (filters.status) filter.status = [...STATUS_GROUPS[filters.status]];
   if (filters.docType) filter.docType = [filters.docType];
   if (filters.department) filter.department = [filters.department];
+  if (filters.assignedToMe) filter.assignedToMe = true;
+  if (filters.reviewOverdue) filter.reviewOverdue = true;
   const search = filters.search.trim();
   if (search) filter.search = search;
   if (!dateRangeInvalid(filters)) {

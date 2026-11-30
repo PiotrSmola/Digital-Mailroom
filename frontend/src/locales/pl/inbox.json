@@ -28,6 +28,9 @@
     "starting": "Wysyłanie…"
   },
   "filters": {
+    "reviewLabel": "Kolejka weryfikacji",
+    "mine": "Moje sprawy",
+    "overdue": "Po terminie",
     "statusLabel": "Status dokumentów",
     "tabs": {
       "all": "Wszystkie",
@@ -57,6 +60,9 @@
     "moreActive_other": "Filtry ({{count}})"
   },
   "list": {
+    "assignee": "Prowadzi {{name}}",
+    "dueOn": "Termin {{date}}",
+    "overdue": "Po terminie",
     "label": "Lista dokumentów",
     "loading": "Wczytywanie dokumentów…",
     "loadFailed": "Nie udało się wczytać dokumentów",

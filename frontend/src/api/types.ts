@@ -36,6 +36,7 @@ export const ERROR_CODES = [
   'document_data_required',
   'document_data_not_supported',
   'note_required',
+  'invalid_review_assignee',
   'invalid_cursor',
   'invalid_date_range',
 ] as const;
@@ -107,6 +108,12 @@ export interface ActionResult {
   department: Department | null;
   /** The stage queued by retry or reclassify; null for approve and reject. */
   resumedStage: Stage | null;
+}
+
+export interface ReviewAssignmentRequest {
+  version: number;
+  assigneeId: string | null;
+  dueOn: string | null;
 }
 
 export const VAT_RATES = ['23', '8', '5', '0 KR', 'zw'] as const;

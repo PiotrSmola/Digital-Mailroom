@@ -22,6 +22,7 @@
   "receivedAt": "2026-11-23T10:02:18.000Z",
   "updatedAt": "2026-11-23T10:02:22.530Z",
   "referenceDate": "2026-11-23",
+  "reviewAssignment": null,
   "uploadedBy": {
     "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
     "email": "admin@wektra.example",

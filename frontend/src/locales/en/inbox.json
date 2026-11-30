@@ -28,6 +28,9 @@
     "starting": "Uploading…"
   },
   "filters": {
+    "reviewLabel": "Review queue",
+    "mine": "My reviews",
+    "overdue": "Overdue",
     "statusLabel": "Document status",
     "tabs": {
       "all": "All",
@@ -57,6 +60,9 @@
     "moreActive_other": "Filters ({{count}})"
   },
   "list": {
+    "assignee": "Assigned to {{name}}",
+    "dueOn": "Due {{date}}",
+    "overdue": "Overdue",
     "label": "Documents",
     "loading": "Loading documents…",
     "loadFailed": "The documents could not be loaded",

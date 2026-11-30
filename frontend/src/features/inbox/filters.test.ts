@@ -21,6 +21,8 @@ describe('inbox filters', () => {
       from: '2026-11-01',
       to: '2026-11-23',
       order: 'received_at_asc',
+      assignedToMe: false,
+      reviewOverdue: false,
     });
     expect(parseFilters(new URLSearchParams('status=FAILED&type=letter&department=it&from=2026-02-30&to=yesterday&sort=random'))).toEqual(
       EMPTY_FILTERS,
@@ -34,6 +36,13 @@ describe('inbox filters', () => {
     expect(writeFilters(new URLSearchParams(), { ...EMPTY_FILTERS, order: 'updated_at_desc', from: '2026-11-01' }).toString()).toBe(
       'from=2026-11-01&sort=updated_at_desc',
     );
+  });
+
+  it('round-trips the two review queue filters together', () => {
+    const filters = parseFilters(new URLSearchParams('mine=1&overdue=1'));
+    expect(hasActiveFilters(filters)).toBe(true);
+    expect(toDocumentFilter(filters)).toEqual({ assignedToMe: true, reviewOverdue: true });
+    expect(writeFilters(new URLSearchParams(), filters).toString()).toBe('mine=1&overdue=1');
   });
 
   it('builds the GraphQL filter: status groups, trimmed search, a backwards range left out', () => {

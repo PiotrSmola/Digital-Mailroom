@@ -1,4 +1,18 @@
 {
+  "assignment": {
+    "title": "Przypisanie sprawy",
+    "assignee": "Osoba prowadząca",
+    "dueOn": "Termin weryfikacji",
+    "unassigned": "Nieprzypisana",
+    "noDueDate": "Brak terminu",
+    "overdue": "Po terminie",
+    "edit": "Zmień przypisanie lub termin",
+    "take": "Przejmij sprawę",
+    "save": "Zapisz przypisanie",
+    "cancel": "Anuluj",
+    "saved": "Zapisano przypisanie i termin",
+    "changed": "Przypisanie zmieniło się w trakcie edycji."
+  },
   "record": {
     "fullName": "Imię i nazwisko",
     "traineeNumber": "Numer kursanta",

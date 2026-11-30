@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -63,6 +63,53 @@ afterEach(() => {
 });
 
 describe('DocumentPage', () => {
+  it('lets a reviewer take a review and find it in their overdue queue', async () => {
+    const { user, router } = renderApp(`/documents/${IDS.ruleFailedPdf}`, { user: ACCOUNTING_REVIEWER });
+    await findPageHeading('invoice-pdf-0002.pdf');
+    const assignment = screen.getByRole('region', { name: 'Przypisanie sprawy' });
+    await user.click(within(assignment).getByRole('button', { name: 'Przejmij sprawę' }));
+    await waitFor(() => {
+      expect(within(assignment).getByRole('combobox', { name: 'Osoba prowadząca' })).toHaveFocus();
+    });
+    fireEvent.change(within(assignment).getByLabelText('Termin weryfikacji'), { target: { value: '2020-01-02' } });
+    await user.click(within(assignment).getByRole('button', { name: 'Zapisz przypisanie' }));
+    expect(await within(assignment).findByText('Po terminie')).toBeInTheDocument();
+    expect(within(assignment).getByText(ACCOUNTING_REVIEWER.displayName)).toBeInTheDocument();
+
+    await act(async () => { await router.navigate('/'); });
+    await findPageHeading('Skrzynka');
+    const queue = screen.getByRole('group', { name: 'Kolejka weryfikacji' });
+    await user.click(within(queue).getByRole('button', { name: 'Moje sprawy' }));
+    await user.click(within(queue).getByRole('button', { name: 'Po terminie' }));
+    expect(await screen.findByRole('link', { name: 'invoice-pdf-0002.pdf' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: 'invoice-pdf-0000.pdf' })).not.toBeInTheDocument();
+    });
+    expect(new URLSearchParams(router.state.location.search).get('mine')).toBe('1');
+    expect(new URLSearchParams(router.state.location.search).get('overdue')).toBe('1');
+  });
+
+  it('keeps unsaved invoice corrections when saving the assignment', async () => {
+    useWideLayout();
+    const { user } = renderApp(`/documents/${IDS.ruleFailedPdf}`);
+    await findPageHeading('invoice-pdf-0002.pdf');
+    const gross = screen.getByLabelText('Razem brutto');
+    await user.clear(gross);
+    await user.type(gross, '3221.25');
+    const assignment = screen.getByRole('region', { name: 'Przypisanie sprawy' });
+    await user.click(within(assignment).getByRole('button', { name: 'Zmień przypisanie lub termin' }));
+    await user.selectOptions(within(assignment).getByRole('combobox'), ACCOUNTING_REVIEWER.id);
+    await user.click(within(assignment).getByRole('button', { name: 'Zapisz przypisanie' }));
+    expect(await within(assignment).findByText(ACCOUNTING_REVIEWER.displayName)).toBeInTheDocument();
+    expect(gross).toHaveValue('3221.25');
+    await user.click(screen.getByRole('button', { name: 'Popraw i zatwierdź' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź z poprawkami' }));
+    await waitFor(() => {
+      expect(mockDb.find(IDS.ruleFailedPdf)).toMatchObject({ status: 'APPROVED', final: { totalGross: '3221.25' } });
+    });
+  });
+
   it('shows the facts, the rule failure at its field and the field states (wide layout)', async () => {
     useWideLayout();
     renderApp(`/documents/${IDS.ruleFailedPdf}`);

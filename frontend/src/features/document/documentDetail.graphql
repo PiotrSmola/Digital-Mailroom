@@ -23,6 +23,18 @@ query DocumentDetail($id: ID!) {
     receivedAt
     updatedAt
     referenceDate
+    reviewAssignment {
+      assignee {
+        id
+        displayName
+      }
+      dueOn
+      overdue
+      assigneeOptions {
+        id
+        displayName
+      }
+    }
     uploadedBy {
       id
       displayName

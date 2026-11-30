@@ -47,7 +47,7 @@ function matchesSearch(document: DocumentRecord, search: string): boolean {
   );
 }
 
-function applyFilter(documents: DocumentRecord[], filter: DocumentFilter | null | undefined, withStatus: boolean) {
+function applyFilter(documents: DocumentRecord[], filter: DocumentFilter | null | undefined, withStatus: boolean, user: User) {
   if (!filter) return documents;
   const search = filter.search?.trim() ?? '';
   if (search.length > MAX_SEARCH_LENGTH) {
@@ -61,6 +61,8 @@ function applyFilter(documents: DocumentRecord[], filter: DocumentFilter | null 
     }
     if (filter.receivedFrom && document.referenceDate < filter.receivedFrom) return false;
     if (filter.receivedTo && document.referenceDate > filter.receivedTo) return false;
+    if (filter.assignedToMe && (!document.reviewAssignment?.assigneeOptions || document.reviewAssignment.assignee?.id !== user.id)) return false;
+    if (filter.reviewOverdue && !document.reviewAssignment?.overdue) return false;
     if (search && !matchesSearch(document, search)) return false;
     return true;
   });
@@ -192,8 +194,8 @@ function rootValue(db: MockDb) {
     ) => {
       const order = args.order ?? 'received_at_desc';
       const all = visible(user);
-      const filtered = applyFilter(all, args.filter, true);
-      const countsFrom = applyFilter(all, args.filter, false);
+      const filtered = applyFilter(all, args.filter, true, user);
+      const countsFrom = applyFilter(all, args.filter, false, user);
       const query = JSON.stringify({ filter: args.filter ?? null, order });
       return connection([...filtered].sort(compareBy(order)), countsFrom, args.page, query);
     },

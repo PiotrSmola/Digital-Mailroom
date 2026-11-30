@@ -8,6 +8,13 @@ fragment InboxDocumentRow on Document {
   docType
   department
   receivedAt
+  reviewAssignment {
+    assignee {
+      displayName
+    }
+    dueOn
+    overdue
+  }
   file {
     filename
     contentType

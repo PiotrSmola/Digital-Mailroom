@@ -280,6 +280,9 @@ async def reclassify_document(
                 status=DocumentStatus.CLASSIFIED,
                 doc_type=doc_type,
                 department=department,
+                review_assignee_id=(
+                    Document.review_assignee_id if current.department == department else None
+                ),
                 extracted=None,
                 final=None,
                 version=Document.version + 1,

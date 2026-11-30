@@ -117,6 +117,19 @@ data is the normal case until stage 6. `retry` on a processing status that is no
 (or by a reviewer) is `409 document_not_stuck`; on any other status that is not FAILED
 `409 document_not_retryable`.
 
+## Review assignments
+
+`POST /api/documents/{id}/assignment` saves the assignee and optional deadline for documents
+awaiting review, including invoices whose export the receiver refused with HTTP 422.
+An administrator can assign any user with access to the document. A reviewer can take an
+unassigned review and manage their own. The assignment uses the document version and is
+broadcast with its next `document.status_changed` event. Moving a document to another
+department clears the assignee and retains the deadline.
+
+The inbox can filter for reviews assigned to the caller (`assignedToMe`), overdue reviews
+(`reviewOverdue`), or both. A review becomes overdue on the day after its deadline in
+Europe/Warsaw. Finished documents remain visible in the general inbox.
+
 ## Naming and data conventions
 
 - **camelCase at the API boundary**: GraphQL fields, REST JSON bodies, WebSocket
@@ -258,7 +271,7 @@ a session gets HTTP 401 `{"code": "not_authenticated"}` before GraphQL runs.
 | `not_authenticated` | 401 | everywhere except login, token, logout, health | no or invalid session/token |
 | `invalid_credentials` | 401 | login, token | wrong e-mail or password (never says which) |
 | `too_many_requests` | 429 | login, token | too many failed attempts; `retryAfter` (seconds; also the `Retry-After` header) |
-| `forbidden` | 403 | exports | role may not do this |
+| `forbidden` | 403 | exports, assignment | action outside the caller's role or assignment |
 | `origin_not_allowed` | 403 | every POST | cross-site request |
 | `not_found` | 404 | unknown route | |
 | `method_not_allowed` | 405 | known route, wrong method | |
@@ -283,6 +296,7 @@ a session gets HTTP 401 `{"code": "not_authenticated"}` before GraphQL runs.
 | `document_data_required` | 422 | approve | an invoice without `data` and with nothing extracted (other types are approved without data) |
 | `document_data_not_supported` | 422 | approve, validate | `data` for a type without a schema in v1 |
 | `note_required` | 422 | reject | reason `other` without a note |
+| `invalid_review_assignee` | 422 | assignment | the selected user is unavailable for this review |
 | `invalid_cursor` | GraphQL | `page.after` | cursor not from this query |
 | `invalid_date_range` | 422 / GraphQL | exports, `stats` | `from` after `to`, or over 366 days |
 

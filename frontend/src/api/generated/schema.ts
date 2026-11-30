@@ -149,6 +149,8 @@ export type Document = {
   referenceDate: Scalars['Date']['output'];
   /** Set once a person approved or rejected the document. */
   review?: Maybe<Review>;
+  /** Assignment of a pending review or the saved assignment of an earlier review. */
+  reviewAssignment?: Maybe<ReviewAssignment>;
   /** Every stage run, oldest first. */
   stageRuns: Array<StageRun>;
   status: DocumentStatus;
@@ -236,6 +238,8 @@ export type DocumentFile = {
  * blank `search` are ignored.
  */
 export type DocumentFilter = {
+  /** Pending reviews assigned to the caller. */
+  assignedToMe?: InputMaybe<Scalars['Boolean']['input']>;
   /** A department outside a reviewer's scope simply matches nothing. */
   department?: InputMaybe<Array<Department>>;
   docType?: InputMaybe<Array<DocType>>;
@@ -243,6 +247,8 @@ export type DocumentFilter = {
   receivedFrom?: InputMaybe<Scalars['Date']['input']>;
   /** Last received day (inclusive), Europe/Warsaw. */
   receivedTo?: InputMaybe<Scalars['Date']['input']>;
+  /** Pending reviews due before today in Europe/Warsaw. */
+  reviewOverdue?: InputMaybe<Scalars['Boolean']['input']>;
   /**
    * Case-insensitive substring of the file name, the invoice number or the seller's name;
    * a 10-digit NIP (dashes, spaces and a `PL` prefix ignored) matches the seller's NIP.
@@ -643,6 +649,22 @@ export type Review = {
   reviewedAt: Scalars['DateTime']['output'];
   /** Null if the user was deleted. */
   reviewer?: Maybe<User>;
+};
+
+export type ReviewAssignee = {
+  __typename?: 'ReviewAssignee';
+  displayName: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+};
+
+export type ReviewAssignment = {
+  __typename?: 'ReviewAssignment';
+  assignee?: Maybe<ReviewAssignee>;
+  /** Users who can take this review, or null when the caller cannot edit it. */
+  assigneeOptions?: Maybe<Array<ReviewAssignee>>;
+  /** Inclusive deadline in Europe/Warsaw. */
+  dueOn?: Maybe<Scalars['Date']['output']>;
+  overdue: Scalars['Boolean']['output'];
 };
 
 /** What a person decided (`Review.decision`). */

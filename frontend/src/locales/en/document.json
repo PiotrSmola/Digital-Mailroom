@@ -1,4 +1,18 @@
 {
+  "assignment": {
+    "title": "Review assignment",
+    "assignee": "Assignee",
+    "dueOn": "Review due date",
+    "unassigned": "Unassigned",
+    "noDueDate": "No due date",
+    "overdue": "Overdue",
+    "edit": "Change assignment or due date",
+    "take": "Take this review",
+    "save": "Save assignment",
+    "cancel": "Cancel",
+    "saved": "Assignment and due date saved",
+    "changed": "The assignment changed while you were editing it."
+  },
   "record": {
     "fullName": "Full name",
     "traineeNumber": "Trainee number",

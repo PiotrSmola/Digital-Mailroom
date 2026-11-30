@@ -72,6 +72,7 @@ class ErrorCode(StrEnum):
     DOCUMENT_DATA_REQUIRED = "document_data_required"
     DOCUMENT_DATA_NOT_SUPPORTED = "document_data_not_supported"
     NOTE_REQUIRED = "note_required"
+    INVALID_REVIEW_ASSIGNEE = "invalid_review_assignee"
     # lists, stats and exports
     INVALID_CURSOR = "invalid_cursor"
     INVALID_DATE_RANGE = "invalid_date_range"

@@ -350,6 +350,7 @@
       "document_data_required": "There is no data to approve. Type it in by hand.",
       "document_data_not_supported": "Data cannot be saved for this document type yet.",
       "note_required": "With “Other reason”, add an explanation.",
+      "invalid_review_assignee": "This user cannot take the review. Choose another user.",
       "invalid_cursor": "The list changed in the meantime. Go back to the first page.",
       "invalid_date_range": "Invalid date range: the start cannot be after the end, and the range cannot exceed 366 days.",
       "network_error": "No connection to the server. Check the network and try again.",

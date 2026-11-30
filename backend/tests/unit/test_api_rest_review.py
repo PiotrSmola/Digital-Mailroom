@@ -231,7 +231,7 @@ def test_field_state_view_reads_grounding_evidence_from_params() -> None:
 def test_review_error_codes_are_api_error_codes() -> None:
     codes = {error.code for error in ALL_REVIEW_ERRORS}
     assert codes <= {code.value for code in ErrorCode}
-    assert all(error.http_status in {404, 409, 422} for error in ALL_REVIEW_ERRORS)
+    assert all(error.http_status in {403, 404, 409, 422} for error in ALL_REVIEW_ERRORS)
 
 
 # ----------------------------------------------------------------- file types

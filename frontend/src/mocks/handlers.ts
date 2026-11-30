@@ -10,6 +10,7 @@ import type {
   ReclassifyRequest,
   RejectRequest,
   RetryRequest,
+  ReviewAssignmentRequest,
   User,
   ValidateRequest,
   WsHello,
@@ -148,6 +149,14 @@ export function createHandlers(db: MockDb): AnyHandler[] {
           sha256: await sha256Hex(await file.arrayBuffer()),
         });
         return HttpResponse.json({ id: document.id, status: document.status }, { status: 202 });
+      }),
+    ),
+    http.post(
+      '*/api/documents/:id/assignment',
+      handle(async ({ request, params }) => {
+        const user = db.requireUser();
+        const payload = await body<ReviewAssignmentRequest>(request, 'ReviewAssignmentRequest', true);
+        return HttpResponse.json(db.assignReview(user, idOf(params), payload));
       }),
     ),
     http.post(

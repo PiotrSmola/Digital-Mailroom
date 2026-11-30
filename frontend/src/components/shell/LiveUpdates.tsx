@@ -3,7 +3,9 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { createLiveInvalidator } from '../../api/liveUpdates';
+import { queryKeys } from '../../api/queryKeys';
 import { notifySessionExpired } from '../../api/session';
+import { warsawDay } from '../../lib/format';
 import { LiveSocket, liveSocketUrl, type LiveSocketState } from '../../lib/ws';
 import { Notice } from '../ui/Notice';
 
@@ -45,8 +47,17 @@ export function LiveUpdates() {
         console.warn(message, detail);
       },
     });
+    let reviewDay = warsawDay(new Date().toISOString());
+    const dateCheck = window.setInterval(() => {
+      const currentDay = warsawDay(new Date().toISOString());
+      if (currentDay === reviewDay) return;
+      reviewDay = currentDay;
+      void queryClient.invalidateQueries({ queryKey: queryKeys.documents.lists });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.documents.details });
+    }, 60_000);
     socket.start();
     return () => {
+      window.clearInterval(dateCheck);
       socket.stop();
       invalidator.dispose();
     };

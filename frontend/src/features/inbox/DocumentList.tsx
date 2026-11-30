@@ -8,6 +8,8 @@ import type { DocumentOrder } from '../../api/enums';
 import { StatusBadge } from '../../components/ui/Badge';
 import { cn } from '../../components/ui/cn';
 import { Skeleton } from '../../components/ui/States';
+import { formatDate } from '../../lib/format';
+import { currentLanguage } from '../../lib/i18n';
 import {
   SortableHeaderCell,
   Table,
@@ -90,6 +92,7 @@ export function DocumentTable({ rows, markOf, showDepartment, labelledBy, order,
                         {facts.docType}
                         {showDepartment ? <DepartmentText>{facts.department}</DepartmentText> : null}
                       </p>
+                      <AssignmentLine assignment={row.reviewAssignment} />
                     </div>
                   </div>
                 </TableCell>
@@ -142,6 +145,7 @@ export function DocumentCards({ rows, markOf, showDepartment, labelledBy, contai
                   {facts.docType}
                   {showDepartment ? <DepartmentText>{facts.department}</DepartmentText> : null}
                 </p>
+                <AssignmentLine assignment={row.reviewAssignment} />
               </div>
             </div>
             {facts.counterparty || facts.gross ? (
@@ -165,6 +169,22 @@ export function DocumentCards({ rows, markOf, showDepartment, labelledBy, contai
 }
 
 /** The department after the type: "Invoice · Accounting". */
+function AssignmentLine({ assignment }: { assignment: Row['reviewAssignment'] }) {
+  const { t } = useTranslation('inbox');
+  if (!assignment?.assignee && !assignment?.dueOn) return null;
+  return (
+    <p className="flex flex-wrap gap-x-2 text-sm text-fg-muted">
+      {assignment.assignee ? <span>{t('list.assignee', { name: assignment.assignee.displayName })}</span> : null}
+      {assignment.dueOn ? (
+        <span className={cn(assignment.overdue && 'font-medium text-danger')}>
+          {t('list.dueOn', { date: formatDate(assignment.dueOn, currentLanguage()) })}
+          {assignment.overdue ? ` · ${t('list.overdue')}` : ''}
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
 function DepartmentText({ children }: { children: string }) {
   return (
     <>

@@ -3,15 +3,16 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 import { toast } from '../components/ui/toast-store';
 import { errorMessage } from '../lib/codes';
 import i18n from '../lib/i18n';
-import { approveDocument, reclassifyDocument, rejectDocument, retryDocument } from './documents';
+import { approveDocument, assignDocumentReview, reclassifyDocument, rejectDocument, retryDocument } from './documents';
 import { isApiError, type ApiError } from './errors';
 import { markDocumentRemoved } from './liveUpdates';
 import { queryKeys } from './queryKeys';
-import type { ActionResult, ApproveRequest, ReclassifyRequest, RejectRequest, RetryRequest, User } from './types';
+import type { ActionResult, ApproveRequest, ReclassifyRequest, RejectRequest, RetryRequest, ReviewAssignmentRequest, User } from './types';
 
 /** One review action with the version the user saw (`request.version`). */
 export type DocumentActionInput =
   | { action: 'approve'; id: string; request: ApproveRequest }
+  | { action: 'assign'; id: string; request: ReviewAssignmentRequest }
   | { action: 'reject'; id: string; request: RejectRequest }
   | { action: 'retry'; id: string; request: RetryRequest }
   | { action: 'reclassify'; id: string; request: ReclassifyRequest };
@@ -20,6 +21,8 @@ function run(input: DocumentActionInput): Promise<ActionResult> {
   switch (input.action) {
     case 'approve':
       return approveDocument(input.id, input.request);
+    case 'assign':
+      return assignDocumentReview(input.id, input.request);
     case 'reject':
       return rejectDocument(input.id, input.request);
     case 'retry':

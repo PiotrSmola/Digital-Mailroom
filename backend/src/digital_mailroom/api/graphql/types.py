@@ -40,6 +40,12 @@ from digital_mailroom.domain.types.customer_email import CustomerEmail
 from digital_mailroom.domain.types.trainee_request import TraineeRequest
 from digital_mailroom.log import get_logger
 from digital_mailroom.review.actions import available_actions
+from digital_mailroom.review.assignments import (
+    can_edit_assignment,
+    eligible_assignees,
+    review_pending,
+    visible_assignee,
+)
 from digital_mailroom.review.data import corrected_fields
 from digital_mailroom.review.findings import FieldStateView, FindingView, result_view
 
@@ -532,6 +538,60 @@ def file_url(document_id: uuid.UUID) -> str:
     return f"/api/documents/{document_id}/file"
 
 
+@strawberry.type(name="ReviewAssignee")
+class ReviewAssigneeNode:
+    id: strawberry.ID
+    display_name: str
+
+
+@strawberry.type(name="ReviewAssignment")
+class ReviewAssignmentNode:
+    row: strawberry.Private[Document]
+
+    async def _owner(self, info: GraphQLInfo) -> User | None:
+        if self.row.review_assignee_id is None:
+            return None
+        user = await info.context.loaders.users.load(self.row.review_assignee_id)
+        return visible_assignee(self.row, user)
+
+    @strawberry.field
+    async def assignee(self, info: GraphQLInfo) -> ReviewAssigneeNode | None:
+        user = await self._owner(info)
+        if user is None:
+            return None
+        return ReviewAssigneeNode(id=strawberry.ID(str(user.id)), display_name=user.display_name)
+
+    @strawberry.field
+    def due_on(self) -> Date | None:
+        return Date(self.row.review_due_on) if self.row.review_due_on is not None else None
+
+    @strawberry.field
+    def overdue(self, info: GraphQLInfo) -> bool:
+        return (
+            review_pending(self.row)
+            and self.row.review_due_on is not None
+            and self.row.review_due_on < info.context.review_day
+        )
+
+    @strawberry.field
+    async def assignee_options(self, info: GraphQLInfo) -> list[ReviewAssigneeNode] | None:
+        actor = info.context.user
+        owner = None if actor.is_admin else await self._owner(info)
+        if not can_edit_assignment(self.row, actor, owner.id if owner is not None else None):
+            return None
+        if not actor.is_admin:
+            return [
+                ReviewAssigneeNode(id=strawberry.ID(str(actor.id)), display_name=actor.display_name)
+            ]
+        users: Sequence[User] = await info.context.db.scalars(
+            eligible_assignees(self.row, actor).order_by(User.display_name, User.id)
+        )
+        return [
+            ReviewAssigneeNode(id=strawberry.ID(str(user.id)), display_name=user.display_name)
+            for user in users
+        ]
+
+
 @strawberry.type(name="Document")
 class DocumentNode:
     row: strawberry.Private[Document]
@@ -592,6 +652,12 @@ class DocumentNode:
     @strawberry.field
     def reference_date(self) -> Date:
         return Date(self.row.reference_date)
+
+    @strawberry.field
+    def review_assignment(self) -> ReviewAssignmentNode | None:
+        if review_pending(self.row) or self.row.review_assignee_id or self.row.review_due_on:
+            return ReviewAssignmentNode(row=self.row)
+        return None
 
     @strawberry.field
     async def uploaded_by(self, info: GraphQLInfo) -> UserNode | None:

@@ -76,7 +76,7 @@ def status_changed(
     uploaded_by: uuid.UUID | None,
     at: datetime | None = None,
 ) -> DocumentEvent:
-    """`document.status_changed`: any status change, or an admin's retry of a stuck one.
+    """`document.status_changed`: a new version, including assignment changes.
 
     All arguments but `at` are required on purpose: a writer that does not know the
     department before its change, or the uploader, should read them in its UPDATE's
