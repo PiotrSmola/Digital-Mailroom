@@ -6,6 +6,7 @@ import sys
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 
@@ -17,8 +18,10 @@ from digital_mailroom.db.models import Document, StageRun, ValidationResult
 from digital_mailroom.db.session import create_engine, create_session_factory
 from digital_mailroom.domain.status import DocumentStatus, Stage, StageOutcome
 from digital_mailroom.intake.service import ingest
-from digital_mailroom.pipeline.contracts import FIELD_STATE
+from digital_mailroom.pipeline.contracts import FIELD_STATE, DocumentSnapshot
+from digital_mailroom.pipeline.runner import DatabaseLookups
 from digital_mailroom.tools.eval.metrics import Observation, markdown
+from digital_mailroom.tools.eval.vision import compare_image_evidence
 from digital_mailroom.tools.synth.manifest import (
     DocForm,
     ManifestEntry,
@@ -126,6 +129,8 @@ async def _evaluate(
     form: DocForm,
     reference_date: date,
     document_timeout: float,
+    *,
+    compare_ocr: bool = False,
 ) -> list[Observation]:
     corpus = _load(manifest, split, form, settings.max_upload_bytes)
     engine = create_engine(settings)
@@ -136,7 +141,7 @@ async def _evaluate(
                 raise RuntimeError("another evaluation is already running in this database")
             try:
                 return await _run_corpus(
-                    settings, factory, corpus, reference_date, document_timeout
+                    settings, factory, corpus, reference_date, document_timeout, compare_ocr
                 )
             finally:
                 await lock.execute(text("SELECT pg_advisory_unlock(819230411)"))
@@ -150,6 +155,7 @@ async def _run_corpus(
     corpus: Sequence[tuple[ManifestEntry, Path]],
     reference_date: date,
     document_timeout: float,
+    compare_ocr: bool,
 ) -> list[Observation]:
     async with factory() as session:
         if await session.scalar(select(Document.id).limit(1)) is not None:
@@ -173,6 +179,12 @@ async def _run_corpus(
         if upload.duplicate:
             raise RuntimeError(f"unexpected duplicate in evaluation database: {entry.path}")
         row = await _observation(factory, upload.document_id, entry, document_timeout)
+        if compare_ocr:
+            async with factory() as session:
+                stored = await session.get_one(Document, upload.document_id)
+                snapshot = DocumentSnapshot.from_model(stored)
+            approvals = await compare_image_evidence(settings, snapshot, DatabaseLookups(factory))
+            row = replace(row, variant_approvals=approvals)
         observations.append(row)
         print(f"{entry.path} {row.status}", file=sys.stderr)
     return observations
@@ -185,14 +197,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--split", type=Split, choices=list(Split), default=Split.TEST)
     parser.add_argument("--reference-date", type=date.fromisoformat, default=REFERENCE_DATE)
     parser.add_argument("--timeout", type=float, default=1_200)
+    parser.add_argument(
+        "--compare-ocr",
+        action="store_true",
+        help="transcribe images once more and compare the evidence used for validation",
+    )
     args = parser.parse_args(argv)
     if not 0 < args.timeout <= 86_400:
         parser.error("--timeout must be positive and at most 86400 seconds")
     try:
         settings = get_settings()
+        if args.compare_ocr and (args.form is not DocForm.IMAGE or settings.llm_provider == "fake"):
+            parser.error("--compare-ocr needs --form image and a real language model")
         rows = asyncio.run(
             _evaluate(
-                settings, args.manifest, args.split, args.form, args.reference_date, args.timeout
+                settings,
+                args.manifest,
+                args.split,
+                args.form,
+                args.reference_date,
+                args.timeout,
+                compare_ocr=args.compare_ocr,
             )
         )
     except (OSError, RuntimeError, ValueError) as error:

@@ -27,5 +27,7 @@ only a check of the pipeline and fixture wiring.
 The report compares extraction-only approvals, approvals based on the extracted values and
 recorded rules, and actual pipeline approvals. It includes field accuracy by type and form,
 attention withheld and unnecessary review counts, and elapsed time summed per document stage
-including retries. The first two policies are comparisons using the same extraction. Evaluating
-alternative OCR and model-transcription inputs requires additional model runs.
+including retries. The first two policies are comparisons using the same extraction. For an image corpus with
+a real vision model, add `--compare-ocr` to make one extra transcription per extracted image.
+The report compares the original Tesseract evidence with the model transcript alone and with
+both sources combined. It keeps the same classification and extraction for all three policies.
