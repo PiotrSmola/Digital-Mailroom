@@ -196,31 +196,31 @@ def test_a_clean_page_keeps_its_text_exactly() -> None:
     data = build([VISIBLE])
     document = pypdfium2.PdfDocument(data)
     expected = document[0].get_textpage().get_text_range()
-    assert pdf_layer.read_pdf(data) == ("text", expected)
+    assert pdf_layer.pdf_text(data) == ("text", expected)
 
 
 def test_a_letterhead_or_watermark_under_the_text_keeps_the_text() -> None:
-    outcome, text = pdf_layer.read_pdf(build([SCAN + " " + VISIBLE]))
+    outcome, text = pdf_layer.pdf_text(build([SCAN + " " + VISIBLE]))
     assert outcome == "text"
     assert isinstance(text, str) and "7/2026" in text
 
 
 def test_one_invisible_character_does_not_cost_the_page_its_text() -> None:
     data = build([VISIBLE + " BT /F1 10 Tf 3 Tr 50 700 Td (x) Tj ET"])
-    outcome, text = pdf_layer.read_pdf(data)
+    outcome, text = pdf_layer.pdf_text(data)
     assert outcome == "text"
     assert isinstance(text, str) and "7/2026" in text and "x" not in text.split()
 
 
 def test_text_doubled_for_a_bold_look_is_not_a_conflict() -> None:
     bold = VISIBLE.replace("50 800 Td", "50.3 800 Td")
-    outcome, text = pdf_layer.read_pdf(build([VISIBLE + " " + bold]))
+    outcome, text = pdf_layer.pdf_text(build([VISIBLE + " " + bold]))
     assert outcome == "text"
     assert isinstance(text, str) and "7/2026" in text
 
 
 def test_a_rotated_page_keeps_its_text() -> None:
-    outcome, text = pdf_layer.read_pdf(build([VISIBLE], page_entries="/Rotate 90"))
+    outcome, text = pdf_layer.pdf_text(build([VISIBLE], page_entries="/Rotate 90"))
     assert outcome == "text"
     assert isinstance(text, str) and "7/2026" in text
 
@@ -283,7 +283,7 @@ def test_the_example_pdfs_keep_their_whole_text_layer() -> None:
         data = (EXAMPLES / entry["path"]).read_bytes()
         document = pypdfium2.PdfDocument(data)
         expected = "\n\n".join(page.get_textpage().get_text_range() for page in document)
-        assert pdf_layer.read_pdf(data) == ("text", expected), entry["path"]
+        assert pdf_layer.pdf_text(data) == ("text", expected), entry["path"]
 
 
 # ------------------------------------------------------------- the text stage
@@ -348,6 +348,7 @@ async def test_ocr_reads_only_the_flagged_pages_and_the_texts_stay_in_page_order
     assert calls[1] == (ocr.ocr_pdf_pages, (1,), "pol")
     assert isinstance(result, Advance)
     assert result.updates.content_kind is ContentKind.IMAGE
+    assert result.updates.page_count == 3
     text = result.updates.source_text or ""
     assert "9999" not in text
     assert text.index("7/2026") < text.index("Strona 2 OCR") < text.index("8/2026")

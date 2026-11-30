@@ -60,18 +60,24 @@ def test_no_rule_extractor_stage_or_provider_reads_the_clock() -> None:
 
 
 def test_the_clock_is_read_only_where_it_is_expected() -> None:
-    """Intake, the runner's timestamps, event times, log lines, the heartbeat and the seed."""
+    """Intake, the runner's timestamps, event times, log lines, the heartbeat, the seed,
+    and the API's clock: tokens, the sign-in window, review actions, GraphQL, WebSocket."""
     readers = sorted(
         str(path.relative_to(SRC)).replace("\\", "/")
         for path in SRC.rglob("*.py")
         if "tools/synth" not in str(path).replace("\\", "/") and _clock_reads(path)
     )
     assert readers == [
+        "api/auth.py",  # token issue time
+        "api/graphql/context.py",
+        "api/rest/auth.py",  # sign-in rate-limit window
         "api/rest/documents.py",
+        "api/ws.py",
         "liveness.py",
         "log.py",
         "messaging/messages.py",
         "pipeline/runner.py",
+        "review/actions.py",
         "tools/seed.py",
     ]
 

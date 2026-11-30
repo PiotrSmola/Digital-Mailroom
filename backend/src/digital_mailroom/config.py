@@ -76,6 +76,56 @@ def normalise_host(entry: str) -> str:
         raise ValueError(f"invalid IPv6 address in host {entry!r}") from None
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def normalise_origin(entry: str) -> str:
+    """Turn one origin (`ALLOWED_ORIGINS` entry or `Origin` header) into canonical form.
+
+    `HTTP://Panel.LAN:80/` -> `http://panel.lan`, `https://[FD00::5]:8443` ->
+    `https://[fd00::5]:8443`. Raises ValueError for anything that is not an http(s)
+    origin (a path, query, user info or wildcard included).
+    """
+    value = entry.strip()
+    if value.endswith("/"):
+        value = value[:-1]
+    scheme, sep, rest = value.partition("://")
+    scheme = scheme.lower()
+    if not sep or scheme not in _DEFAULT_PORTS:
+        raise ValueError(f"invalid origin {entry!r}: expected http://host[:port] or https://...")
+    if not rest or any(char in rest for char in "/?#@*") or rest != rest.strip():
+        raise ValueError(f"invalid origin {entry!r}: only scheme, host and port are allowed")
+    port: int | None = None
+    if rest.startswith("["):
+        end = rest.find("]")
+        host_part, tail = rest[: end + 1], rest[end + 1 :]
+        if end == -1 or (tail and not tail.startswith(":")):
+            raise ValueError(f"invalid origin {entry!r}")
+        port_text = tail[1:] if tail else ""
+    else:
+        host_part, _, port_text = rest.partition(":")
+        if ":" in port_text:
+            raise ValueError(f"invalid origin {entry!r}: bracket an IPv6 address")
+    if port_text:
+        if not port_text.isdigit() or not 0 < int(port_text) < 65536:
+            raise ValueError(f"invalid port in origin {entry!r}")
+        port = int(port_text)
+    host = normalise_host(host_part)
+    if not host:
+        raise ValueError(f"invalid origin {entry!r}: no host")
+    if port is None or port == _DEFAULT_PORTS[scheme]:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
+
+
+def origin_host(origin: str) -> str:
+    """The host of a normalised origin, as `normalise_host` spells it."""
+    rest = origin.partition("://")[2]
+    if rest.startswith("["):
+        return rest[: rest.index("]") + 1]
+    return rest.partition(":")[0]
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(case_sensitive=False, extra="ignore", frozen=True)
 
@@ -88,13 +138,20 @@ class Settings(BaseSettings):
     # Largest accepted upload in bytes. A KSeF XML invoice is about 1 MB at most (3 MB
     # with attachments); scans and photos are bigger. nginx in front allows 25 MB.
     max_upload_bytes: int = Field(default=DEFAULT_MAX_UPLOAD_BYTES, gt=0)
+    # Origins (scheme, host, port) the panel is served from: the only ones allowed to
+    # send POST requests and to open the WebSocket (`api/origin.py`). Normalised
+    # (`normalise_origin`). Their hosts are accepted as Host headers too (`allowed_hosts`),
+    # so listing the panel's origin here is enough to reach it under that name.
     allowed_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:8080", "http://127.0.0.1:8080"]
     )
-    # Host header values the API accepts IN ADDITION to BUILTIN_ALLOWED_HOSTS (which are
-    # always accepted; see `allowed_hosts`). Entries are normalised: a scheme, path or
-    # port is dropped and a bare IPv6 address is bracketed.
+    # Host header values the API accepts IN ADDITION to BUILTIN_ALLOWED_HOSTS and the
+    # hosts of `allowed_origins` (see `allowed_hosts`). Entries are normalised: a scheme,
+    # path or port is dropped and a bare IPv6 address is bracketed. A panel opened under
+    # such a name also needs its origin in ALLOWED_ORIGINS, or every POST is refused.
     extra_allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # `Secure` on the session cookie: set to true when the panel is served over HTTPS.
+    cookie_secure: bool = False
 
     # PostgreSQL
     postgres_host: str = "postgres"
@@ -212,8 +269,18 @@ class Settings(BaseSettings):
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
-            return [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+            return [origin for origin in value.split(",") if origin.strip()]
         return value
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _normalise_origins(cls, value: list[str]) -> list[str]:
+        origins: list[str] = []
+        for entry in value:
+            origin = normalise_origin(entry)
+            if origin not in origins:
+                origins.append(origin)
+        return origins
 
     @field_validator("extra_allowed_hosts", mode="before")
     @classmethod
@@ -234,9 +301,12 @@ class Settings(BaseSettings):
 
     @property
     def allowed_hosts(self) -> list[str]:
-        """Every Host the API accepts: the built-in names plus `extra_allowed_hosts`."""
-        extras = [host for host in self.extra_allowed_hosts if host not in BUILTIN_ALLOWED_HOSTS]
-        return [*BUILTIN_ALLOWED_HOSTS, *extras]
+        """Every Host the API accepts: built-in names, origin hosts, `extra_allowed_hosts`."""
+        hosts = list(BUILTIN_ALLOWED_HOSTS)
+        for host in (*(origin_host(o) for o in self.allowed_origins), *self.extra_allowed_hosts):
+            if host not in hosts:
+                hosts.append(host)
+        return hosts
 
     @field_validator("jwt_secret", "webhook_hmac_secret")
     @classmethod

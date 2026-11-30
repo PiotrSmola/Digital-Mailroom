@@ -4,25 +4,29 @@ The body is parsed as a stream (python-multipart's push parser on `request.strea
 instead of through FastAPI's `UploadFile`, which would spool the whole upload to disk
 before the handler runs: here the size limit applies while the bytes arrive.
 
-Errors are `{"code": ...}` only; the panel turns codes into text.
+Errors have the contract's `{code, details?}` shape; the panel turns codes into text.
+
+The routes of one document (`/{id}/file`, `/{id}/pages/{n}.png` and the review actions)
+live in `document_files.py` and `document_actions.py` and are included into this router.
 """
 
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from datetime import UTC, datetime
-from typing import Annotated, Any, Final, Literal
+from typing import Any, Final, Literal
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from python_multipart.exceptions import FormParserError
 from python_multipart.multipart import MultipartParser, parse_options_header
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import ClientDisconnect
 
-from digital_mailroom.config import Settings
-from digital_mailroom.db.session import create_session_factory
+from digital_mailroom.api.deps import CurrentUserDep, SessionDep, SettingsDep
+from digital_mailroom.api.errors import ErrorCode, error_response
+from digital_mailroom.api.rest.document_actions import router as document_actions_router
+from digital_mailroom.api.rest.document_files import router as document_files_router
 from digital_mailroom.domain.status import DocumentStatus
 from digital_mailroom.intake import (
     EmptyFileError,
@@ -42,9 +46,9 @@ FILE_FIELD: Final = "file"
 MULTIPART_OVERHEAD_BYTES: Final = 64 * 1024
 
 # Error codes of this endpoint (besides IntakeError.code values).
-DUPLICATE_DOCUMENT: Final = "duplicate_document"
-MISSING_FILE: Final = "missing_file"
-INVALID_UPLOAD: Final = "invalid_upload"
+DUPLICATE_DOCUMENT: Final = ErrorCode.DUPLICATE_DOCUMENT.value
+MISSING_FILE: Final = ErrorCode.MISSING_FILE.value
+INVALID_UPLOAD: Final = ErrorCode.INVALID_UPLOAD.value
 
 _STATUS_FOR_INTAKE_ERROR: Final[dict[type[IntakeError], int]] = {
     FileTooLargeError: status.HTTP_413_CONTENT_TOO_LARGE,
@@ -225,21 +229,17 @@ class StreamingUpload:
             self._pending.clear()  # data of later parts is not ours
 
 
-# -------------------------------------------------------------------- dependencies
-
-
-def _settings(request: Request) -> Settings:
-    settings: Settings = request.app.state.settings
-    return settings
-
-
-async def _session(request: Request) -> AsyncIterator[AsyncSession]:
-    async with create_session_factory(request.app.state.engine)() as session:
-        yield session
+# ------------------------------------------------------------------------- helpers
 
 
 def _error(status_code: int, code: str) -> JSONResponse:
-    return JSONResponse(status_code=status_code, content={"code": code})
+    return error_response(status_code, code)
+
+
+def _too_large(max_bytes: int) -> JSONResponse:
+    return error_response(
+        status.HTTP_413_CONTENT_TOO_LARGE, FileTooLargeError.code, {"max_bytes": max_bytes}
+    )
 
 
 # ------------------------------------------------------------------------ endpoint
@@ -255,6 +255,14 @@ def _error(status_code: int, code: str) -> JSONResponse:
         status.HTTP_400_BAD_REQUEST: {
             "model": ErrorResponse,
             "description": "`missing_file`, `empty_file` or `invalid_upload`.",
+        },
+        status.HTTP_401_UNAUTHORIZED: {
+            "model": ErrorResponse,
+            "description": "`not_authenticated`.",
+        },
+        status.HTTP_403_FORBIDDEN: {
+            "model": ErrorResponse,
+            "description": "`origin_not_allowed`.",
         },
         status.HTTP_409_CONFLICT: {
             "model": DuplicateDocumentResponse,
@@ -272,8 +280,9 @@ def _error(status_code: int, code: str) -> JSONResponse:
 )
 async def upload_document(
     request: Request,
-    settings: Annotated[Settings, Depends(_settings)],
-    session: Annotated[AsyncSession, Depends(_session)],
+    settings: SettingsDep,
+    session: SessionDep,
+    user: CurrentUserDep,
 ) -> DocumentAccepted | JSONResponse:
     """Receive one document and queue it for processing.
 
@@ -281,14 +290,18 @@ async def upload_document(
     Answers `202` with the new document's id once the file is stored and its first
     pipeline step is queued; processing continues in the background.
 
-    The endpoint is open for now: authentication and per-role access arrive with the
-    login flow (stage 4).
+    Admins and reviewers may upload; the uploader is recorded (`uploadedBy`), so a
+    reviewer keeps seeing the document until classification gives it a department.
     """
     max_bytes = settings.max_upload_bytes
     max_body = max_bytes + MULTIPART_OVERHEAD_BYTES
     declared_length = request.headers.get("content-length", "")
     if declared_length.isdigit() and int(declared_length) > max_body:
-        return _error(status.HTTP_413_CONTENT_TOO_LARGE, FileTooLargeError.code)
+        return _too_large(max_bytes)
+    # Loading the user began a read transaction on this session; `ingest` owns the
+    # session's transaction from here (commit: `expire_on_commit=False` keeps `user`).
+    if session.in_transaction():
+        await session.commit()
 
     try:
         upload = StreamingUpload(request, max_body=max_body)
@@ -305,9 +318,13 @@ async def upload_document(
                 content_type=upload.content_type,
                 now=datetime.now(UTC),
                 max_bytes=max_bytes,
+                uploaded_by=user.id,
             )
     except UploadError as exc:
         return _error(status.HTTP_400_BAD_REQUEST, exc.code)
+    except FileTooLargeError:
+        logger.info("upload_refused", code=FileTooLargeError.code)
+        return _too_large(max_bytes)
     except IntakeError as exc:
         status_code = _STATUS_FOR_INTAKE_ERROR.get(type(exc), status.HTTP_400_BAD_REQUEST)
         logger.info("upload_refused", code=exc.code)
@@ -317,8 +334,12 @@ async def upload_document(
         return _error(status.HTTP_400_BAD_REQUEST, INVALID_UPLOAD)
 
     if result.duplicate:
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content={"code": DUPLICATE_DOCUMENT, "id": str(result.document_id)},
+        return error_response(
+            status.HTTP_409_CONFLICT, DUPLICATE_DOCUMENT, extra={"id": result.document_id}
         )
     return DocumentAccepted(id=result.document_id, status=result.status)
+
+
+# The routes of one document; included last so the upload's route stays first in /docs.
+router.include_router(document_files_router)
+router.include_router(document_actions_router)

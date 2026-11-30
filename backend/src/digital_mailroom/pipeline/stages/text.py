@@ -260,10 +260,10 @@ def read_content(data: bytes, content_type: str) -> tuple[ContentKind, str | Non
     )
 
 
-def _text_ready(kind: ContentKind, text: str | None) -> Advance:
+def _text_ready(kind: ContentKind, text: str | None, *, page_count: int | None = None) -> Advance:
     return Advance(
         DocumentStatus.TEXT_READY,
-        updates=DocumentUpdates(content_kind=kind, source_text=text),
+        updates=DocumentUpdates(content_kind=kind, source_text=text, page_count=page_count),
     )
 
 
@@ -349,7 +349,7 @@ class TextStage:
         read = await self._read_by_ocr(ctx, ocr.ocr_image, (data, self._ocr_language), deadline)
         if isinstance(read, Retry | Fail):
             return read
-        return _text_ready(ContentKind.IMAGE, _ocr_text(read) or None)
+        return _text_ready(ContentKind.IMAGE, _ocr_text(read) or None, page_count=1)
 
     async def _pdf(self, ctx: StageContext, data: bytes, deadline: float) -> StageResult:
         if not data.startswith(PDF_MAGIC):
@@ -358,18 +358,19 @@ class TextStage:
         try:
             if limit <= 0:
                 raise IsolatedTimeout
-            outcome, value = await run_isolated(read_pdf, data, time_limit=limit)
+            result = await run_isolated(read_pdf, data, time_limit=limit)
         except IsolatedTimeout:
             return Retry(STAGE_TIMEOUT, f"reading the PDF took longer than {limit:.3g} s")
         except IsolatedCrash as error:
             return Retry(UNEXPECTED_ERROR, clean_text(f"the PDF reader failed: {error}"))
-        if outcome == "corrupt":
-            return Fail(CORRUPT_FILE, clean_text(str(value)))
-        if isinstance(value, PdfLayer):
-            return await self._pdf_pages(ctx, data, value, deadline)
-        text = clean_text(str(value))
+        if result[0] == "corrupt":
+            return Fail(CORRUPT_FILE, clean_text(result[1]))
+        outcome, layer = result
+        if outcome == "pages":
+            return await self._pdf_pages(ctx, data, layer, deadline)
+        text = clean_text(layer.text)
         if _printable_count(text) >= MIN_PDF_TEXT_CHARS:
-            return _text_ready(ContentKind.TEXT, text or None)
+            return _text_ready(ContentKind.TEXT, text or None, page_count=layer.page_count)
         # Hardly any visible text and no page flagged: read the first pages by OCR.
         read = await self._read_by_ocr(
             ctx,
@@ -380,7 +381,9 @@ class TextStage:
         if isinstance(read, Retry | Fail):
             return read
         parts = [part for part in (text, _ocr_text(read)) if part]
-        return _text_ready(ContentKind.IMAGE, "\n\n".join(parts) or None)
+        return _text_ready(
+            ContentKind.IMAGE, "\n\n".join(parts) or None, page_count=layer.page_count
+        )
 
     async def _pdf_pages(
         self, ctx: StageContext, data: bytes, layer: PdfLayer, deadline: float
@@ -407,7 +410,9 @@ class TextStage:
         for number, page in enumerate(layer.pages, start=1):
             parts = [part for part in (page.text.strip(), texts.get(number, "").strip()) if part]
             merged.append("\n\n".join(parts))
-        return _text_ready(ContentKind.IMAGE, clean_text("\n\n".join(merged)) or None)
+        return _text_ready(
+            ContentKind.IMAGE, clean_text("\n\n".join(merged)) or None, page_count=layer.page_count
+        )
 
     async def _read_by_ocr(
         self,

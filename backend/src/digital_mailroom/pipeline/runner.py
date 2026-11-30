@@ -40,8 +40,7 @@ from typing import Any, Final
 import pydantic
 import structlog
 from aio_pika.abc import AbstractIncomingMessage
-from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import (
     DataError,
     DBAPIError,
@@ -61,8 +60,10 @@ from digital_mailroom.db.models import (
     Document,
     StageRun,
     ValidationResult,
+    invoice_number,
+    invoice_seller_nip,
 )
-from digital_mailroom.domain.document import DocType
+from digital_mailroom.domain.document import DocType, FindingTarget
 from digital_mailroom.domain.status import (
     STAGE_INPUT,
     DocumentStatus,
@@ -72,12 +73,11 @@ from digital_mailroom.domain.status import (
     next_stage,
 )
 from digital_mailroom.log import get_logger
+from digital_mailroom.messaging.events import status_changed
 from digital_mailroom.messaging.messages import (
     DocumentEvent,
-    DocumentEventType,
     StageMessage,
     parse_stage_message,
-    utc_now,
 )
 from digital_mailroom.messaging.outbox import enqueue, enqueue_event, enqueue_stage
 from digital_mailroom.messaging.topology import (
@@ -253,15 +253,14 @@ class DatabaseLookups:
     async def invoice_duplicates(
         self, *, seller_nip: str, number: str, exclude: uuid.UUID
     ) -> Sequence[uuid.UUID]:
-        data = func.coalesce(Document.final, Document.extracted, type_=JSONB)
         statement = (
             select(Document.id)
             .where(
                 Document.id != exclude,
                 Document.doc_type == DocType.INVOICE,
                 Document.status != DocumentStatus.REJECTED,
-                data["seller"]["nip"].astext == seller_nip,
-                data["number"].astext == number,
+                invoice_seller_nip() == seller_nip,
+                invoice_number() == number,
             )
             .order_by(Document.created_at, Document.id)
         )
@@ -284,6 +283,15 @@ class _Run:
     def new_version(self) -> int:
         """The document version after this run's update (the next message carries it)."""
         return self.message.version + 1
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Written:
+    """The document right after a guarded update: what its status event carries."""
+
+    version: int
+    department: Department | None
+    uploaded_by: uuid.UUID | None
 
 
 class StageRunner:
@@ -594,8 +602,8 @@ class StageRunner:
 
     async def _guarded_update(
         self, session: AsyncSession, run: _Run, values: Mapping[str, Any]
-    ) -> Department | None:
-        """UPDATE the document if it is still as read; return its department after it."""
+    ) -> _Written:
+        """UPDATE the document if it is still as read; return what the event needs."""
         statement = (
             update(Document)
             .where(
@@ -604,23 +612,25 @@ class StageRunner:
                 Document.version == run.message.version,
             )
             .values(**values, version=Document.version + 1)
-            .returning(Document.id, Document.department)
+            .returning(Document.version, Document.department, Document.uploaded_by)
             .execution_options(synchronize_session=False)
         )
         row = (await session.execute(statement)).one_or_none()
         if row is None:
             raise _StaleWrite
-        department: Department | None = row.department
-        return department
+        return _Written(version=row.version, department=row.department, uploaded_by=row.uploaded_by)
 
     @staticmethod
-    def _event(run: _Run, status: DocumentStatus, department: Department | None) -> DocumentEvent:
-        return DocumentEvent(
-            type=DocumentEventType.STATUS_CHANGED,
-            document_id=run.message.document_id,
+    def _event(run: _Run, status: DocumentStatus, written: _Written) -> DocumentEvent:
+        # The guarded UPDATE matched the version the snapshot was read at, so the
+        # snapshot's department is the one the document had right before this change.
+        return status_changed(
+            run.message.document_id,
             status=status,
-            department=department,
-            at=utc_now(),
+            version=written.version,
+            department=written.department,
+            previous_department=run.snapshot.department,
+            uploaded_by=written.uploaded_by,
         )
 
     async def _record_advance(self, run: _Run, result: Advance) -> dict[str, Any]:
@@ -629,13 +639,15 @@ class StageRunner:
         if "source_text" in values:  # text layers and OCR output may carry NUL characters
             values["source_text"] = values["source_text"].replace("\x00", "")
         async with self._session_factory() as session, session.begin():
-            department = await self._guarded_update(
+            written = await self._guarded_update(
                 session, run, {**values, "status": result.status, "failed_stage": None}
             )
-            # Findings of later stages describe data this run may have replaced.
+            # Findings of later stages describe data this run may have replaced. Only the
+            # pipeline's own rows: findings about approved `final` data are kept.
             await session.execute(
                 delete(ValidationResult).where(
                     ValidationResult.document_id == message.document_id,
+                    ValidationResult.target == FindingTarget.EXTRACTED,
                     ValidationResult.stage.in_(_stage_and_later(message.stage)),
                 )
             )
@@ -653,7 +665,7 @@ class StageRunner:
                 for finding in result.findings
             )
             session.add(self._stage_run(run, StageOutcome.OK, model=result.model))
-            await enqueue_event(session, self._event(run, result.status, department))
+            await enqueue_event(session, self._event(run, result.status, written))
             following = next_stage(result.status)
             if following is not None:
                 await enqueue_stage(
@@ -704,7 +716,7 @@ class StageRunner:
         message = run.message
         error_message = _clean(result.message)
         async with self._session_factory() as session, session.begin():
-            department = await self._guarded_update(
+            written = await self._guarded_update(
                 session,
                 run,
                 {
@@ -723,7 +735,7 @@ class StageRunner:
                     error_message=error_message,
                 )
             )
-            await enqueue_event(session, self._event(run, DocumentStatus.FAILED, department))
+            await enqueue_event(session, self._event(run, DocumentStatus.FAILED, written))
             await enqueue(
                 session,
                 exchange=DEAD_EXCHANGE,

@@ -1,0 +1,117 @@
+{
+  "id": "30e469a0-20ac-5406-acc9-4c693b3e490b",
+  "version": 6,
+  "status": "FAILED",
+  "docType": null,
+  "department": null,
+  "contentKind": "image",
+  "file": {
+    "filename": "invoice-image-0001-phone.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 378691,
+    "sha256": "b5138dccf19b4dc68ce7a5e0f4ce437e73945ff7024d17ae466e03def9ddb9a9",
+    "url": "/api/documents/30e469a0-20ac-5406-acc9-4c693b3e490b/file",
+    "downloadUrl": "/api/documents/30e469a0-20ac-5406-acc9-4c693b3e490b/file?download=1"
+  },
+  "pages": [
+    {
+      "number": 1,
+      "url": "/api/documents/30e469a0-20ac-5406-acc9-4c693b3e490b/pages/1.png"
+    }
+  ],
+  "receivedAt": "2026-11-22T15:20:00.000Z",
+  "updatedAt": "2026-11-22T15:22:48.753Z",
+  "referenceDate": "2026-11-22",
+  "uploadedBy": {
+    "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+    "email": "admin@wektra.example",
+    "displayName": "Tomasz Lewandowski",
+    "role": "admin",
+    "department": null
+  },
+  "summary": null,
+  "extracted": null,
+  "final": null,
+  "findings": [],
+  "fieldStates": [],
+  "finalFindings": [],
+  "finalFieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4127",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-22T15:20:00.015Z",
+      "finishedAt": "2026-11-22T15:20:01.727Z",
+      "durationMs": 1712,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "51422316-f88a-5547-bbb5-6030e4b2ef54"
+    },
+    {
+      "id": "4128",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "retry",
+      "startedAt": "2026-11-22T15:20:01.737Z",
+      "finishedAt": "2026-11-22T15:20:04.741Z",
+      "durationMs": 3004,
+      "errorCode": "llm_provider_unavailable",
+      "errorMessage": "classify: model server http://host.docker.internal:1234/v1 did not answer (ConnectError)",
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "51422316-f88a-5547-bbb5-6030e4b2ef54"
+    },
+    {
+      "id": "4129",
+      "stage": "classify",
+      "attempt": 2,
+      "outcome": "retry",
+      "startedAt": "2026-11-22T15:20:09.741Z",
+      "finishedAt": "2026-11-22T15:20:12.745Z",
+      "durationMs": 3004,
+      "errorCode": "llm_provider_unavailable",
+      "errorMessage": "classify: model server http://host.docker.internal:1234/v1 did not answer (ConnectError)",
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "51422316-f88a-5547-bbb5-6030e4b2ef54"
+    },
+    {
+      "id": "4130",
+      "stage": "classify",
+      "attempt": 3,
+      "outcome": "retry",
+      "startedAt": "2026-11-22T15:20:42.745Z",
+      "finishedAt": "2026-11-22T15:20:45.749Z",
+      "durationMs": 3004,
+      "errorCode": "llm_provider_unavailable",
+      "errorMessage": "classify: model server http://host.docker.internal:1234/v1 did not answer (ConnectError)",
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "51422316-f88a-5547-bbb5-6030e4b2ef54"
+    },
+    {
+      "id": "4131",
+      "stage": "classify",
+      "attempt": 4,
+      "outcome": "failed",
+      "startedAt": "2026-11-22T15:22:45.749Z",
+      "finishedAt": "2026-11-22T15:22:48.753Z",
+      "durationMs": 3004,
+      "errorCode": "llm_provider_unavailable",
+      "errorMessage": "classify: model server http://host.docker.internal:1234/v1 did not answer (ConnectError)",
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "51422316-f88a-5547-bbb5-6030e4b2ef54"
+    }
+  ],
+  "failure": {
+    "stage": "classify",
+    "errorCode": "llm_provider_unavailable",
+    "at": "2026-11-22T15:22:48.753Z",
+    "attempts": 4
+  },
+  "review": null,
+  "availableActions": [
+    "retry",
+    "reject"
+  ]
+}

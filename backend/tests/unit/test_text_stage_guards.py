@@ -26,6 +26,7 @@ from PIL import Image
 from digital_mailroom.config import Settings
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.extraction import ocr
+from digital_mailroom.extraction.pdf_layer import PdfLayer
 from digital_mailroom.messaging.topology import MAX_ATTEMPTS
 from digital_mailroom.pipeline import isolation
 from digital_mailroom.pipeline.contracts import (
@@ -221,7 +222,7 @@ async def test_pdf_reading_and_ocr_share_one_deadline(
         if fn is text_stage.read_pdf:
             limits["pdf"] = time_limit
             await asyncio.sleep(0.5)
-            return "text", ""  # a scan
+            return "text", PdfLayer((), 3)  # a scan
         limits["ocr"] = time_limit
         budgets.append(args[-1])
         return "ok", ocr.OcrResult(text="Faktura")
@@ -247,7 +248,7 @@ async def test_no_time_left_for_ocr_is_a_stage_timeout(
 ) -> None:
     async def fake(fn: Any, *args: object, time_limit: float) -> object:
         await asyncio.sleep(time_limit)  # the PDF reading uses the whole budget
-        return "text", ""
+        return "text", PdfLayer((), 3)
 
     monkeypatch.setattr(text_stage, "run_isolated", fake)
     stage = text_stage.TextStage(stage_timeout=0.5)
@@ -305,7 +306,7 @@ async def test_ocr_cut_short_is_retried_then_kept_on_the_last_attempt(
 ) -> None:
     async def fake(fn: Any, *args: object, time_limit: float) -> object:
         if fn is text_stage.read_pdf:
-            return "text", ""  # no text layer: the first pages go to OCR
+            return "text", PdfLayer((), 3)  # no text layer: the first pages go to OCR
         return "ok", ocr.OcrResult(
             text="Faktura nr 7", pages=1, pages_total=3, page_texts=((1, "Faktura nr 7"),)
         )

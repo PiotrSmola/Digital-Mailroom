@@ -9,6 +9,7 @@ findings of validate.
 
 import dataclasses
 import hashlib
+import io
 import json
 import re
 import time
@@ -27,6 +28,7 @@ from digital_mailroom.db.models import Department
 from digital_mailroom.domain.document import ContentKind, DocType, FieldState
 from digital_mailroom.domain.organization import ORGANIZATION_NIP
 from digital_mailroom.domain.status import DocumentStatus, Stage
+from digital_mailroom.extraction import pdf_layer
 from digital_mailroom.pipeline.contracts import (
     FAKE_PROVIDER_UNKNOWN_FILE,
     FIELD_STATE,
@@ -322,6 +324,7 @@ async def test_committed_example_with_the_fake_provider(
     assert rule_failures == []
     if entry["form"] == "ksef_xml":
         assert document.content_kind is ContentKind.XML
+        assert document.page_count is None
         assert results[Stage.EXTRACT].model is None
         assert validate.status is DocumentStatus.APPROVED
         assert validate.updates.final == expected
@@ -339,6 +342,7 @@ async def test_committed_example_with_the_fake_provider(
     if entry["form"] == "pdf":
         # Every value is in the text layer: approved without a person.
         assert document.content_kind is ContentKind.TEXT
+        assert document.page_count == 1
         assert validate.status is DocumentStatus.APPROVED
         assert set(states.values()) == {FieldState.CONFIRMED}
         return
@@ -346,6 +350,7 @@ async def test_committed_example_with_the_fake_provider(
     # is then uncertain, and so are the short values of its row (quantity, rate), which
     # only a grounded row vouches for; never a rule failure, never another field.
     assert document.content_kind is ContentKind.IMAGE
+    assert document.page_count == 1
     assert set(states.values()) <= {FieldState.CONFIRMED, FieldState.UNCERTAIN}
     uncertain = [path for path, state in states.items() if state is FieldState.UNCERTAIN]
     rows = {path.split(".", 1)[0] for path in uncertain}
@@ -483,7 +488,31 @@ async def test_the_stored_content_type_decides_the_kind(pipeline: Pipeline, tmp_
     result = await pipeline.run(Stage.TEXT, document)
     assert isinstance(result, Advance)
     assert result.updates.content_kind is ContentKind.TEXT
+    assert result.updates.page_count == 1
     assert result.updates.source_text is not None and "7/2026" in result.updates.source_text
+
+
+async def test_pdf_page_count_includes_pages_beyond_the_text_budget(
+    pipeline: Pipeline, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pdf_layer, "MAX_PDF_TEXT_PAGES", 1)
+    pdf = pypdfium2.PdfDocument.new()
+    try:
+        for _ in range(3):
+            pdf.new_page(200, 300).close()
+        data = io.BytesIO()
+        pdf.save(data)
+    finally:
+        pdf.close()
+
+    # In process so the test's page budget also applies in the reader.
+    async def read(fn: Any, *args: object, time_limit: float) -> object:
+        return fn(*args)
+
+    monkeypatch.setattr(text_stage, "run_isolated", read)
+    result = await pipeline.run(Stage.TEXT, store(tmp_path / "data", data.getvalue(), ".pdf"))
+    assert isinstance(result, Advance)
+    assert result.updates.page_count == 3
 
 
 async def test_a_pdf_page_pdfium_refuses_is_a_corrupt_file(
@@ -494,9 +523,9 @@ async def test_a_pdf_page_pdfium_refuses_is_a_corrupt_file(
 
     monkeypatch.setattr(pypdfium2.PdfPage, "get_textpage", refuse)
     # In process here (the monkeypatch does not reach a child process).
-    outcome, reason = pdf_text(make_pdf(["x"]))
-    assert outcome == "corrupt"
-    assert reason.startswith("PDF page 1 cannot be read")
+    read = pdf_text(make_pdf(["x"]))
+    assert read[0] == "corrupt"
+    assert read[1].startswith("PDF page 1 cannot be read")
 
 
 @pytest.mark.parametrize(

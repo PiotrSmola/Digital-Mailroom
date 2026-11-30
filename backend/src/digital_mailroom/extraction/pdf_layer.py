@@ -94,9 +94,7 @@ class PdfLayer:
         return sum(page.hidden for page in self.pages)
 
 
-type PdfOutcome = (
-    tuple[Literal["text"], str] | tuple[Literal["pages"], PdfLayer] | tuple[Literal["corrupt"], str]
-)
+type PdfOutcome = tuple[Literal["text", "pages"], PdfLayer] | tuple[Literal["corrupt"], str]
 
 
 # ---------------------------------------------------------------------- the page
@@ -281,7 +279,7 @@ def _kept_text(textpage: pypdfium2.PdfTextPage, keep: list[bool]) -> str:
 
 def read_pdf(data: bytes) -> PdfOutcome:
     """The visible text layer of every page (up to `MAX_PDF_TEXT_PAGES`), pages
-    separated by a blank line: `("text", text)` when no page needs OCR, `("pages",
+    separated by a blank line: `("text", PdfLayer)` when no page needs OCR, `("pages",
     PdfLayer)` when some do, or `("corrupt", reason)` when pdfium refuses the file or
     one of its pages. For `run_isolated`."""
     try:
@@ -307,7 +305,7 @@ def read_pdf(data: bytes) -> PdfOutcome:
     layer = PdfLayer(tuple(pages), page_count)
     if layer.ocr_pages:
         return "pages", layer
-    return "text", layer.text
+    return "text", layer
 
 
 def pdf_text(data: bytes) -> tuple[str, str]:

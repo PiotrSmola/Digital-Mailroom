@@ -6,6 +6,7 @@
                                             choice of the document type)
     any processing status -> FAILED        (non-retryable error, or retries exhausted)
     FAILED -> the input status of `failed_stage`   ("retry" resumes from that stage)
+    FAILED -> REJECTED                     (a person rejects it, e.g. a corrupt file)
 
 Each stage consumes documents in exactly one status (`STAGE_INPUT`) and, on success,
 moves them to one of the statuses in `STAGE_SUCCESS`. Everything else (the runner, the
@@ -101,8 +102,9 @@ TRANSITIONS: Final[Mapping[DocumentStatus, frozenset[DocumentStatus]]] = Mapping
         # picks the document type by hand, which resumes processing at extraction.
         _S.NEEDS_REVIEW: frozenset({_S.APPROVED, _S.REJECTED, _S.CLASSIFIED}),
         _S.APPROVED: frozenset({_S.EXPORTED, _S.FAILED}),
-        # "Retry" puts the document back into the input status of its failed stage.
-        _S.FAILED: frozenset(STAGE_INPUT.values()),
+        # "Retry" puts the document back into the input status of its failed stage; a
+        # person may also reject it (e.g. a corrupt file that no retry can fix).
+        _S.FAILED: frozenset({*STAGE_INPUT.values(), _S.REJECTED}),
         _S.REJECTED: frozenset(),
         _S.EXPORTED: frozenset(),
     }
