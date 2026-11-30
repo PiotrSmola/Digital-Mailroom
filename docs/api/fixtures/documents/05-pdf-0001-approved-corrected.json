@@ -244,6 +244,14 @@
       "stage": "validate"
     },
     {
+      "code": "seller_not_buyer",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
       "code": "issue_date",
       "kind": null,
       "field": null,
@@ -708,6 +716,14 @@
     },
     {
       "code": "buyer_organization",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "seller_not_buyer",
       "kind": null,
       "field": null,
       "passed": true,

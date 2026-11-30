@@ -1,0 +1,76 @@
+{
+  "title": "Statistics",
+  "description": "Throughput, time to a decision, stage durations, failure and manual review rates.",
+  "loading": "Loading statistics…",
+  "range": {
+    "legend": "Period",
+    "last_one": "{{count}} day",
+    "last_few": "{{count}} days",
+    "last_many": "{{count}} days",
+    "last_other": "{{count}} days",
+    "lastLong_one": "Last {{count}} day",
+    "lastLong_few": "Last {{count}} days",
+    "lastLong_many": "Last {{count}} days",
+    "lastLong_other": "Last {{count}} days",
+    "custom": "Custom",
+    "from": "From",
+    "to": "To",
+    "show": "Show",
+    "customHint": "At most {{max}} days; days follow Polish time.",
+    "shown": "{{from}} – {{to}}",
+    "days_one": "{{count}} day",
+    "days_few": "{{count}} days",
+    "days_many": "{{count}} days",
+    "days_other": "{{count}} days",
+    "errors": {
+      "fromRequired": "Enter the first day of the period.",
+      "toRequired": "Enter the last day of the period.",
+      "fromAfterTo": "The first day cannot be later than the last one.",
+      "tooLong": "The period can be at most {{max}} days long."
+    }
+  },
+  "updated": "Updated at {{time}}. The data refreshes itself, at most every 10 seconds.",
+  "summary": {
+    "heading": "Period summary",
+    "received": "Documents received",
+    "receivedDetail": "{{average}} per day on average",
+    "autoApproved": "Approved automatically",
+    "manualReview": "Manual review",
+    "ofFinished": "{{count}} of {{total}} processed",
+    "failureRate": "Failure rate",
+    "ofReceived": "{{count}} of {{total}} received",
+    "timeToDecision": "Mean time to decision",
+    "timeToDecisionDetail": "from receipt to approval or rejection",
+    "noDecisionYet": "no document from this period has been decided yet",
+    "noData": "no data"
+  },
+  "throughput": {
+    "heading": "Daily throughput",
+    "description": "Documents received and approved on each day of the period.",
+    "summary": "Received {{received}}, approved {{approved}}, rejected {{rejected}}, failed {{failed}}. Busiest day: {{peak}} received ({{peakDay}}).",
+    "chartLabel": "Daily throughput chart. Left and right arrows pick a day, Home and End go to the first and last day.",
+    "received": "Received",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "failed": "Failed",
+    "day": "Day",
+    "total": "Total",
+    "showTable": "Show the daily data as a table",
+    "hideTable": "Hide the table",
+    "tableCaption": "Daily throughput, {{from}} – {{to}}",
+    "dayValues": "{{day}}: received {{received}}, approved {{approved}}, rejected {{rejected}}, failed {{failed}}."
+  },
+  "stages": {
+    "heading": "Mean stage duration",
+    "description": "The mean of a stage's successful runs, without the time spent waiting in the queue.",
+    "stage": "Stage",
+    "mean": "Mean duration",
+    "runs": "Runs",
+    "noRuns": "no runs"
+  },
+  "empty": {
+    "title": "No documents were received in this period",
+    "body": "Pick a longer period or other days.",
+    "action": "Show the last 90 days"
+  }
+}

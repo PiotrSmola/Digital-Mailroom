@@ -19,14 +19,30 @@
   --color-on-accent: var(--dm-color-on-accent);
   --color-accent-subtle: var(--dm-color-accent-subtle);
   --color-focus: var(--dm-color-focus);
+  --color-neutral: var(--dm-color-neutral);
+  --color-neutral-subtle: var(--dm-color-neutral-subtle);
+  --color-neutral-border: var(--dm-color-neutral-border);
+  --color-progress: var(--dm-color-progress);
+  --color-progress-subtle: var(--dm-color-progress-subtle);
+  --color-progress-border: var(--dm-color-progress-border);
   --color-success: var(--dm-color-success);
   --color-success-subtle: var(--dm-color-success-subtle);
+  --color-success-border: var(--dm-color-success-border);
   --color-warning: var(--dm-color-warning);
   --color-warning-subtle: var(--dm-color-warning-subtle);
+  --color-warning-border: var(--dm-color-warning-border);
   --color-danger: var(--dm-color-danger);
   --color-danger-subtle: var(--dm-color-danger-subtle);
+  --color-danger-border: var(--dm-color-danger-border);
+  --color-danger-hover: var(--dm-color-danger-hover);
+  --color-on-danger: var(--dm-color-on-danger);
   --color-info: var(--dm-color-info);
   --color-info-subtle: var(--dm-color-info-subtle);
+  --color-info-border: var(--dm-color-info-border);
+  --color-backdrop: var(--dm-color-backdrop);
+  --color-skeleton: var(--dm-color-skeleton);
+
+  --shadow-overlay: var(--dm-shadow-overlay);
 
   --font-sans: var(--dm-font-sans);
   --font-mono: var(--dm-font-mono);
@@ -64,6 +80,25 @@
 
   a:hover {
     color: var(--dm-color-accent-hover);
+  }
+}
+
+/* The few motions of the panel: overlays fade or slide in when the user opens them. */
+@keyframes dm-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dm-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes dm-slide-in-left {
+  from {
+    transform: translateX(-100%);
   }
 }
 

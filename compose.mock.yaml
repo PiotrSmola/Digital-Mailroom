@@ -1,0 +1,39 @@
+# Panel preview on the mock API: the panel alone, no backend, no database.
+#
+#   scripts/dev-panel          (recommended; Ctrl+C stops, `-d` runs in the background)
+#   docker compose -p digital-mailroom-mock -f compose.mock.yaml up --build
+#
+# Vite runs with VITE_API_MOCKS=1: Mock Service Worker answers /api, /graphql and /ws in
+# the browser from the contract fixtures (docs/api/fixtures), with sign-in, filters,
+# review actions, uploads and live status changes. The data is reset on every page
+# reload. Source is bind-mounted (hot reload, polling for Windows hosts); node_modules is
+# a named volume, as in compose.dev.yaml.
+#
+# Its own project name and port (PANEL_MOCK_PORT, default 8090, 127.0.0.1 only), so it
+# runs next to the full stack (8080) without touching it.
+name: digital-mailroom-mock
+
+services:
+  web-mock:
+    build:
+      context: ./frontend
+      target: dev
+    environment:
+      VITE_API_MOCKS: "1"
+      VITE_USE_POLLING: "true"
+    ports:
+      - "127.0.0.1:${PANEL_MOCK_PORT:-8090}:8080"
+    volumes:
+      - ./frontend:/workspace/app
+      - ./docs/api:/workspace/docs/api:ro
+      - web_mock_node_modules:/workspace/node_modules
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 2s
+
+volumes:
+  web_mock_node_modules:

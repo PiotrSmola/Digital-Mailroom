@@ -7,6 +7,9 @@
 #   docker compose -f compose.test.yaml run --rm web-tests
 #   docker compose -f compose.test.yaml down -v
 #
+# End-to-end tests (Playwright, profile `e2e`; not part of scripts/check):
+#   scripts/e2e              (builds, runs, always tears down; `--screenshots` for review images)
+#
 # It has its own project name and fixed throwaway credentials, so it never touches the
 # volumes of the dev or production-like stack. scripts/check passes `-p <project>-test`
 # explicitly, so a COMPOSE_PROJECT_NAME in .env cannot redirect it to another stack.
@@ -87,9 +90,31 @@ services:
       rabbitmq:
         condition: service_healthy
 
-  # Frontend: eslint, tsc (app, tests, node configs), vitest.
+  # Frontend: API contract fixtures, codegen up to date, eslint, tsc (app, tests, node,
+  # e2e configs), vitest, production build without mocks.
   web-tests:
     build:
       context: ./frontend
       target: dev
     command: ["sh", "docker/check.sh"]
+    # The API contract (schema, OpenAPI, fixtures) lives outside the frontend build
+    # context; the mocks, the codegen check and the contract tests read it at ../docs/api.
+    volumes:
+      - ./docs/api:/workspace/docs/api:ro
+
+  # End-to-end: Playwright (browsers from the pinned image) against the panel on the mock
+  # API, started inside this container on localhost (service workers need a secure
+  # context). Results and screenshots go to ./frontend/test-results (git-ignored).
+  e2e:
+    profiles: ["e2e"]
+    build:
+      context: ./frontend
+      target: e2e
+    init: true
+    ipc: host
+    environment:
+      E2E_OUTPUT_DIR: /workspace/out
+      E2E_SCREENSHOTS: ${E2E_SCREENSHOTS:-0}
+    volumes:
+      - ./docs/api:/workspace/docs/api:ro
+      - ./frontend/test-results:/workspace/out

@@ -1,0 +1,344 @@
+{
+  "enums": {
+    "DocumentStatus": {
+      "RECEIVED": "Przyjęty",
+      "TEXT_READY": "Tekst odczytany",
+      "CLASSIFIED": "Typ rozpoznany",
+      "EXTRACTED": "Dane odczytane",
+      "NEEDS_REVIEW": "Do sprawdzenia",
+      "APPROVED": "Zatwierdzony",
+      "REJECTED": "Odrzucony",
+      "EXPORTED": "Wyeksportowany",
+      "FAILED": "Błąd przetwarzania"
+    },
+    "Stage": {
+      "text": "Odczyt tekstu",
+      "classify": "Rozpoznanie typu",
+      "extract": "Odczyt danych",
+      "validate": "Kontrola reguł",
+      "export": "Eksport"
+    },
+    "StageOutcome": {
+      "ok": "Zakończony",
+      "retry": "Ponowiony",
+      "failed": "Nieudany",
+      "skipped": "Pominięty"
+    },
+    "DocType": {
+      "invoice": "Faktura",
+      "trainee_request": "Wniosek kursanta",
+      "customer_email": "Wiadomość od klienta",
+      "unknown": "Nierozpoznany"
+    },
+    "Department": {
+      "accounting": "Księgowość",
+      "trainee_office": "Biuro kursantów",
+      "customer_service": "Obsługa klienta"
+    },
+    "ContentKind": {
+      "xml": "KSeF XML",
+      "text": "PDF z tekstem",
+      "image": "Skan lub zdjęcie",
+      "email": "E-mail"
+    },
+    "FieldState": {
+      "confirmed": "Potwierdzone",
+      "uncertain": "Niepotwierdzone",
+      "rule_failed": "Niezgodne z regułą",
+      "model_judgement": "Ocena automatyczna"
+    },
+    "FieldStateBasis": {
+      "xml": "Plik KSeF XML",
+      "source_text": "Treść dokumentu",
+      "rule": "Reguła kontrolna"
+    },
+    "UserRole": {
+      "admin": "Administrator",
+      "reviewer": "Weryfikator"
+    },
+    "FindingCode": {
+      "line_positions": "Numeracja pozycji",
+      "line_net_value": "Wartości netto pozycji",
+      "rate_totals": "Podsumowanie stawek VAT",
+      "totals": "Sumy faktury",
+      "due_date": "Termin płatności",
+      "payment": "Status zapłaty",
+      "seller_nip": "NIP sprzedawcy",
+      "buyer_nip": "NIP nabywcy",
+      "bank_account": "Numer rachunku",
+      "exemption_basis": "Podstawa zwolnienia z VAT",
+      "buyer_organization": "Nabywca",
+      "seller_not_buyer": "NIP sprzedawcy",
+      "issue_date": "Data wystawienia",
+      "duplicate": "Duplikat",
+      "unknown_doc_type": "Nierozpoznany typ dokumentu",
+      "fake_provider_unknown_file": "Plik spoza zestawu testowego",
+      "unsupported_variant": "Nieobsługiwany rodzaj faktury",
+      "no_extractor_for_type": "Brak odczytu danych dla typu",
+      "ksef_schema_invalid": "Niezgodność ze schematem KSeF",
+      "invalid_extraction": "Odrzucone dane",
+      "invalid_model_answer": "Brak użytecznego odczytu"
+    },
+    "FindingKind": {
+      "not_sequential": "pozycje nie po kolei",
+      "mismatch": "niezgodna wartość",
+      "missing_rate": "brak stawki",
+      "unexpected_rate": "nadmiarowa stawka",
+      "duplicate_rate": "powtórzona stawka",
+      "net_mismatch": "niezgodne netto",
+      "vat_mismatch": "niezgodny VAT",
+      "gross_mismatch": "niezgodne brutto",
+      "before_issue_date": "przed datą wystawienia",
+      "checksum": "błędna cyfra kontrolna",
+      "missing": "brak wartości",
+      "unexpected": "zbędna wartość",
+      "paid_without_date": "zapłacona bez daty",
+      "date_without_paid": "data zapłaty bez zapłaty",
+      "not_organization": "inny nabywca",
+      "same_as_buyer": "ten sam NIP co nabywca",
+      "organization_seller": "nasza organizacja jako sprzedawca",
+      "after_reference_date": "data późniejsza niż dzień otrzymania",
+      "already_received": "już otrzymana",
+      "not_fa3": "faktura spoza schematu FA(3)",
+      "correction": "faktura korygująca",
+      "advance": "faktura zaliczkowa",
+      "settlement": "faktura rozliczeniowa",
+      "simplified": "faktura uproszczona",
+      "foreign_currency": "faktura w walucie obcej",
+      "margin_scheme": "faktura w procedurze marży",
+      "reverse_charge": "faktura z odwrotnym obciążeniem",
+      "split_payment": "faktura z mechanizmem podzielonej płatności",
+      "cash_accounting": "faktura rozliczana metodą kasową",
+      "self_billing": "samofakturowanie",
+      "new_means_of_transport": "faktura na nowy środek transportu",
+      "triangular": "faktura w transakcji trójstronnej",
+      "cross_border": "faktura w transakcji zagranicznej",
+      "special_procedure": "faktura w procedurze szczególnej",
+      "taxi_lump_sum": "faktura z ryczałtem taksówkowym",
+      "buyer_without_nip": "faktura dla nabywcy bez NIP",
+      "settlement_adjustment": "faktura z rozliczeniem zmieniającym kwotę do zapłaty",
+      "gross_pricing": "faktura liczona od cen brutto",
+      "discount": "faktura z rabatem",
+      "historical_vat_rate": "faktura z historyczną stawką VAT",
+      "no_lines": "faktura bez pozycji",
+      "incomplete_line": "faktura z niepełną pozycją",
+      "buyer_incomplete": "faktura z niepełnymi danymi nabywcy",
+      "partial_payment": "faktura zapłacona częściowo",
+      "ksef_xml": "z pliku KSeF",
+      "model": "odczytane automatycznie"
+    },
+    "StageErrorCode": {
+      "unexpected_error": "Nieoczekiwany błąd etapu",
+      "stage_timeout": "Etap trwał zbyt długo",
+      "invalid_stage_result": "Etap zwrócił niepoprawny wynik",
+      "file_not_found": "Nie znaleziono zapisanego pliku",
+      "unsupported_file_type": "Nieobsługiwany typ pliku",
+      "corrupt_file": "Uszkodzony plik",
+      "llm_provider_not_configured": "Odczyt automatyczny nie jest skonfigurowany",
+      "llm_provider_unavailable": "Usługa odczytu automatycznego nie odpowiada",
+      "llm_request_rejected": "Usługa odczytu automatycznego odrzuciła żądanie",
+      "invalid_stage_input": "Brak danych potrzebnych do etapu"
+    },
+    "RejectionReason": {
+      "duplicate": "Duplikat",
+      "not_for_organization": "Nie dotyczy naszej firmy",
+      "illegible": "Nieczytelny",
+      "incorrect_content": "Błędna treść",
+      "unsupported_document": "Dokument nieobsługiwany",
+      "other": "Inny powód"
+    },
+    "DocumentAction": {
+      "approve": "Zatwierdź",
+      "approve_with_corrections": "Popraw i zatwierdź",
+      "reject": "Odrzuć",
+      "retry": "Ponów",
+      "reclassify": "Zmień typ"
+    },
+    "ReviewDecision": {
+      "approved": "Zatwierdzony",
+      "rejected": "Odrzucony"
+    },
+    "DocumentOrder": {
+      "received_at_desc": "Najnowsze najpierw",
+      "received_at_asc": "Najstarsze najpierw",
+      "updated_at_desc": "Ostatnio zmienione"
+    }
+  },
+  "fieldStateHint": {
+    "confirmed": "Wartość znaleziona w treści dokumentu albo potwierdzona regułą.",
+    "uncertain": "Odczytano automatycznie, ale tej wartości nie znaleziono w treści dokumentu. Sprawdź ją.",
+    "rule_failed": "Reguła kontrolna wskazuje tę wartość jako błędną.",
+    "model_judgement": "Ocena odczytana automatycznie; z natury nie występuje wprost w treści dokumentu."
+  },
+  "fieldStateBasisHint": {
+    "xml": "Wartość pochodzi wprost z pliku KSeF XML.",
+    "source_text": "Wartość znaleziona w treści dokumentu.",
+    "rule": "Wartość potwierdzona przez kontrolę „{{rule}}”."
+  },
+  "vatRate": {
+    "23": "23%",
+    "8": "8%",
+    "5": "5%",
+    "0 KR": "0% (kraj)",
+    "zw": "zw. (zwolnione)"
+  },
+  "paymentForm": {
+    "1": "Gotówka",
+    "2": "Karta",
+    "3": "Bon",
+    "4": "Czek",
+    "5": "Kredyt",
+    "6": "Przelew",
+    "7": "Płatność mobilna"
+  },
+  "findings": {
+    "line_positions": {
+      "not_sequential": "Pozycje faktury nie są numerowane po kolei: {{positions}}."
+    },
+    "line_net_value": {
+      "mismatch": "Pozycja {{position}}: wartość netto {{value}} nie zgadza się z ilością i ceną (oczekiwano {{expected}})."
+    },
+    "rate_totals": {
+      "duplicate_rate": "Stawka {{rate}} występuje w podsumowaniu więcej niż raz.",
+      "unexpected_rate": "Podsumowanie zawiera stawkę {{rate}} (netto {{net}}, VAT {{vat}}), której nie ma w pozycjach.",
+      "net_mismatch": "Stawka {{rate}}: netto {{value}} nie zgadza się z pozycjami (oczekiwano {{expected}}).",
+      "vat_mismatch": "Stawka {{rate}}: VAT {{value}} nie zgadza się z kwotą netto (oczekiwano {{expected}}).",
+      "missing_rate": "W podsumowaniu brakuje stawki {{rate}} (netto pozycji: {{expected}})."
+    },
+    "totals": {
+      "net_mismatch": "Suma netto {{value}} nie zgadza się z podsumowaniem stawek (oczekiwano {{expected}}).",
+      "vat_mismatch": "Suma VAT {{value}} nie zgadza się z podsumowaniem stawek (oczekiwano {{expected}}).",
+      "gross_mismatch": "Suma brutto {{value}} nie równa się sumie netto i VAT (oczekiwano {{expected}})."
+    },
+    "due_date": {
+      "before_issue_date": "Termin płatności {{due_date}} przypada przed datą wystawienia {{issue_date}}."
+    },
+    "payment": {
+      "paid_without_date": "Faktura jest oznaczona jako zapłacona, ale nie ma daty zapłaty.",
+      "date_without_paid": "Podano datę zapłaty {{payment_date}}, ale faktura nie jest oznaczona jako zapłacona."
+    },
+    "seller_nip": {
+      "checksum": "NIP sprzedawcy {{nip}} ma błędną cyfrę kontrolną."
+    },
+    "buyer_nip": {
+      "checksum": "NIP nabywcy {{nip}} ma błędną cyfrę kontrolną."
+    },
+    "bank_account": {
+      "missing": "Brak numeru rachunku do przelewu.",
+      "checksum": "Numer rachunku {{bank_account}} ma błędne cyfry kontrolne."
+    },
+    "exemption_basis": {
+      "missing": "Faktura ma pozycje zwolnione z VAT, ale brak podstawy zwolnienia.",
+      "unexpected": "Podano podstawę zwolnienia ({{exemption_basis}}), choć żadna pozycja nie jest zwolniona z VAT."
+    },
+    "buyer_organization": {
+      "not_organization": "Nabywca o NIP {{nip}} to nie nasza firma (nasz NIP: {{expected}})."
+    },
+    "seller_not_buyer": {
+      "same_as_buyer": "NIP sprzedawcy {{nip}} jest taki sam jak NIP nabywcy.",
+      "organization_seller": "NIP sprzedawcy {{nip}} należy do naszej organizacji."
+    },
+    "issue_date": {
+      "after_reference_date": "Data wystawienia {{issue_date}} jest późniejsza niż dzień otrzymania {{reference_date}}."
+    },
+    "duplicate": {
+      "already_received": "Faktura {{number}} od sprzedawcy o NIP {{seller_nip}} została już otrzymana."
+    },
+    "unknown_doc_type": {
+      "default": "Nie udało się automatycznie rozpoznać typu dokumentu. Wybierz typ ręcznie."
+    },
+    "fake_provider_unknown_file": {
+      "default": "System działa w trybie testowym (LLM_PROVIDER=fake), który rozpoznaje tylko pliki z zestawu przykładowego. Wybierz typ ręcznie albo ustaw prawdziwy model w pliku .env i uruchom system ponownie."
+    },
+    "unsupported_variant": {
+      "default": "To {{variant}}: takich faktur system nie odczytuje automatycznie. Wpisz dane ręcznie albo odrzuć dokument.",
+      "element": "Element pliku: {{element}}.",
+      "elementValue": "Element pliku: {{element}} = {{value}}."
+    },
+    "no_extractor_for_type": {
+      "default": "Dla typu „{{doc_type}}” nie ma jeszcze automatycznego odczytu danych."
+    },
+    "ksef_schema_invalid": {
+      "default": "Plik KSeF nie jest zgodny ze schematem FA(3) (liczba problemów: {{count}})."
+    },
+    "invalid_extraction": {
+      "ksef_xml": "Dane z pliku KSeF nie przeszły kontroli formatu (liczba problemów: {{count}}). Wpisz je ręcznie.",
+      "model": "Dane odczytane automatycznie nie przeszły kontroli formatu (liczba problemów: {{count}}). Wpisz je ręcznie."
+    },
+    "invalid_model_answer": {
+      "default": "Odczyt automatyczny nie dał użytecznego wyniku mimo ponownych prób. Wybierz typ dokumentu albo wpisz dane ręcznie."
+    },
+    "fallback": "Reguła „{{rule}}” zgłosiła uwagę.",
+    "passedCount_one": "{{count}} kontrola bez uwag",
+    "passedCount_few": "{{count}} kontrole bez uwag",
+    "passedCount_many": "{{count}} kontroli bez uwag",
+    "passedCount_other": "{{count}} kontroli bez uwag"
+  },
+  "errors": {
+    "codes": {
+      "not_authenticated": "Sesja wygasła. Zaloguj się ponownie.",
+      "invalid_credentials": "Nieprawidłowy e-mail lub hasło.",
+      "too_many_requests": "Za dużo nieudanych prób logowania. Odczekaj chwilę i spróbuj ponownie.",
+      "forbidden": "Nie masz uprawnień do tej operacji.",
+      "origin_not_allowed": "Serwer odrzucił żądanie z tego adresu. Otwórz panel pod adresem podanym w konfiguracji systemu.",
+      "not_found": "Nie znaleziono zasobu.",
+      "method_not_allowed": "Serwer nie obsługuje tej operacji.",
+      "invalid_request": "Serwer odrzucił dane żądania jako niepoprawne.",
+      "internal_error": "Błąd po stronie serwera. Spróbuj ponownie za chwilę.",
+      "missing_file": "Nie wybrano pliku.",
+      "empty_file": "Wybrany plik jest pusty.",
+      "invalid_upload": "Nie udało się przesłać pliku. Spróbuj ponownie, po jednym pliku naraz.",
+      "file_too_large": "Plik jest za duży. Największy dozwolony rozmiar to 10 MB.",
+      "unsupported_file_type": "Ten typ pliku nie jest obsługiwany. Prześlij PDF, JPEG, PNG, XML (KSeF) albo e-mail (.eml).",
+      "duplicate_document": "Ten plik został już przesłany.",
+      "document_not_found": "Nie znaleziono dokumentu albo nie masz do niego dostępu.",
+      "page_not_found": "Ta strona dokumentu nie istnieje.",
+      "document_version_conflict": "Dokument zmienił się w międzyczasie. Widok pokazuje już aktualną wersję: sprawdź ją i spróbuj ponownie.",
+      "document_not_reviewable": "Tego dokumentu nie można już zatwierdzić, bo zmienił się jego status.",
+      "document_not_rejectable": "Tego dokumentu nie można już odrzucić, bo zmienił się jego status.",
+      "document_not_retryable": "Tego dokumentu nie można ponowić, bo nie ma już statusu błędu.",
+      "document_not_stuck": "Tego dokumentu nie można teraz ponowić: przetwarzanie trwa albo zmieniło się niedawno.",
+      "document_not_reclassifiable": "Typu tego dokumentu nie można już zmienić, bo zmienił się jego status.",
+      "document_type_required": "Najpierw wybierz typ dokumentu.",
+      "invalid_document_data": "Niektóre pola mają niepoprawny format. Popraw zaznaczone pola.",
+      "document_data_required": "Brak danych do zatwierdzenia. Wpisz je ręcznie.",
+      "document_data_not_supported": "Dla tego typu dokumentu nie można jeszcze zapisywać danych.",
+      "note_required": "Przy powodzie „Inny powód” wpisz uzasadnienie.",
+      "invalid_cursor": "Lista zmieniła się w międzyczasie. Wróć do pierwszej strony.",
+      "invalid_date_range": "Nieprawidłowy zakres dat: początek nie może być po końcu, a zakres nie może przekraczać 366 dni.",
+      "network_error": "Brak połączenia z serwerem. Sprawdź sieć i spróbuj ponownie.",
+      "unexpected_response": "Serwer zwrócił nieoczekiwaną odpowiedź. Spróbuj ponownie."
+    },
+    "retryAfterSeconds": "Kolejna próba będzie możliwa za {{count}} s.",
+    "retryAfterMinutes": "Kolejna próba będzie możliwa za {{count}} min.",
+    "fieldTypes": {
+      "missing": "To pole jest wymagane.",
+      "string_pattern_mismatch": "Niepoprawny format.",
+      "string_too_short": "Za mało znaków.",
+      "string_too_long": "Za dużo znaków.",
+      "greater_than": "Wartość musi być większa od zera.",
+      "greater_than_equal": "Wartość jest za mała.",
+      "less_than_equal": "Wartość jest za duża.",
+      "too_short": "Za mało pozycji.",
+      "extra_forbidden": "Tego pola nie można przesłać.",
+      "date_from_datetime_parsing": "Niepoprawna data.",
+      "fallback": "Niepoprawna wartość."
+    }
+  },
+  "validation": {
+    "required": "To pole jest wymagane.",
+    "tooLong": "Za dużo znaków.",
+    "amount": "Wpisz kwotę, np. 1234,50 (najwyżej 2 miejsca po przecinku).",
+    "unitPrice": "Wpisz cenę, np. 12,50 (najwyżej 8 miejsc po przecinku, bez minusa).",
+    "quantity": "Wpisz ilość większą od zera, np. 2 albo 0,5 (najwyżej 6 miejsc po przecinku).",
+    "date": "Wpisz datę w formacie RRRR-MM-DD.",
+    "nip": "NIP to 10 cyfr (myślniki, spacje i prefiks PL są pomijane).",
+    "bankAccount": "Numer rachunku to 26 cyfr (spacje i prefiks PL są pomijane).",
+    "countryCode": "Kod kraju to dwie litery, np. PL.",
+    "position": "Wpisz numer pozycji: liczbę całkowitą od 1.",
+    "vatRate": "Wybierz stawkę VAT.",
+    "paymentForm": "Wybierz formę płatności z listy.",
+    "minLines": "Faktura musi mieć co najmniej jedną pozycję.",
+    "minRates": "Faktura musi mieć co najmniej jeden wiersz podsumowania stawek."
+  }
+}

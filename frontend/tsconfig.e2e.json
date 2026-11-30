@@ -1,0 +1,10 @@
+{
+  // Playwright end-to-end tests and their config: Node.js plus DOM types (code passed to
+  // page.evaluate runs in the browser).
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  "include": ["e2e", "playwright.config.ts"]
+}
