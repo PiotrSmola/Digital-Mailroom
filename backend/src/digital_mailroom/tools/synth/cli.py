@@ -5,10 +5,9 @@
     ... python -m digital_mailroom.tools.synth --examples
     ... python -m digital_mailroom.tools.synth --image-profiles phone_hard --forms image
 
-Every file gets its own invoice number (`sibling_numbers`: the XML keeps the record's
-number, the PDF and the image continue the seller's running number), so the forms of one
-record are not duplicates of each other. Every XML is schema-valid: the KSeF renderer
-validates its own output against the bundled FA(3) schema and refuses a record FA(3)
+Every file gets its own invoice number. The XML takes the first available number for
+the record and the PDF and image continue the seller's sequence. The KSeF renderer validates
+its output against the bundled FA(3) schema and refuses a record FA(3)
 cannot express. A record that cannot be rendered fails the run (exit code 1, naming the
 record and the file) and no manifest is written. An image's entry records the degradation
 values drawn for it (`pdf_to_image_with_params`).
@@ -325,10 +324,13 @@ def _invoices(options: Options) -> list[ManifestEntry]:
         raise GenerationError(f"cannot generate the records: {error}") from error
     entries: list[ManifestEntry] = []
     split_counts: Counter[Split] = Counter()
+    used_numbers: set[str] = set()
     for index, record in enumerate(records):
         if options.invoice_defects:
             record = with_evaluation_defect(record, options.seed, index)
-        numbers = sibling_numbers(record, len(_NUMBER_SLOT))
+        # Reserve all forms so selecting a subset gives each file the same number.
+        numbers = sibling_numbers(record, len(_NUMBER_SLOT), used=used_numbers)
+        used_numbers.update(numbers)
         split = split_for(options.seed, index)
         pool = _INVOICE_LAYOUTS[split] if options.vary_invoice_layouts else (PDF_LAYOUT,)
         layout = pool[split_counts[split] % len(pool)]
