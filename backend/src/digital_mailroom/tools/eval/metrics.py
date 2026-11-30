@@ -4,7 +4,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from digital_mailroom.domain.rules.bank_account import normalize_nrb
@@ -62,6 +62,7 @@ class Observation:
     approved: bool
     rules_passed: bool
     seconds: Mapping[Stage, float]
+    variant_approvals: Mapping[str, bool] = field(default_factory=dict)
 
     @property
     def fields(self) -> tuple[int, int]:
@@ -130,11 +131,17 @@ def markdown(observations: Sequence[Observation], *, provider: str) -> str:
             "| --- | ---: | ---: | ---: |",
         ]
     )
-    for label, approvals in (
+    policies = [
         ("Extraction only", [row.extracted is not None for row in observations]),
         ("Extraction and rules", [row.rules_passed for row in observations]),
         ("Full pipeline", [row.approved for row in observations]),
-    ):
+    ]
+    variants = dict.fromkeys(label for row in observations for label in row.variant_approvals)
+    policies.extend(
+        (label, [row.variant_approvals.get(label, False) for row in observations])
+        for label in variants
+    )
+    for label, approvals in policies:
         paired = list(zip(correct, approvals, strict=True))
         accurate = _ratio(sum(ok and approved for ok, approved in paired), sum(approvals))
         attention = _ratio(
