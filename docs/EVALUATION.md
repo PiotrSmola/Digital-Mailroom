@@ -44,6 +44,10 @@ text layer. Extraction matched all 47 fields and the pipeline approved the invoi
 stages took 1,352 seconds, including 117 seconds for classification and 1,232 for extraction.
 These results cover individual samples under the available CPU load.
 
+In a separate evidence comparison, the extraction was held fixed at the scan's expected values.
+Tesseract evidence, a fresh Qwen3-VL transcript, and the two sources combined each supported
+approval of that invoice. The comparison checks the evaluator's transcription and validation paths.
+
 ## Delivery
 
 An authenticated upload of an approved KSeF fixture reached the Laravel receiver over the signed
