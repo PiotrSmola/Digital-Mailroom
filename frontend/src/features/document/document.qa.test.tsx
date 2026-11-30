@@ -438,7 +438,7 @@ describe('document details: approving with corrections', () => {
     const approve = calls.find((call) => call.url.endsWith('/approve'));
     expect(validate?.body).toMatchObject({ data: { totalGross: '3300.00' } });
     expect(approve?.body).toMatchObject({ version: 5, data: { totalGross: '3300.00' } });
-    expect(record(IDS.ruleFailedPdf).final?.totalGross).toBe('3300.00');
+    expect(record(IDS.ruleFailedPdf).final).toMatchObject({ totalGross: '3300.00' });
     expect(record(IDS.ruleFailedPdf).finalFindings.some((finding) => !finding.passed && finding.code === 'totals')).toBe(true);
     server.events.removeAllListeners();
   });

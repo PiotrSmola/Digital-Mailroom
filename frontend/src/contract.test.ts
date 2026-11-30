@@ -109,7 +109,7 @@ describe('finding sentences', () => {
   const rows = findingRows();
 
   it('the README table was read', () => {
-    // 28 rows; unsupported_variant expands to its 25 kinds, invalid_extraction to 2.
+    // Preserve coverage of the expanded unsupported variants and extraction error kinds.
     expect(rows.length).toBeGreaterThan(40);
     expect(new Set(rows.map((row) => row.code))).toEqual(new Set(SCHEMA_ENUMS.FindingCode));
   });

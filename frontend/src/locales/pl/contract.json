@@ -266,6 +266,30 @@
     "duplicate": {
       "already_received": "Faktura {{number}} od sprzedawcy o NIP {{seller_nip}} została już otrzymana."
     },
+    "trainee_number_format": {
+      "invalid_format": "Numer kursanta {{trainee_number}} musi zaczynać się od litery K, po której następuje sześć cyfr."
+    },
+    "request_kind": {
+      "not_allowed": "Typ wniosku {{request_kind}} nie jest obsługiwany. Dozwolone typy to {{allowed}}."
+    },
+    "trainee_registry": {
+      "unknown_trainee": "W rejestrze brakuje kursanta o numerze {{trainee_number}}.",
+      "name_mismatch": "We wniosku podano {{full_name}}. W rejestrze pod numerem {{trainee_number}} widnieje {{expected}}.",
+      "unknown_course": "W rejestrze brakuje kursu o kodzie {{course_code}}.",
+      "not_enrolled": "Kursant {{trainee_number}} nie jest zapisany na kurs {{course_code}}. Kursy w rejestrze to {{enrolled}}."
+    },
+    "request_date": {
+      "after_reference_date": "Data wniosku {{request_date}} jest późniejsza niż dzień otrzymania {{reference_date}}."
+    },
+    "sender_address": {
+      "invalid_address": "Adres e-mail nadawcy {{sender}} jest nieprawidłowy."
+    },
+    "email_category": {
+      "not_allowed": "Kategoria wiadomości {{category}} nie jest obsługiwana. Dozwolone kategorie to {{allowed}}."
+    },
+    "email_urgency": {
+      "not_allowed": "Poziom pilności {{urgency}} nie jest obsługiwany. Dozwolone poziomy to {{allowed}}."
+    },
     "unknown_doc_type": {
       "default": "Nie udało się automatycznie rozpoznać typu dokumentu. Wybierz typ ręcznie."
     },
