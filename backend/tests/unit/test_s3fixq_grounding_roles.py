@@ -207,6 +207,18 @@ SIDE_BY_SIDE = (
     "NIP: 418-825-03-02 NIP: 583-274-10-92\n"
     "Lp. Nazwa towaru\n"
 )
+LABELLED_COLUMNS = (
+    "SPRZEDAWCA NABYWCA\n"
+    "Nazwa: Hotel Janowiak sp. z o.o. Nazwa: Centrum Szkoleń Wektra\n"
+    "Końcowy fragment nazwy i kontakt do obu stron\n"
+    "Adres: al. Główna 406 Adres: ul. Wektorowa 12\n"
+    "Pokój 1 Pokój 2\n"
+    "Budynek A Budynek B\n"
+    "Piętro 1 Piętro 2\n"
+    "79-104 Skierniewice 90-361 Łódź\n"
+    "NIP: 418-825-03-02 NIP: 583-274-10-92\n"
+    "Lp. Nazwa towaru\n"
+)
 STACKED = (
     "SPRZEDAWCA\nHotel Janowiak sp. z o.o.\nal. Glowna 406\n79-104 Skierniewice\n"
     "NIP: 418-825-03-02\n"
@@ -223,19 +235,28 @@ def ground(data: dict[str, Any], text: str, *, ocr: bool = True) -> dict[str, Gr
     return ground_fields(data, text, ocr=ocr)
 
 
-@pytest.mark.parametrize("text", [SIDE_BY_SIDE, STACKED])
+@pytest.mark.parametrize("text", [SIDE_BY_SIDE, STACKED, LABELLED_COLUMNS])
 def test_each_party_is_grounded_in_its_own_section(text: str) -> None:
     result = ground({"seller": SELLER, "buyer": BUYER}, text)
     assert result["seller.nip"].grounded
     assert result["buyer.nip"].grounded
     assert result["seller.name"].grounded
     assert result["buyer.name"].grounded
+    assert result["seller.address_line1"].grounded
+    assert result["buyer.address_line1"].grounded
 
 
-@pytest.mark.parametrize("text", [SIDE_BY_SIDE, STACKED])
+@pytest.mark.parametrize("text", [SIDE_BY_SIDE, STACKED, LABELLED_COLUMNS])
 def test_swapped_parties_are_not_grounded(text: str) -> None:
     result = ground({"seller": BUYER, "buyer": SELLER}, text)
-    for path in ("seller.nip", "buyer.nip", "seller.name", "buyer.name"):
+    for path in (
+        "seller.nip",
+        "buyer.nip",
+        "seller.name",
+        "buyer.name",
+        "seller.address_line1",
+        "buyer.address_line1",
+    ):
         assert not result[path].grounded, path
 
 
@@ -313,6 +334,26 @@ def test_a_date_inside_another_dates_window_is_not_grounded() -> None:
     text = "Termin płatności: 26.03.2026\n"
     result = ground({"issue_date": "2026-03-26"}, text, ocr=False)
     assert not result["issue_date"].grounded
+
+
+@pytest.mark.parametrize("ocr", [False, True])
+def test_date_grid_attaches_values_to_their_columns(ocr: bool) -> None:
+    text = "Data wystawienia: Data sprzedaży:\n12.03.2026 10.03.2026\nTermin płatności: 26.03.2026"
+    data = {**DATES, "sale_date": "2026-03-10"}
+    actual = ground(data, text, ocr=ocr)
+    assert all(result.grounded for result in actual.values())
+    assert actual["issue_date"].evidence is not None
+    assert actual["issue_date"].evidence.text == "12.03.2026"
+
+    swapped = {**data, "issue_date": data["sale_date"], "sale_date": data["issue_date"]}
+    actual = ground(swapped, text, ocr=ocr)
+    assert not actual["issue_date"].grounded and not actual["sale_date"].grounded
+
+
+def test_incomplete_date_grid_does_not_confirm_either_date() -> None:
+    text = "Data wystawienia: Data sprzedaży:\n12.03.2026"
+    data = {**DATES, "payment": {"due_date": "2026-03-12"}}
+    assert not any(result.grounded for result in ground(data, text, ocr=False).values())
 
 
 ACCOUNT = "61109010140000071219812874"
