@@ -278,7 +278,7 @@ def test_pdf_text_gives_the_visible_text_of_every_page_as_text() -> None:
 def test_the_example_pdfs_keep_their_whole_text_layer() -> None:
     lines = (EXAMPLES / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
     pdfs = [entry for line in lines if (entry := json.loads(line))["path"].endswith(".pdf")]
-    assert len(pdfs) == 3
+    assert len(pdfs) == 5
     for entry in pdfs:
         data = (EXAMPLES / entry["path"]).read_bytes()
         document = pypdfium2.PdfDocument(data)
