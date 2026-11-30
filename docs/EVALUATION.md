@@ -30,9 +30,11 @@ the existing LM Studio provider against the OpenAI-compatible endpoint.
 | `invoice/pdf/0000.pdf` | 0 / 47 | Review after the model returned data that failed schema validation | 574 s |
 | `invoice/image/0000-scan.jpg` | 45 / 50 | Review after one model correction and business validation | 796 s |
 
-The initial Gemma 4 12B Q4_K_M run reached a healthy endpoint. The first PDF exceeded the
-classification budget and the retry advanced to extraction, which also hit its time limit. The
-Qwen table records two individual samples under the available CPU load.
+The initial Gemma 4 12B Q4_K_M run hit the classification and extraction time limits. A second
+run used an 8,192-token context with reasoning disabled and processed the PDF from its visible
+text layer. Extraction matched all 47 fields and the pipeline approved the invoice. The measured
+stages took 1,352 seconds, including 117 seconds for classification and 1,232 for extraction.
+These results cover individual samples under the available CPU load.
 
 ## Delivery
 
@@ -42,5 +44,7 @@ list. The Laravel suite passed all 67 tests.
 
 Two Chromium tests used the production panel through nginx. They covered login, upload, status
 updates over WebSocket, logout and downloading approved invoices as CSV and XML.
+The mock-backed Chromium suite passed 41 functional and accessibility tests. Twelve optional
+screenshot scenarios were skipped. All 975 frontend tests passed.
 
 [Run the evaluator](../backend/src/digital_mailroom/tools/eval/README.md)
