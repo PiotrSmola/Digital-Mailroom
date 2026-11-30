@@ -1,0 +1,46 @@
+# Cloud evaluation
+
+The November 30, 2026 run used synthetic documents on a shared cloud machine with four virtual CPUs.
+It exercised intake, PostgreSQL, the outbox, RabbitMQ, the workers and the validation rules.
+
+## Corpus
+
+The generator produced 150 files for 50 invoice records, with 50 examples of each form and 150
+distinct invoice numbers. The test split contained 45 files. The generator inserted 30 deliberate
+defects across the corpus. All file digests matched the manifest.
+
+```bash
+python -m digital_mailroom.tools.synth --count 50 --trainee-requests 0 --emails 0 \
+  --vary-invoice-layouts --invoice-defects
+```
+
+## Held-out KSeF invoices
+
+The XML parser matched all 626 fields across 15 invoices. The pipeline approved all 13 correct
+invoices and sent both invoices with a deliberate defect for review. An extraction-only policy would
+have approved all 15 because all 15 had structured data. The rules caught both defects.
+
+## Live model on CPU
+
+Qwen3-VL 2B ran in llama.cpp with Docker Model Runner weights in `UD-Q4_K_XL` format. The run used an 8,192-token context and 1,280-pixel image size limit. The application used
+the existing LM Studio provider against the OpenAI-compatible endpoint.
+
+| Example | Correct fields | Pipeline outcome | Time across stages |
+| --- | ---: | --- | ---: |
+| `invoice/pdf/0000.pdf` | 0 / 47 | Review after the model returned data that failed schema validation | 574 s |
+| `invoice/image/0000-scan.jpg` | 45 / 50 | Review after one model correction and business validation | 796 s |
+
+The initial Gemma 4 12B Q4_K_M run reached a healthy endpoint. The first PDF exceeded the
+classification budget and the retry advanced to extraction, which also hit its time limit. The
+Qwen table records two individual samples under the available CPU load.
+
+## Delivery
+
+An authenticated upload of an approved KSeF fixture reached the Laravel receiver over the signed
+webhook. The worker recorded HTTP 201 and `EXPORTED`, and the invoice appeared in the receiver’s
+list. The Laravel suite passed all 67 tests.
+
+Two Chromium tests used the production panel through nginx. They covered login, upload, status
+updates over WebSocket, logout and downloading approved invoices as CSV and XML.
+
+[Run the evaluator](../backend/src/digital_mailroom/tools/eval/README.md)
