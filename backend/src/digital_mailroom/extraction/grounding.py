@@ -63,9 +63,6 @@ from digital_mailroom.extraction import normalizers
 # Fewer letters and digits than this: grounded only near a label or the row's anchor.
 SHORT_VALUE_LENGTH: Final = 4
 # How far after the end of a label a short value may start (normalised characters).
-# Known layout limit (stage 7, new invoice layouts): a label is followed by its value; a
-# header row of date labels with the dates on the next line ("Data wystawienia Data
-# sprzedaży\n12.03.2026 10.03.2026") leaves those dates uncertain.
 LABEL_WINDOW: Final = 60
 # How far after an account label ("Numer rachunku") its account may start: a bank's name
 # may come first.
@@ -86,11 +83,7 @@ PARTY_SECTION_LENGTH: Final = 250
 PARTY_TAIL_LINES: Final = 2
 # Two columns side by side (OCR of a two-column layout): the lines after the line that
 # holds both headers ("SPRZEDAWCA NABYWCA").
-# Known layout limits (stage 7, new invoice layouts): the column of a value is told by
-# whether it starts its line, so blocks taller than this many lines and lines prefixed
-# with "Nazwa:" / "Adres:" in both columns are not told apart (deciding by character
-# offset would be needed).
-PARTY_COLUMN_LINES: Final = 6
+PARTY_COLUMN_LINES: Final = 12
 # "Do zapłaty" / "Zapłacono" and the amount or date that belongs to it: at most this many
 # characters apart, with no digit between them.
 PAID_WINDOW: Final = 40
@@ -397,8 +390,10 @@ _LABEL_GAP: Final = re.compile(r"[\W_]*(?:(?:nr|numer|no)(?!\w)[\W_]*)?")
 _NUMBER_PREFIX: Final = re.compile(r"(?:fv|f-ra|faktura)(?![^\W\d_])")
 # A section has content when it holds a word of two characters or more.
 _CONTENT: Final = re.compile(r"\w{2,}")
-# What may precede a left-column value at its line's start: marks, `NIP:`, `PL`.
-_LINE_PREFIX: Final = re.compile(r"[\W_]*(?:nip[\W_]*)?(?:pl[\W_]*)?")
+# What may precede a left-column value at its line's start.
+_LINE_PREFIX: Final = re.compile(r"[\W_]*(?:nip[\W_]*|(?:nazwa|adres)\s*:[\W_]*)?(?:pl[\W_]*)?")
+_PARTY_CELL_LABEL: Final = re.compile(r"(?<!\w)(nazwa|adres|nip)\s*:")
+_PARTY_COLUMN_END: Final = re.compile(r"^(?:lp\.|forma p[łl]atno[śs]ci\b|razem\b)")
 # A line of two party blocks side by side: two NIPs or two postal codes on it.
 _TWO_PARTIES: Final = re.compile(
     r"(?<!\w)nip(?!\w).*(?<!\w)nip(?!\w)|(?<!\d)\d{2}-\d{3}(?!\d).*(?<!\d)\d{2}-\d{3}(?!\d)"
@@ -521,6 +516,14 @@ def _inside(span: Span, windows: list[Span]) -> bool:
     return any(span[0] >= low and span[1] <= high for low, high in windows)
 
 
+def _date_row_contains_only(text: str, start: int, end: int, cells: list[Span]) -> bool:
+    edges = [(start, start), *cells, (end, end)]
+    return all(
+        left[1] <= right[0] and not text[left[1] : right[0]].strip(" :.,;|\t")
+        for left, right in itertools.pairwise(edges)
+    )
+
+
 def _inside_any(spans: tuple[Span, ...], windows: list[Span]) -> tuple[Span, ...]:
     """The spans (sorted by start, as found) that lie inside one of `windows`: a value
     printed in every row (`10,00`) has as many occurrences as there are rows."""
@@ -583,6 +586,7 @@ class _Grounder:
         self._anchor_paths: set[str] = set()
         self._rows: list[Span] | None = None
         self._other_dates: list[Span] | None = None
+        self._date_grid_rows: list[Span] = []
         self._ends: dict[FieldKind, list[int]] = {}
 
     @property
@@ -899,18 +903,63 @@ class _Grounder:
             starts = self._ends[kind] = sorted(found)
         return starts
 
+    def _paired_date_windows(self, labels: dict[str, tuple[Span, ...]]) -> dict[Span, Span]:
+        """Pair each date heading with the cell in the same column of the next row."""
+        text = self._source.text
+        rows: dict[Span, list[tuple[Span, str]]] = {}
+        for path, spans in labels.items():
+            for start, end in spans:
+                row_start = text.rfind("\n", 0, start) + 1
+                row_end = text.find("\n", start)
+                if row_end >= end:
+                    rows.setdefault((row_start, row_end), []).append(((start, end), path))
+
+        pairs: dict[Span, Span] = {}
+        for (start, end), headings in rows.items():
+            if len(headings) < 2 or len({path for _, path in headings}) != len(headings):
+                continue
+            cells = sorted(span for span, _ in headings)
+            if not _date_row_contains_only(text, start, end, cells):
+                continue
+            value_start = end + 1
+            value_end = text.find("\n", value_start)
+            if value_end < 0:
+                value_end = len(text)
+            values = [
+                match.span()
+                for match in _compiled(_ANY_DATE).finditer(text, value_start, value_end)
+            ]
+            if not values:
+                continue
+            self._date_grid_rows.append((value_start, value_end))
+            # With a missing or ambiguous cell, keep every date in the row uncertain.
+            pairs.update({cell: (cell[1], cell[1]) for cell in cells})
+            if len(values) == len(cells) and _date_row_contains_only(
+                text, value_start, value_end, values
+            ):
+                pairs.update(zip(cells, values, strict=True))
+        return pairs
+
     def _role_windows(self, kind: FieldKind) -> dict[str, list[Span]]:
         """Per generic path of a `label_bound` field of `kind`: the windows after its
         printed labels, each ending at the next date label (dates) or the next such
         label of any of these fields."""
         windows = self._roles.get(kind)
         if windows is None:
-            windows = {}
-            for generic, spec in self.registry.items():
-                if spec.label_bound and spec.kind is kind:
-                    labels = list(self._label_spans(spec.labels))
-                    if labels:
-                        windows[generic] = self._bounded(labels, kind)
+            labels = {
+                path: self._label_spans(spec.labels)
+                for path, spec in self.registry.items()
+                if spec.label_bound and spec.kind is kind
+            }
+            paired = self._paired_date_windows(labels) if kind is FieldKind.DATE else {}
+            windows = {
+                path: [
+                    paired.get(label, default)
+                    for label, default in zip(spans, self._bounded(list(spans), kind), strict=True)
+                ]
+                for path, spans in labels.items()
+                if spans
+            }
             self._roles[kind] = windows
         return windows
 
@@ -926,7 +975,7 @@ class _Grounder:
             return tuple(span for span in spans if _inside(span, own))
         blocked = [window for name, list_ in roles.items() if name != generic for window in list_]
         if kind is FieldKind.DATE:
-            blocked += self._other_date_windows() + self._all_rows()
+            blocked += self._other_date_windows() + self._all_rows() + self._date_grid_rows
         regions = [region for list_ in self._regions().values() for region in list_]
         return tuple(
             span
@@ -990,7 +1039,11 @@ class _Grounder:
                 tail = min(tail, offset(nip_line + 1 + PARTY_TAIL_LINES))
             empty = _CONTENT.search(text, end, high) is None
             line = line_of(start)
-            below = range(line + 1, min(line + 1 + PARTY_COLUMN_LINES, len(lines)))
+            stop = min(line + 1 + PARTY_COLUMN_LINES, len(lines))
+            stop = next(
+                (i for i in range(line + 1, stop) if _PARTY_COLUMN_END.match(lines[i])), stop
+            )
+            below = range(line + 1, stop)
             if party is not None and any(two_parties[number] for number in below):
                 # A column header: both parties' lines follow, interleaved. The party
                 # whose header comes first on the line is on the left; a header alone
@@ -1024,6 +1077,15 @@ class _Grounder:
             return True
         text = self._source.text
         line_start = text.rfind("\n", 0, start) + 1
+        line_end = text.find("\n", start)
+        line_end = len(text) if line_end < 0 else line_end
+        labels = list(_PARTY_CELL_LABEL.finditer(text, line_start, line_end))
+        if len(labels) == 2 and labels[0].group(1) == labels[1].group(1):
+            left, right = labels
+            low, high = (
+                (left.end(), right.start()) if region.column == "left" else (right.end(), line_end)
+            )
+            return low <= start and span[1] <= high
         at_line_start = _LINE_PREFIX.fullmatch(text, line_start, start) is not None
         if region.column == "left" or not at_line_start:
             return at_line_start == (region.column == "left")
