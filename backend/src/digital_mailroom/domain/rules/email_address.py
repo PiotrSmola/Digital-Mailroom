@@ -18,7 +18,7 @@ MAX_LABEL_LENGTH: Final = 63
 
 _ATOM: Final = r"[\w!#$%&'*+/=?^`{|}~-]+"
 _LOCAL: Final = re.compile(rf"{_ATOM}(\.{_ATOM})*")
-_LABEL: Final = re.compile(r"[^\W_]([\w-]*[^\W_])?")
+_LABEL: Final = re.compile(r"[^\W_](?:(?:[^\W_]|-)*[^\W_])?")
 _TOP_LEVEL: Final = re.compile(r"[^\W\d_]{2,}")
 
 

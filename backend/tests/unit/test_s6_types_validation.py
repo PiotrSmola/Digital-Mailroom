@@ -321,6 +321,32 @@ async def test_validate_email_uses_the_original_headers(
     assert isinstance(result, Advance) and result.status is status
 
 
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ("", DocumentStatus.APPROVED),
+        ("Subject: Pierwszy\nSubject: Drugi\n", DocumentStatus.NEEDS_REVIEW),
+    ],
+)
+async def test_validate_email_handles_absent_and_ambiguous_subject_headers(
+    tmp_path: Path, headers: str, status: DocumentStatus
+) -> None:
+    result = await validate(
+        tmp_path,
+        doc_type=DocType.CUSTOMER_EMAIL,
+        content_kind=ContentKind.EMAIL,
+        extracted={
+            "sender": "jan@example.com",
+            "subject": None,
+            "category": "other",
+            "urgency": "low",
+            "summary": "Pytanie.",
+        },
+        source_text=f"From: Jan <jan@example.com>\n{headers}\nTreść",
+    )
+    assert isinstance(result, Advance) and result.status is status
+
+
 async def test_validate_refuses_data_that_is_not_the_type(tmp_path: Path) -> None:
     result = await validate(
         tmp_path, doc_type=DocType.TRAINEE_REQUEST, extracted={"number": "FV/1"}

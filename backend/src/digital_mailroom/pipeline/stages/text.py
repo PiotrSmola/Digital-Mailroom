@@ -207,18 +207,18 @@ def email_text(data: bytes) -> str:
     return "\n".join(headers) + "\n\n" + body
 
 
-def email_header_values(data: bytes) -> dict[str, str]:
-    """Read the unambiguous From address and Subject from the original headers."""
+def email_header_values(data: bytes) -> dict[str, str | None]:
+    """Read the original From address and Subject, with None for an ambiguous subject."""
     message = email.parser.BytesParser(policy=email.policy.default).parsebytes(
         data, headersonly=True
     )
-    values: dict[str, str] = {}
+    values: dict[str, str | None] = {}
     if len(senders := message.get_all("From", [])) == 1:
         addresses = senders[0].addresses
         if len(addresses) == 1:
             values["sender"] = addresses[0].addr_spec
-    if len(subjects := message.get_all("Subject", [])) == 1:
-        values["subject"] = str(subjects[0])
+    if subjects := message.get_all("Subject", []):
+        values["subject"] = str(subjects[0]) if len(subjects) == 1 else None
     return values
 
 

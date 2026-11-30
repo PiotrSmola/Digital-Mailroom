@@ -211,6 +211,7 @@ def test_valid_addresses(address: str) -> None:
         "a.@mail.example",
         "a@mail..example",
         "a@-mail.example",
+        "a@ma_il.example",
         "a@mail.e",
         "a@mail.123",
         "",

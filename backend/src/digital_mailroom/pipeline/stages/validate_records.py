@@ -175,7 +175,7 @@ def field_state_findings(
     spec: DocTypeSpec,
     source_text: str | None,
     *,
-    email_headers: Mapping[str, str] | None = None,
+    email_headers: Mapping[str, str | None] | None = None,
 ) -> list[Finding]:
     """One `field_state` finding per extracted leaf field (see the module documentation)."""
     passed = {finding.code for finding in rules if finding.passed}
@@ -219,11 +219,8 @@ def field_state_findings(
                 field_state=state,
             )
         )
-    if (
-        email_headers
-        and email_headers.get("subject", "").strip()
-        and extracted.get("subject") is None
-    ):
+    subject = email_headers.get("subject", "") if email_headers is not None else ""
+    if extracted.get("subject") is None and (subject is None or subject.strip()):
         findings.append(
             Finding(
                 code=FIELD_STATE, passed=False, field="subject", field_state=FieldState.UNCERTAIN
