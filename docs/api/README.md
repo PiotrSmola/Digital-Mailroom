@@ -200,6 +200,16 @@ with `Intl` before interpolating.
 | `seller_not_buyer` | `same_as_buyer`, `organization_seller` | `seller.nip` | `nip` | validate |
 | `issue_date` | `after_reference_date` | `issueDate` | `issue_date`, `reference_date` | validate |
 | `duplicate` | `already_received` | `number` | `number`, `seller_nip`, `document_ids` (comma-separated ids, link them) | validate |
+| `trainee_number_format` | `invalid_format` | `traineeNumber` | `trainee_number` | validate |
+| `request_kind` | `not_allowed` | `requestKind` | `request_kind`, `allowed` | validate |
+| `trainee_registry` | `unknown_trainee` | `traineeNumber` | `trainee_number` | validate |
+| `trainee_registry` | `name_mismatch` | `fullName` | `trainee_number`, `full_name`, `expected` | validate |
+| `trainee_registry` | `unknown_course` | `courseCode` | `course_code` | validate |
+| `trainee_registry` | `not_enrolled` | `courseCode` | `trainee_number`, `course_code`, `enrolled` | validate |
+| `request_date` | `after_reference_date` | `requestDate` | `request_date`, `reference_date` | validate |
+| `sender_address` | `invalid_address` | `sender` | `sender` | validate |
+| `email_category` | `not_allowed` | `category` | `category`, `allowed` | validate |
+| `email_urgency` | `not_allowed` | `urgency` | `urgency`, `allowed` | validate |
 | `unknown_doc_type` | (none) | (none) | (none) | classify |
 | `fake_provider_unknown_file` | (none) | (none) | (none) | classify or extract |
 | `unsupported_variant` | one of the 25 `UnsupportedVariant` kinds (`correction`, `foreign_currency`, `settlement_adjustment`, `partial_payment`, ...) | (none) | `reason` (= kind), `element` (FA(3) path), `value` (optional) | extract |
@@ -213,6 +223,7 @@ real model. `invalid_model_answer`: the model kept answering something unusable 
 not one of the allowed values) after the correction requests; data that is JSON but does
 not fit the invoice model is `invalid_extraction`/`model` instead. Codes, kinds and fields
 come from `domain/rules/consistency.py`, `domain/rules/invoice.py`,
+`domain/rules/trainee_request.py`, `domain/rules/customer_email.py`,
 `pipeline/contracts.py`, `pipeline/stages/codes.py`, `llm/provider.py` and
 `extraction/ksef/variants.py`; `tools/synth/README.md` ("Consistency problems") is the
 backend's own table.

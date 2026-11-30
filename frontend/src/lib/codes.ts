@@ -80,7 +80,7 @@ export function fieldErrorMessage(type: string): string {
 // -------------------------------------------------------------------- findings
 
 const AMOUNT_PARAMS = new Set(['value', 'expected', 'net', 'vat']);
-const DATE_PARAMS = new Set(['due_date', 'issue_date', 'payment_date', 'reference_date']);
+const DATE_PARAMS = new Set(['due_date', 'issue_date', 'payment_date', 'reference_date', 'request_date']);
 /** Codes whose `value`/`expected`/`net`/`vat` params are money amounts. */
 const AMOUNT_CODES = new Set(['line_net_value', 'rate_totals', 'totals']);
 
@@ -100,7 +100,7 @@ export function formatFindingParams(finding: Pick<Finding, 'code' | 'params'>, l
       out[key] = vatRateLabel(raw, language);
     } else if (key === 'doc_type') {
       out[key] = hasContractKey(`enums.DocType.${raw}`) ? contractText(`enums.DocType.${raw}`, { lng: language }) : raw;
-    } else if (key === 'positions' || key === 'document_ids') {
+    } else if (['positions', 'document_ids', 'allowed', 'enrolled'].includes(key)) {
       out[key] = raw.split(',').map((item) => item.trim()).join(', ');
     } else {
       out[key] = raw;
