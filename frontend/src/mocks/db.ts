@@ -4,7 +4,7 @@
 // uploaded, retried and reclassified documents on with timed status changes. Every change
 // is announced to subscribers, which is what the mocked WebSocket sends on.
 import { DEPARTMENT_OF_TYPE, type Stage } from '../api/enums';
-import type { DocumentData, Finding, Invoice, StageRun } from '../api/generated/schema';
+import type { DocumentData, Finding, Invoice, ReviewHistoryEntry, ReviewHistoryPage, StageRun } from '../api/generated/schema';
 import type {
   ActionResult,
   ApproveRequest,
@@ -16,13 +16,14 @@ import type {
   RejectRequest,
   RetryRequest,
   ReviewAssignmentRequest,
+  RuleFinding,
   User,
   ValidateRequest,
   ValidationResult,
 } from '../api/types';
 import { computeActions, isProcessing, isStuck, STAGE_OF_PROCESSING_STATUS } from './actions';
 import { fixtureDocuments, MOCK_PASSWORD, MOCK_USERS, type DocumentRecord } from './fixtures';
-import { validateInvoice } from './rules';
+import { isValidNip, isValidNrb, validateInvoice } from './rules';
 import { assigneeOptions, canSee, reviewPending } from './scope';
 import { validateInvoiceInput } from './validate';
 
@@ -248,6 +249,7 @@ type Step = () => void;
 export class MockDb {
   readonly options: Required<MockDbOptions>;
   private documents: DocumentRecord[] = [];
+  private readonly history = new Map<string, ReviewHistoryEntry[]>();
   private sessionUserId: string | null = null;
   private readonly listeners = new Set<(change: DocumentChange) => void>();
   private readonly pendingSteps = new Map<string, Step>();
@@ -277,6 +279,7 @@ export class MockDb {
     this.timers.clear();
     this.pendingSteps.clear();
     this.failedLogins.clear();
+    this.history.clear();
     this.documents = fixtureDocuments();
     this.sessionUserId = this.options.persistSession ? readStoredSession() : null;
     if (!this.currentUser()) this.sessionUserId = null;
@@ -466,6 +469,32 @@ export class MockDb {
 
   // ----------------------------------------------------------------- actions
 
+  reviewHistory(user: User, id: string, before?: number | null): ReviewHistoryPage {
+    const document = this.find(id);
+    const history = document && canSee(user, document) ? this.history.get(id) ?? [] : [];
+    const entries = history.filter((entry) => before == null || entry.version < before).slice(0, 21);
+    return { entries: entries.slice(0, 20), nextBeforeVersion: entries.length > 20 ? entries[19]?.version ?? null : null };
+  }
+
+  private reviewUpdate(document: DocumentRecord, user: User, action: string, mutate: (doc: DocumentRecord) => void, stage?: Stage): void {
+    const view = (doc: DocumentRecord) => ({
+      status: doc.status, docType: doc.docType, department: doc.department,
+      dueOn: doc.reviewAssignment?.dueOn, assignee: doc.reviewAssignment?.assignee?.displayName,
+      reason: doc.review?.rejectionReason, note: doc.review?.note,
+      invoice: action === 'approve' && doc.docType === 'invoice' ? doc.final ?? doc.extracted : null,
+    });
+    const before = leaves(view(document));
+    this.update(document, mutate);
+    const after = leaves({ ...view(document), stage });
+    const value = (item: unknown) => typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean' ? String(item) : null;
+    const changes = [...new Set([...before.keys(), ...after.keys()])]
+      .filter((path) => (before.get(path) ?? null) !== (after.get(path) ?? null))
+      .map((path) => ({ path, before: value(before.get(path)), after: value(after.get(path)) }));
+    const entries = this.history.get(document.id) ?? [];
+    entries.unshift({ version: document.version, actorName: user.displayName, action, at: document.updatedAt, changes });
+    this.history.set(document.id, entries);
+  }
+
   /** NEEDS_REVIEW and a known type, or the 409 the contract gives (approve, validate). */
   private requireReviewable(document: DocumentRecord): void {
     if (document.status !== 'NEEDS_REVIEW') {
@@ -485,7 +514,7 @@ export class MockDb {
   }
 
   /** The rules on `invoice` as the validate stage runs them for `document`. */
-  private rulesFor(document: DocumentRecord, invoice: Invoice): ValidationResult {
+  private rulesFor(document: DocumentRecord, invoice: Invoice, additionalFindings: readonly RuleFinding[] = []): ValidationResult {
     const duplicates = this.documents
       .filter((other) => other.id !== document.id && other.status !== 'REJECTED' && other.docType === 'invoice')
       .filter((other) => {
@@ -493,14 +522,33 @@ export class MockDb {
         return data && 'number' in data && data.seller.nip === invoice.seller.nip && data.number === invoice.number;
       })
       .map((other) => other.id);
-    return validateInvoice(invoice, { referenceDate: document.referenceDate, duplicates });
+    return validateInvoice(invoice, { referenceDate: document.referenceDate, duplicates, additionalFindings });
   }
 
   /** `POST /validate`: the rule results for corrected data; nothing changes. */
   validate(user: User, id: string, request: ValidateRequest): ValidationResult {
     const document = this.findVisible(user, id);
     this.requireReviewable(document);
-    return this.rulesFor(document, this.correctedInvoice(document, request.data));
+    const invoice = this.correctedInvoice(document, request.data);
+    const warning = this.accountWarning(document, invoice);
+    return this.rulesFor(document, invoice, warning ? [warning] : []);
+  }
+
+  private accountWarning(document: DocumentRecord, invoice: Invoice): RuleFinding | null {
+    const account = invoice.payment.bankAccount;
+    if (!account || !isValidNrb(account) || !isValidNip(invoice.seller.nip)) return null;
+    const known = new Set<string>();
+    for (const other of this.documents) {
+      const final = other.final;
+      if (other.id === document.id || !other.review?.reviewedAt || (other.status !== 'APPROVED' && other.status !== 'EXPORTED')) continue;
+      if (!final || !('number' in final) || final.seller.nip !== invoice.seller.nip) continue;
+      const previous = final.payment.bankAccount;
+      if (previous && isValidNrb(previous)) known.add(previous);
+    }
+    return known.has(account) ? null : {
+      code: 'new_bank_account', stage: 'validate', kind: null, passed: false,
+      field: 'payment.bankAccount', params: { account, known_accounts: [...known].sort().join(',') },
+    };
   }
 
   approve(user: User, id: string, request: ApproveRequest): ActionResult {
@@ -522,7 +570,7 @@ export class MockDb {
       // The rules run again on what the person approved; failures do not block.
       rules = this.rulesFor(document, final);
     }
-    this.update(document, (doc) => {
+    this.reviewUpdate(document, user, 'approve', (doc) => {
       doc.status = 'APPROVED';
       doc.final = final;
       doc.finalFindings = rules.findings;
@@ -547,7 +595,7 @@ export class MockDb {
     }
     const note = request.note?.replace(/\s+/g, ' ').trim() ?? '';
     if (request.reason === 'other' && !note) throw new MockApiError(422, 'note_required');
-    this.update(document, (doc) => {
+    this.reviewUpdate(document, user, 'reject', (doc) => {
       doc.status = 'REJECTED';
       doc.failure = null;
       doc.review = {
@@ -575,9 +623,7 @@ export class MockDb {
         throw new MockApiError(409, 'document_not_stuck', { status: document.status });
       }
       const queued = STAGE_OF_PROCESSING_STATUS[document.status];
-      this.update(document, () => {
-        // Same status; the version and updatedAt move on, which announces the retry.
-      });
+      this.reviewUpdate(document, user, 'retry', () => { /* Status stays the same. */ }, queued);
       this.schedule(document.id);
       return this.result(document, queued);
     }
@@ -585,10 +631,10 @@ export class MockDb {
       throw new MockApiError(409, 'document_not_retryable', { status: document.status });
     }
     const stage = document.failure.stage;
-    this.update(document, (doc) => {
+    this.reviewUpdate(document, user, 'retry', (doc) => {
       doc.status = INPUT_STATUS[stage];
       doc.failure = null;
-    });
+    }, stage);
     this.schedule(document.id);
     return this.result(document, stage);
   }
@@ -605,7 +651,7 @@ export class MockDb {
     }
     const assignee = options.find((option) => option.id === request.assigneeId) ?? null;
     if (request.assigneeId && !assignee) throw new MockApiError(422, 'invalid_review_assignee');
-    this.update(document, (doc) => {
+    this.reviewUpdate(document, user, 'assign', (doc) => {
       doc.reviewAssignment = { assignee, dueOn: request.dueOn, overdue: false };
     });
     return this.result(document, null);
@@ -617,7 +663,7 @@ export class MockDb {
     if (document.status !== 'NEEDS_REVIEW') {
       throw new MockApiError(409, 'document_not_reclassifiable', { status: document.status });
     }
-    this.update(document, (doc) => {
+    this.reviewUpdate(document, user, 'reclassify', (doc) => {
       doc.docType = request.docType;
       if (doc.reviewAssignment && doc.department !== DEPARTMENT_OF_TYPE[request.docType]) {
         doc.reviewAssignment.assignee = null;
@@ -686,6 +732,11 @@ export class MockDb {
         return () =>
           this.update(document, (doc) => {
             doc.status = 'NEEDS_REVIEW';
+            if (doc.extracted && 'number' in doc.extracted) {
+              const warning = this.accountWarning(doc, doc.extracted);
+              doc.findings = doc.findings.filter((finding) => finding.code !== 'new_bank_account');
+              if (warning) doc.findings.push(warning);
+            }
             doc.stageRuns.push(this.stageRun('validate', startedAt, 30));
           });
       default:

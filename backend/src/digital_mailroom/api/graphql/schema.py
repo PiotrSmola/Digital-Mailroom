@@ -39,6 +39,7 @@ from digital_mailroom.api.graphql.documents import (
     documents_statement,
     failed_documents_connection,
 )
+from digital_mailroom.api.graphql.review_history import ReviewHistoryPage, review_history_page
 from digital_mailroom.api.graphql.scalars import SCALAR_MAP
 from digital_mailroom.api.graphql.stats import DateRangeInput, Stats, compute_stats
 from digital_mailroom.api.graphql.types import DocumentNode, GraphQLInfo, UserNode
@@ -89,6 +90,20 @@ class Query:
             documents_statement(info.context.user).where(Document.id == document_id)
         )
         return DocumentNode(row=row) if row is not None else None
+
+    @strawberry.field
+    async def review_history(
+        self,
+        info: GraphQLInfo,
+        document_id: strawberry.ID,
+        before_version: int | None = strawberry.UNSET,
+    ) -> ReviewHistoryPage:
+        return await review_history_page(
+            info.context.db,
+            info.context.user,
+            str(document_id),
+            None if before_version is strawberry.UNSET else before_version,
+        )
 
     @strawberry.field
     def failed_documents(

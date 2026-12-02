@@ -79,6 +79,7 @@ def test_the_clock_is_read_only_where_it_is_expected() -> None:
         "messaging/messages.py",
         "pipeline/runner.py",
         "review/actions.py",
+        "review/assignments.py",  # current business date for overdue reviews
         "tools/seed.py",
     ]
 
@@ -87,6 +88,9 @@ def test_the_clock_is_read_only_where_it_is_expected() -> None:
 
 
 class _NoDuplicates:
+    async def invoice_account_warning(self, invoice: object, *, exclude: uuid.UUID) -> None:
+        return None
+
     async def invoice_duplicates(
         self, *, seller_nip: str, number: str, exclude: uuid.UUID
     ) -> Sequence[uuid.UUID]:

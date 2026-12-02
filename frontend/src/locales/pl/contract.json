@@ -73,6 +73,7 @@
       "seller_nip": "NIP sprzedawcy",
       "buyer_nip": "NIP nabywcy",
       "bank_account": "Numer rachunku",
+      "new_bank_account": "Nowy rachunek kontrahenta",
       "exemption_basis": "Podstawa zwolnienia z VAT",
       "buyer_organization": "Nabywca",
       "seller_not_buyer": "NIP sprzedawcy",
@@ -248,6 +249,10 @@
     "bank_account": {
       "missing": "Brak numeru rachunku do przelewu.",
       "checksum": "Numer rachunku {{bank_account}} ma błędne cyfry kontrolne."
+    },
+    "new_bank_account": {
+      "default": "Faktura zawiera nowy rachunek {{account}}. Wcześniej potwierdzone rachunki to {{known_accounts}}.",
+      "first": "Sprawdź rachunek {{account}}. To pierwszy rachunek tego kontrahenta do potwierdzenia."
     },
     "exemption_basis": {
       "missing": "Faktura ma pozycje zwolnione z VAT, ale brak podstawy zwolnienia.",

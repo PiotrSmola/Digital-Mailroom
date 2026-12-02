@@ -262,7 +262,11 @@ export function leafPaths(value: unknown, prefix = ''): string[] {
  */
 export function validateInvoice(
   invoice: Invoice,
-  { referenceDate, duplicates = [] }: { referenceDate: string; duplicates?: readonly string[] },
+  { referenceDate, duplicates = [], additionalFindings = [] }: {
+    referenceDate: string;
+    duplicates?: readonly string[];
+    additionalFindings?: readonly RuleFinding[];
+  },
 ): { findings: RuleFinding[]; fieldStates: RuleFieldState[] } {
   const problems = [
     ...lineProblems(invoice),
@@ -281,8 +285,9 @@ export function validateInvoice(
     params: {},
     stage: 'validate',
   }));
+  const allFailed = [...failed, ...additionalFindings];
   const fieldStates = leafPaths(invoice).map((path): RuleFieldState => {
-    const findings = failed.filter((finding) => finding.field === path);
+    const findings = allFailed.filter((finding) => finding.field === path);
     // A person typed or checked every value: only a failed rule is evidence (contract 1.2).
     const rule = findings[0]?.code ?? null;
     return {
@@ -295,5 +300,5 @@ export function validateInvoice(
       findings,
     };
   });
-  return { findings: [...failed, ...passed], fieldStates };
+  return { findings: [...failed, ...passed, ...additionalFindings], fieldStates };
 }

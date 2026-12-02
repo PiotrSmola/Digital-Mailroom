@@ -45,6 +45,15 @@ describe('errorMessage', () => {
 });
 
 describe('finding sentences', () => {
+  it('distinguishes a first bank account from a change and shows the previous accounts', () => {
+    const account = '61109010140000071219812874';
+    const previous = '62248980712084818733301700';
+    expect(findingMessage({ code: 'new_bank_account', kind: null, params: { account, known_accounts: '' } }, 'pl'))
+      .toContain(`Sprawdź rachunek ${account}`);
+    const comparison = findingMessage({ code: 'new_bank_account', kind: null, params: { account, known_accounts: previous } }, 'pl');
+    expect(comparison).toContain(account);
+    expect(comparison).toContain(previous);
+  });
   it('formats amounts and fills the sentence of (code, kind)', () => {
     const message = findingMessage({ code: 'totals', kind: 'gross_mismatch', params: { value: '3212.25', expected: '3221.25' } }, 'pl');
     expect(normalise(message)).toBe('Suma brutto 3212,25 zł nie równa się sumie netto i VAT (oczekiwano 3221,25 zł).');

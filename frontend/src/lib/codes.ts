@@ -100,7 +100,7 @@ export function formatFindingParams(finding: Pick<Finding, 'code' | 'params'>, l
       out[key] = vatRateLabel(raw, language);
     } else if (key === 'doc_type') {
       out[key] = hasContractKey(`enums.DocType.${raw}`) ? contractText(`enums.DocType.${raw}`, { lng: language }) : raw;
-    } else if (['positions', 'document_ids', 'allowed', 'enrolled'].includes(key)) {
+    } else if (['positions', 'document_ids', 'allowed', 'enrolled', 'known_accounts'].includes(key)) {
       out[key] = raw.split(',').map((item) => item.trim()).join(', ');
     } else {
       out[key] = raw;
@@ -117,6 +117,9 @@ export function formatFindingParams(finding: Pick<Finding, 'code' | 'params'>, l
 export function findingMessage(finding: Pick<Finding, 'code' | 'kind' | 'params'>, language: Language = currentLanguage()): string {
   const params = formatFindingParams(finding, language);
   const lng = { lng: language };
+  if (finding.code === 'new_bank_account' && !finding.params.known_accounts) {
+    return contractText('findings.new_bank_account.first', { ...lng, ...params });
+  }
   if (finding.code === 'unsupported_variant') {
     const kind = finding.kind ?? finding.params.reason ?? '';
     const variant = hasContractKey(`enums.FindingKind.${kind}`)

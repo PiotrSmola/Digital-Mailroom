@@ -1,4 +1,27 @@
 {
+  "journal": {
+    "title": "Dziennik zmian",
+    "empty": "Tutaj pojawią się zapisane działania użytkowników.",
+    "loading": "Wczytywanie zmian…",
+    "retry": "Wczytaj ponownie",
+    "more": "Pokaż starsze zmiany",
+    "before": "Przed",
+    "after": "Po",
+    "emptyValue": "Brak wartości",
+    "actions": {
+      "assign": "Zmieniono przypisanie lub termin",
+      "approve": "Zatwierdzenie dokumentu",
+      "reject": "Odrzucenie dokumentu",
+      "retry": "Ponowiono przetwarzanie",
+      "reclassify": "Zmiana typu dokumentu",
+      "other": "Zapisano zmianę"
+    },
+    "fields": {
+      "status": "Status", "docType": "Typ dokumentu", "department": "Dział",
+      "assignee": "Osoba prowadząca", "dueOn": "Termin weryfikacji",
+      "reason": "Powód odrzucenia", "note": "Notatka", "stage": "Etap"
+    }
+  },
   "assignment": {
     "title": "Przypisanie sprawy",
     "assignee": "Osoba prowadząca",
@@ -129,7 +152,8 @@
     "notGiven": "Nie podano",
     "addedByHand": "dodana ręcznie",
     "typeIn": "Danych z tego dokumentu nie odczytano automatycznie. Przepisz je z podglądu i zatwierdź.",
-    "invalid": "Niektóre pola mają niepoprawny format. Popraw zaznaczone pola i zatwierdź ponownie."
+    "invalid": "Niektóre pola mają niepoprawny format. Popraw zaznaczone pola i zatwierdź ponownie.",
+    "bankCheckUnavailable": "Nie udało się sprawdzić rachunku kontrahenta. Spróbuj ponownie przed zatwierdzeniem."
   },
   "payment": {
     "paid": "Zapłacona",
@@ -267,6 +291,7 @@
     "findings_other": "Uwagi sprawdzenia ({{count}})",
     "findingsNote": "Uwagi zostają zapisane przy dokumencie. Zatwierdzając, potwierdzasz dane mimo nich.",
     "findingTouched": "Pole, którego dotyczy uwaga, zostało poprawione.",
+    "confirmAccountNote": "Sprawdź numer przed zatwierdzeniem. Zatwierdzając fakturę, potwierdzasz ten rachunek także dla kolejnych faktur tego kontrahenta.",
     "uncertainLeft_one": "{{count}} pole odczytane automatycznie pozostaje niepotwierdzone.",
     "uncertainLeft_few": "{{count}} pola odczytane automatycznie pozostają niepotwierdzone.",
     "uncertainLeft_many": "{{count}} pól odczytanych automatycznie pozostaje niepotwierdzonych.",

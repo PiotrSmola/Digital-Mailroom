@@ -28,6 +28,7 @@ export const queryKeys = {
     /** Prefix of every detail query. */
     details: ['documents', 'detail'] as const,
     detail: (id: string) => ['documents', 'detail', id] as const,
+    reviewHistory: (id: string) => [...queryKeys.documents.detail(id), 'review-history'] as const,
     /** The original file as text (raw KSeF XML). Never invalidated: the file does not change. */
     file: (id: string) => ['documents', 'file', id] as const,
   },

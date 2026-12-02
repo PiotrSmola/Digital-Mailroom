@@ -30,6 +30,7 @@ import pytest
 from aio_pika.abc import AbstractRobustConnection
 from fastapi import FastAPI
 from sqlalchemy import select
+from test_bank_history_support import seed_reviewed_example_accounts
 
 # The harness of stage 2 lives next to this file (no package: imported by module name).
 from test_s2q_acceptance import (
@@ -40,6 +41,7 @@ from test_s2q_acceptance import (
     _example,
     _manifest,
     amqp,
+    empty_stack,
     running,
     stack,
 )
@@ -53,7 +55,7 @@ from digital_mailroom.domain.status import DocumentStatus, Stage, StageOutcome
 from digital_mailroom.extraction.grounding import leaf_values
 from digital_mailroom.messaging.connection import BrokerConnection
 
-__all__ = ["amqp", "running", "stack"]  # fixtures used by name
+__all__ = ["amqp", "empty_stack", "running", "stack"]  # fixtures used by name
 
 TEXT_MODEL = "s3q/text-model"
 VISION_MODEL = "s3q/vision-model"
@@ -243,6 +245,7 @@ async def make_stack(
             transport=transport, base_url="http://testserver", headers=admin_headers
         ) as client:
             current = Stack(settings, create_session_factory(engine), client, broker, amqp)
+            await seed_reviewed_example_accounts(current.factory, EXAMPLES_DIR)
             try:
                 await current.start_workers()
                 await current.start_relays(1)

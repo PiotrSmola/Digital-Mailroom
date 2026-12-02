@@ -428,7 +428,7 @@ describe('document details: approving with corrections', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     // The changed field with the new value, and the remaining finding with its sentence.
     expect(within(dialog).getByText('Razem brutto')).toBeInTheDocument();
-    expect(within(dialog).getByRole('heading', { name: 'Pozostała uwaga (1)' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Pozostałe uwagi (2)' })).toBeInTheDocument();
     expect(within(dialog).getByText(/Suma brutto 3300,00.?zł nie równa się/)).toBeInTheDocument();
     // The button says that the person approves despite the findings.
     await user.click(within(dialog).getByRole('button', { name: /Zatwierdź/ }));
@@ -454,6 +454,26 @@ describe('document details: approving with corrections', () => {
     await user.click(screen.getByRole('button', { name: 'Popraw i zatwierdź' }));
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     expect(within(dialog).getByText(/Nie udało się sprawdzić poprawionych danych/)).toBeInTheDocument();
+  });
+
+  it('requires a successful check before a changed bank account can be confirmed', async () => {
+    server.use(http.post('*/api/documents/:id/validate', () => HttpResponse.json({ code: 'internal_error' }, { status: 500 }), { once: true }));
+    const { user } = renderApp(`/documents/${IDS.ruleFailedPdf}`);
+    await findPageHeading('invoice-pdf-0002.pdf');
+    await user.click(screen.getByRole('tab', { name: /Dane/ }));
+    const account = screen.getByLabelText(/Numer rachunku/);
+    const newAccount = '61109010140000071219812874';
+    await user.clear(account);
+    await user.type(account, newAccount);
+    const approve = screen.getByRole('button', { name: 'Popraw i zatwierdź' });
+    await user.click(approve);
+    expect(await screen.findByText(/Nie udało się sprawdzić rachunku kontrahenta/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(account).toHaveValue(newAccount);
+
+    await user.click(approve);
+    const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
+    expect(within(dialog).getByText(new RegExp(`Sprawdź rachunek ${newAccount}`))).toBeInTheDocument();
   });
 
   it('turns a version conflict on approve into a notification and a refetch, and keeps what was typed', async () => {

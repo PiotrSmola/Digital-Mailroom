@@ -213,6 +213,98 @@ async def test_assignment_can_be_claimed_after_the_previous_owner_moves_departme
     assert claimed.status_code == 200, claimed.text
 
 
+async def test_review_history_keeps_changes_and_uses_document_scope(env: RestEnv) -> None:
+    document_id = await env.add_document()
+    assignment = await env.http.post(
+        url(document_id, "assignment"),
+        json={"version": 1, "assigneeId": str(env.accounting.id), "dueOn": "2026-12-10"},
+        headers=env.admin.headers,
+    )
+    assert assignment.status_code == 200, assignment.text
+    stale = await env.http.post(
+        url(document_id, "reject"),
+        json={"version": 1, "reason": "duplicate"},
+        headers=env.accounting.headers,
+    )
+    assert stale.status_code == 409, stale.text
+    approval = await env.http.post(
+        url(document_id, "approve"),
+        json={"version": 2, "data": invoice_input(invoice(total_gross="248.00"))},
+        headers=env.accounting.headers,
+    )
+    assert approval.status_code == 200, approval.text
+
+    async def history(headers: dict[str, str], before: int | None = None) -> list[dict[str, Any]]:
+        response = await env.http.post(
+            "/graphql",
+            json={
+                "query": """
+                    query History($id: ID!, $before: Int) {
+                      reviewHistory(documentId: $id, beforeVersion: $before) {
+                        entries { version actorName at action changes { path before after } }
+                      }
+                    }
+                """,
+                "variables": {"id": str(document_id), "before": before},
+            },
+            headers=headers,
+        )
+        payload = response.json()
+        assert "errors" not in payload, payload
+        entries: list[dict[str, Any]] = payload["data"]["reviewHistory"]["entries"]
+        return entries
+
+    approved, assigned = await history(env.accounting.headers)
+    assert (approved["action"], approved["version"]) == ("approve", 3)
+    assert approved["actorName"] and approved["at"]
+    assert {"path": "invoice.totalGross", "before": "246.00", "after": "248.00"} in approved[
+        "changes"
+    ]
+    assert (assigned["action"], assigned["version"]) == ("assign", 2)
+    assert {"path": "dueOn", "before": None, "after": "2026-12-10"} in assigned["changes"]
+    assert await history(env.accounting.headers, before=3) == [assigned]
+    assert await history(env.accounting.headers, before=0) == []
+    assert await history(env.trainee.headers) == []
+
+
+async def test_validate_compares_a_new_account_with_human_approvals(env: RestEnv) -> None:
+    current_account = "61109010140000071219812874"
+    previous_account = "62248980712084818733301700"
+    previous = invoice(
+        number="FV/PREVIOUS", payment={"bank_account": previous_account, "form": "6"}
+    )
+    await env.add_document(status=DocumentStatus.APPROVED, final=previous)
+    document_id = await env.add_document()
+
+    async def warnings(account: str) -> list[dict[str, Any]]:
+        proposed = invoice(payment={"bank_account": account, "form": "6"})
+        response = await env.http.post(
+            url(document_id, "validate"),
+            json={"data": invoice_input(proposed)},
+            headers=env.accounting.headers,
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        findings = [
+            finding for finding in payload["findings"] if finding["code"] == "new_bank_account"
+        ]
+        account_state = next(
+            entry for entry in payload["fieldStates"] if entry["path"] == "payment.bankAccount"
+        )
+        assert account_state["state"] == ("rule_failed" if findings else "confirmed")
+        assert account_state["rule"] == ("new_bank_account" if findings else None)
+        return findings
+
+    [first] = await warnings(previous_account)
+    assert first["params"] == {"account": previous_account, "known_accounts": ""}
+    reviewed = await env.add_document(extracted=previous)
+    approval = await env.http.post(url(reviewed, "approve"), headers=env.accounting.headers)
+    assert approval.status_code == 200, approval.text
+    [different] = await warnings(current_account)
+    assert different["params"] == {"account": current_account, "known_accounts": previous_account}
+    assert await warnings(previous_account) == []
+
+
 # ------------------------------------------------------------------------- approve
 
 

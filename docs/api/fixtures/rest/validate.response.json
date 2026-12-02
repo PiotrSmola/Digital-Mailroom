@@ -125,6 +125,17 @@
       "passed": true,
       "params": {},
       "stage": "validate"
+    },
+    {
+      "code": "new_bank_account",
+      "kind": null,
+      "field": "payment.bankAccount",
+      "passed": false,
+      "params": {
+        "account": "62248980712084818733301700",
+        "known_accounts": ""
+      },
+      "stage": "validate"
     }
   ],
   "fieldStates": [
@@ -487,12 +498,24 @@
     },
     {
       "path": "payment.bankAccount",
-      "state": "confirmed",
-      "basis": null,
+      "state": "rule_failed",
+      "basis": "rule",
       "start": null,
       "end": null,
-      "rule": null,
-      "findings": []
+      "rule": "new_bank_account",
+      "findings": [
+        {
+          "code": "new_bank_account",
+          "kind": null,
+          "field": "payment.bankAccount",
+          "passed": false,
+          "params": {
+            "account": "62248980712084818733301700",
+            "known_accounts": ""
+          },
+          "stage": "validate"
+        }
+      ]
     },
     {
       "path": "payment.paid",

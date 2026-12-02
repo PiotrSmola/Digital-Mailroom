@@ -254,6 +254,24 @@ class Document(Base):
         return f"Document(id={self.id!s}, status={self.status.value!r})"
 
 
+class ReviewChange(Base):
+    """One human action, committed with the document version it produced."""
+
+    __tablename__ = "review_changes"
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[uuid.UUID] = mapped_column()
+    actor_name: Mapped[str] = mapped_column(String(200))
+    action: Mapped[str] = mapped_column(String(CODE_LENGTH))
+    changes: Mapped[list[dict[str, str | None]]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
 class StageRun(Base):
     """One finished run of one stage for one document (the history in the panel)."""
 

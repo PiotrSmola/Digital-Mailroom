@@ -84,11 +84,16 @@ def final_field_states(data: Mapping[str, Any], rules: Sequence[Finding]) -> lis
 
 
 def final_findings(
-    invoice: Invoice, *, reference_date: date, duplicates: Sequence[uuid.UUID]
+    invoice: Invoice,
+    *,
+    reference_date: date,
+    duplicates: Sequence[uuid.UUID],
+    additional_findings: Sequence[Finding] = (),
 ) -> tuple[list[Finding], list[Finding]]:
     """`(rule findings, field states)` of a corrected invoice, as the validate stage
     writes them: every rule's problems, then one passed finding per rule that held."""
     rules = rule_findings(invoice, reference_date=reference_date, duplicates=duplicates)
+    rules.extend(additional_findings)
     return rules, final_field_states(invoice.model_dump(mode="json"), rules)
 
 

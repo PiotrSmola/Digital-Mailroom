@@ -13,6 +13,7 @@ function setup() {
   queryClient.setQueryData(queryKeys.documents.list({ page: 1 }), { nodes: [] });
   queryClient.setQueryData(queryKeys.documents.navCounts, {});
   queryClient.setQueryData(queryKeys.documents.detail(ID), { document: { id: ID, version: 5 } });
+  queryClient.setQueryData(queryKeys.documents.reviewHistory(ID), { pages: [] });
   queryClient.setQueryData(queryKeys.failed.list({}), { nodes: [] });
   queryClient.setQueryData(queryKeys.stats.range({ from: '2026-11-01', to: '2026-11-23' }), {});
   queryClient.setQueryData(queryKeys.me, { id: 'u' });
@@ -53,13 +54,14 @@ describe('live invalidation', () => {
     expect(stale(queryKeys.me)).toBe(false);
   });
 
-  it('a status change the detail already has skips the detail but still refreshes the lists', () => {
+  it('a status change the detail already has still refreshes the journal and the lists', () => {
     const { invalidator, stale } = setup();
     invalidator.handleEvent(changed(5));
     invalidator.handleEvent(changed(4));
     vi.advanceTimersByTime(STATS_INTERVAL_MS);
 
     expect(stale(queryKeys.documents.detail(ID))).toBe(false);
+    expect(stale(queryKeys.documents.reviewHistory(ID))).toBe(true);
     // The lists may be older than the detail (fetched before it).
     expect(stale(queryKeys.documents.list({ page: 1 }))).toBe(true);
     expect(stale(queryKeys.failed.list({}))).toBe(true);
@@ -109,6 +111,7 @@ describe('live invalidation', () => {
     vi.advanceTimersByTime(BATCH_MS);
 
     expect(queryClient.getQueryData(queryKeys.documents.detail(ID))).toBeUndefined();
+    expect(queryClient.getQueryData(queryKeys.documents.reviewHistory(ID))).toBeUndefined();
     expect(isDocumentRemoved(ID)).toBe(true);
     expect(stale(queryKeys.documents.list({ page: 1 }))).toBe(true);
   });

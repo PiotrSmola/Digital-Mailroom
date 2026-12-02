@@ -53,6 +53,7 @@ from digital_mailroom.review.assignments import (
     review_pending,
     visible_assignee,
 )
+from digital_mailroom.review.bank_history import invoice_account_warning
 from digital_mailroom.review.codes import DocumentAction, RejectionReason
 from digital_mailroom.review.data import parse_invoice_input
 from digital_mailroom.review.errors import (
@@ -71,6 +72,7 @@ from digital_mailroom.review.errors import (
     NoteRequired,
 )
 from digital_mailroom.review.findings import ResultView, final_findings, result_view
+from digital_mailroom.review.journal import record_review_change
 
 # A document in a processing status unchanged for longer than this lost its stage
 # message (e.g. a broker outage); an admin may queue its stage again.
@@ -205,11 +207,18 @@ async def invoice_duplicates(
 
 
 async def _rule_results(
-    session: AsyncSession, document: Document, invoice: Invoice
+    session: AsyncSession,
+    document: Document,
+    invoice: Invoice,
+    *,
+    additional_findings: Sequence[Finding] = (),
 ) -> list[Finding]:
     duplicates = await invoice_duplicates(session, invoice, exclude=document.id)
     rules, states = final_findings(
-        invoice, reference_date=document.reference_date, duplicates=duplicates
+        invoice,
+        reference_date=document.reference_date,
+        duplicates=duplicates,
+        additional_findings=additional_findings,
     )
     return [*rules, *states]
 
@@ -250,6 +259,7 @@ async def assign_review(
         raise AssignmentForbidden()
     if not user.is_admin and assignee_id not in (None, user.id):
         raise InvalidReviewAssignee()
+    assignee = owner if assignee_id is not None else None
     if assignee_id is not None and assignee_id != owner_id:
         assignee = await session.scalar(
             eligible_assignees(document, user)
@@ -260,6 +270,20 @@ async def assign_review(
             raise InvalidReviewAssignee()
     row = await _guarded_update(
         session, document, review_assignee_id=assignee_id, review_due_on=due_on
+    )
+    previous_name = stored_owner.display_name if stored_owner is not None else None
+    next_name = assignee.display_name if assignee is not None else None
+    if document.review_assignee_id != assignee_id and previous_name == next_name:
+        previous_name = f"{previous_name} ({document.review_assignee_id})"
+        next_name = f"{next_name} ({assignee_id})"
+    record_review_change(
+        session,
+        document,
+        user,
+        row.version,
+        "assign",
+        before={"assignee": previous_name, "due_on": document.review_due_on},
+        after={"assignee": next_name, "due_on": due_on},
     )
     return await _announce(session, document, document.status, row)
 
@@ -274,7 +298,10 @@ async def validate(
     document = await load_document(session, user, document_id)
     doc_type = _check_reviewable(document, correcting=True)
     invoice = _corrected_invoice(doc_type, data)
-    findings = await _rule_results(session, document, invoice)
+    warning = await invoice_account_warning(session, invoice, exclude=document.id)
+    findings = await _rule_results(
+        session, document, invoice, additional_findings=(warning,) if warning is not None else ()
+    )
     return result_view((finding, Stage.VALIDATE) for finding in findings)
 
 
@@ -352,6 +379,20 @@ async def approve(
     await enqueue_export_after_approval(
         session, document_id=document.id, doc_type=doc_type, version=row.version
     )
+    record_review_change(
+        session,
+        document,
+        user,
+        row.version,
+        "approve",
+        before={
+            "status": document.status,
+            "invoice": (document.final or document.extracted)
+            if doc_type is DocType.INVOICE
+            else None,
+        },
+        after={"status": status, "invoice": final},
+    )
     return await _announce(session, document, status, row)
 
 
@@ -388,6 +429,19 @@ async def reject(
         reviewed_at=moment,
         rejection_reason=reason.value,
         review_note=cleaned or None,
+    )
+    record_review_change(
+        session,
+        document,
+        user,
+        row.version,
+        "reject",
+        before={
+            "status": document.status,
+            "reason": document.rejection_reason,
+            "note": document.review_note,
+        },
+        after={"status": status, "reason": reason.value, "note": cleaned or None},
     )
     return await _announce(session, document, status, row)
 
@@ -429,6 +483,15 @@ async def retry(
         raise DocumentNotStuck(document.status) from None
     except pipeline_actions.DocumentNotRetryableError:
         raise DocumentNotRetryable(document.status) from None
+    record_review_change(
+        session,
+        document,
+        user,
+        resumed.version,
+        "retry",
+        before={"status": document.status},
+        after={"status": resumed.status, "stage": resumed.stage},
+    )
     return ActionOutcome(
         document_id=document.id,
         status=resumed.status,
@@ -467,6 +530,23 @@ async def reclassify(
         )
     except pipeline_actions.DocumentNotReclassifiableError:
         raise DocumentNotReclassifiable(document.status) from None
+    before: dict[str, object] = {
+        "status": document.status,
+        "doc_type": document.doc_type,
+        "department": document.department,
+    }
+    if document.department != resumed.department and document.review_assignee_id is not None:
+        owner = await session.get(User, document.review_assignee_id)
+        before["assignee"] = owner.display_name if owner is not None else None
+    record_review_change(
+        session,
+        document,
+        user,
+        resumed.version,
+        "reclassify",
+        before=before,
+        after={"status": resumed.status, "doc_type": doc_type, "department": resumed.department},
+    )
     return ActionOutcome(
         document_id=document.id,
         status=resumed.status,

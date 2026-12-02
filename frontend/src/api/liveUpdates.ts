@@ -126,6 +126,9 @@ export function createLiveInvalidator(queryClient: QueryClient): LiveInvalidator
           // older than the detail (fetched before it, or kept as placeholder data).
           if (cached === undefined || cached < event.version) {
             queue(queryKeys.documents.detail(event.id));
+          } else {
+            // The journal can still be older even if the detail has refetched.
+            queue(queryKeys.documents.reviewHistory(event.id));
           }
           invalidateLists();
           break;
@@ -134,6 +137,7 @@ export function createLiveInvalidator(queryClient: QueryClient): LiveInvalidator
           markDocumentRemoved(event.id);
           // Drop the cached data; an open detail view refetches and gets null.
           void queryClient.resetQueries({ queryKey: queryKeys.documents.detail(event.id), exact: true });
+          void queryClient.resetQueries({ queryKey: queryKeys.documents.reviewHistory(event.id), exact: true });
           invalidateLists();
           break;
       }

@@ -1,4 +1,27 @@
 {
+  "journal": {
+    "title": "Change history",
+    "empty": "Recorded user actions will appear here.",
+    "loading": "Loading changes…",
+    "retry": "Reload changes",
+    "more": "Show older changes",
+    "before": "Before",
+    "after": "After",
+    "emptyValue": "No value",
+    "actions": {
+      "assign": "Changed assignment or due date",
+      "approve": "Document approval",
+      "reject": "Document rejection",
+      "retry": "Retried processing",
+      "reclassify": "Changed document type",
+      "other": "Recorded a change"
+    },
+    "fields": {
+      "status": "Status", "docType": "Document type", "department": "Department",
+      "assignee": "Assignee", "dueOn": "Review due date",
+      "reason": "Rejection reason", "note": "Note", "stage": "Stage"
+    }
+  },
   "assignment": {
     "title": "Review assignment",
     "assignee": "Assignee",
@@ -129,7 +152,8 @@
     "notGiven": "Not given",
     "addedByHand": "added by hand",
     "typeIn": "The data of this document was not read automatically. Copy it from the preview and approve.",
-    "invalid": "Some fields have an invalid format. Correct the marked fields and approve again."
+    "invalid": "Some fields have an invalid format. Correct the marked fields and approve again.",
+    "bankCheckUnavailable": "The supplier’s bank account could not be checked. Try again before approving."
   },
   "payment": {
     "paid": "Paid",
@@ -267,6 +291,7 @@
     "findings_other": "Check findings ({{count}})",
     "findingsNote": "The findings stay recorded with the document. By approving, you confirm the data despite them.",
     "findingTouched": "The field this finding is about was corrected.",
+    "confirmAccountNote": "Check the account number before approving. Approving this invoice also confirms the account for future invoices from this supplier.",
     "uncertainLeft_one": "{{count}} field read automatically stays unconfirmed.",
     "uncertainLeft_few": "{{count}} fields read automatically stay unconfirmed.",
     "uncertainLeft_many": "{{count}} fields read automatically stay unconfirmed.",

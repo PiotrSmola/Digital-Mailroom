@@ -55,6 +55,9 @@ REFERENCE = date(2026, 11, 15)
 class RosterLookups:
     """`DocumentLookups` answering from the demo roster (as the seeded table would)."""
 
+    async def invoice_account_warning(self, invoice: object, *, exclude: uuid.UUID) -> None:
+        return None
+
     async def invoice_duplicates(
         self, *, seller_nip: str, number: str, exclude: uuid.UUID
     ) -> Sequence[uuid.UUID]:

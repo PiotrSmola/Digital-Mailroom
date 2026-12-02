@@ -22,13 +22,19 @@ import random
 import re
 import sys
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from digital_mailroom.domain.types.invoice import Invoice
-from digital_mailroom.pipeline.stages.validate import field_state_findings, leaf_paths, rule_findings
+from digital_mailroom.pipeline.contracts import NEW_BANK_ACCOUNT, Finding
+from digital_mailroom.pipeline.stages.validate import (
+    field_state_findings,
+    leaf_paths,
+    rule_findings,
+)
 
 EXAMPLES = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
@@ -196,11 +202,14 @@ def validate(extracted_snake: dict, *, reference: date, from_xml: bool):
     return findings, states, approved
 
 
-def validate_final(final_snake: dict, *, reference: date):
+def validate_final(
+    final_snake: dict, *, reference: date, additional_findings: Sequence[Finding] = ()
+):
     """`finalFindings` and `finalFieldStates` of data a person approved (or `POST /validate`):
     the same rules; a leaf is rule_failed when a failed finding points at it, else confirmed."""
     invoice = Invoice.model_validate(final_snake)
     rules = rule_findings(invoice, reference_date=reference, duplicates=())
+    rules.extend(additional_findings)
     findings = [api_finding(f, "validate") for f in rules]
     failed_by_field: dict[str, list] = {}
     for f in findings:
@@ -604,11 +613,23 @@ docs.append(
 )
 approve_request = {"version": docs[-1][1]["version"], "data": camel_keys(p2)}
 # POST /validate of the reviewer's first try: the gross total fixed, but the net total
-# mistyped (10 zl too much), so the totals rule still fails.
+# mistyped (10 zl too much), so the totals rule still fails. No human has
+# previously confirmed a bank account for this seller in the fixture history.
 p2_try = copy.deepcopy(p2)
 p2_try["total_net"] = str(Decimal(p2["total_net"]) + Decimal("10.00"))
 validate_request = {"data": camel_keys(p2_try)}
-validate_findings, validate_states = validate_final(p2_try, reference=date(2026, 11, 23))
+validate_findings, validate_states = validate_final(
+    p2_try,
+    reference=date(2026, 11, 23),
+    additional_findings=(
+        Finding(
+            code=NEW_BANK_ACCOUNT,
+            passed=False,
+            field="payment.bank_account",
+            params={"account": p2_try["payment"]["bank_account"], "known_accounts": ""},
+        ),
+    ),
+)
 assert any(not f["passed"] for f in validate_findings)
 validate_response = {"findings": validate_findings, "fieldStates": validate_states}
 

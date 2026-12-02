@@ -35,6 +35,7 @@ import { changedFields, invoiceData, invoiceSchema, toFormPath, toFormValues, to
 import { InvoiceView } from './InvoiceView';
 import { OtherDocumentData } from './OtherDocumentData';
 import { ReviewAssignment } from './ReviewAssignment';
+import { ReviewJournal } from './ReviewJournal';
 import { SectionHeading } from './SectionHeading';
 import { StageHistory } from './StageHistory';
 import { useMediaQuery, WIDE_LAYOUT } from './useMediaQuery';
@@ -231,6 +232,11 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
             reportStaleDocument(queryClient, document.id, error);
             return;
           }
+          if (input.payment.bankAccount && changes.some(({ path }) => path === 'payment.bankAccount' || path === 'seller.nip')) {
+            setFormError(t('form.bankCheckUnavailable'));
+            setTab('data');
+            return;
+          }
           // Without the check the dialog lists the findings of the automatic reading.
         } finally {
           setChecking(false);
@@ -422,6 +428,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
         </Tabs>
       )}
 
+      <ReviewJournal id={document.id} />
       <StageHistory document={document} />
 
       {actions.length > 0 ? (

@@ -1122,7 +1122,7 @@ components:
     RuleCode:
       description: The rule codes of GraphQL `FindingCode` (consistency checks and invoice rules).
       type: string
-      enum: [line_positions, line_net_value, rate_totals, totals, due_date, payment, seller_nip, buyer_nip, bank_account, exemption_basis, buyer_organization, seller_not_buyer, issue_date, duplicate]
+      enum: [line_positions, line_net_value, rate_totals, totals, due_date, payment, seller_nip, buyer_nip, bank_account, new_bank_account, exemption_basis, buyer_organization, seller_not_buyer, issue_date, duplicate]
     RuleKind:
       description: The rule kinds of GraphQL `FindingKind` (`ProblemKind`, `InvoiceRuleKind`).
       type: string

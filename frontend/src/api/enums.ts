@@ -120,6 +120,7 @@ export const FINDING_CODES = [
   'seller_nip',
   'buyer_nip',
   'bank_account',
+  'new_bank_account',
   'exemption_basis',
   'buyer_organization',
   'seller_not_buyer',

@@ -404,6 +404,7 @@ export type FindingCode =
   | 'ksef_schema_invalid'
   | 'line_net_value'
   | 'line_positions'
+  | 'new_bank_account'
   | 'no_extractor_for_type'
   | 'payment'
   | 'rate_totals'
@@ -577,6 +578,8 @@ export type Query = {
   failedDocuments: DocumentConnection;
   /** The signed-in user. (Unauthenticated requests never reach GraphQL: HTTP 401.) */
   me: User;
+  /** Human decisions and edits, newest first, in pages of 20. */
+  reviewHistory: ReviewHistoryPage;
   /**
    * Processing statistics over documents received in `range`, limited to what the user
    * may see. Error `invalid_date_range` when `from` > `to` or the range exceeds 366 days.
@@ -599,6 +602,12 @@ export type QueryDocumentsArgs = {
 
 export type QueryFailedDocumentsArgs = {
   page?: InputMaybe<PageInput>;
+};
+
+
+export type QueryReviewHistoryArgs = {
+  beforeVersion?: InputMaybe<Scalars['Int']['input']>;
+  documentId: Scalars['ID']['input'];
 };
 
 
@@ -671,6 +680,28 @@ export type ReviewAssignment = {
 export type ReviewDecision =
   | 'approved'
   | 'rejected';
+
+export type ReviewFieldChange = {
+  __typename?: 'ReviewFieldChange';
+  after?: Maybe<Scalars['String']['output']>;
+  before?: Maybe<Scalars['String']['output']>;
+  path: Scalars['String']['output'];
+};
+
+export type ReviewHistoryEntry = {
+  __typename?: 'ReviewHistoryEntry';
+  action: Scalars['String']['output'];
+  actorName: Scalars['String']['output'];
+  at: Scalars['DateTime']['output'];
+  changes: Array<ReviewFieldChange>;
+  version: Scalars['Int']['output'];
+};
+
+export type ReviewHistoryPage = {
+  __typename?: 'ReviewHistoryPage';
+  entries: Array<ReviewHistoryEntry>;
+  nextBeforeVersion?: Maybe<Scalars['Int']['output']>;
+};
 
 /** Pipeline stage (`domain/status.py` Stage), in processing order. */
 export type Stage =

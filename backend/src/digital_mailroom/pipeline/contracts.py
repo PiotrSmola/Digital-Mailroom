@@ -38,6 +38,7 @@ from digital_mailroom.db.models import CODE_LENGTH, Department, Document
 from digital_mailroom.domain.document import ContentKind, DocType, FieldState
 from digital_mailroom.domain.rules.trainee_request import TraineeEnrolment
 from digital_mailroom.domain.status import DocumentStatus, Stage
+from digital_mailroom.domain.types.invoice import Invoice
 
 # ------------------------------------------------------------------------------- codes
 # Stable snake_case codes (at most 64 characters), stored in the database and returned
@@ -59,6 +60,7 @@ NO_EXTRACTOR_FOR_TYPE: Final = "no_extractor_for_type"
 # One aggregated finding per extracted field: `field` is the path, `field_state` the
 # state, by precedence rule_failed > uncertain > confirmed.
 FIELD_STATE: Final = "field_state"
+NEW_BANK_ACCOUNT: Final = "new_bank_account"
 
 # ------------------------------------------------------------------------- validation
 
@@ -229,6 +231,12 @@ class DocumentLookups(Protocol):
 
     async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
         """The `trainees` rows of this trainee number (exact match), one per course."""
+        ...
+
+    async def invoice_account_warning(
+        self, invoice: Invoice, *, exclude: uuid.UUID
+    ) -> "Finding | None":
+        """The review warning, when no earlier human approval confirms the account."""
         ...
 
     async def course_known(self, *, course_code: str) -> bool:

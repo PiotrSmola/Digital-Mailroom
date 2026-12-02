@@ -11,6 +11,7 @@ ALL_TABLES = {
     "alembic_version",
     "users",
     "documents",
+    "review_changes",
     "stage_runs",
     "validation_results",
     "outbox",

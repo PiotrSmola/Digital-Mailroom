@@ -73,6 +73,7 @@
       "seller_nip": "Seller NIP",
       "buyer_nip": "Buyer NIP",
       "bank_account": "Bank account",
+      "new_bank_account": "New supplier bank account",
       "exemption_basis": "VAT exemption basis",
       "buyer_organization": "Buyer",
       "seller_not_buyer": "Seller tax ID",
@@ -248,6 +249,10 @@
     "bank_account": {
       "missing": "No bank account for the transfer.",
       "checksum": "Bank account {{bank_account}} has wrong check digits."
+    },
+    "new_bank_account": {
+      "default": "The invoice uses a new bank account {{account}}. Previously confirmed accounts are {{known_accounts}}.",
+      "first": "Check bank account {{account}}. This supplier has no previously confirmed accounts."
     },
     "exemption_basis": {
       "missing": "The invoice has VAT-exempt lines but no exemption basis.",

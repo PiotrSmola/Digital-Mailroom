@@ -121,6 +121,7 @@ class FindingCode(StrEnum):
     seller_nip = "seller_nip"
     buyer_nip = "buyer_nip"
     bank_account = "bank_account"
+    new_bank_account = "new_bank_account"
     exemption_basis = "exemption_basis"
     # invoice rules (stage validate)
     buyer_organization = "buyer_organization"

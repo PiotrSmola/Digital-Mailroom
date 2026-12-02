@@ -192,6 +192,9 @@ def _settings(tmp_path: Path) -> Settings:
 
 
 class _Lookups:
+    async def invoice_account_warning(self, invoice: object, *, exclude: uuid.UUID) -> None:
+        return None
+
     async def invoice_duplicates(self, **_: object) -> list[uuid.UUID]:
         return []
 

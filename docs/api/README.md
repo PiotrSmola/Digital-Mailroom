@@ -130,6 +130,19 @@ The inbox can filter for reviews assigned to the caller (`assignedToMe`), overdu
 (`reviewOverdue`), or both. A review becomes overdue on the day after its deadline in
 Europe/Warsaw. Finished documents remain visible in the general inbox.
 
+## Review history and supplier accounts
+
+`reviewHistory(documentId, beforeVersion)` lists successful human actions in descending
+document version order. Use `nextBeforeVersion` to request older entries. Each entry
+records the actor and the before/after values of the edited fields. The journal starts
+when this feature is installed. It follows the document's current access scope.
+
+For a valid invoice account, validation checks the supplier's NIP against earlier
+human-approved invoices in `APPROVED` or `EXPORTED` status. An unconfirmed account,
+including the first account for a supplier, generates `new_bank_account` and sends the
+invoice to review. The warning gives the invoice account and the previously confirmed
+accounts. A reviewer can approve the data and confirm the account for future invoices.
+
 ## Naming and data conventions
 
 - **camelCase at the API boundary**: GraphQL fields, REST JSON bodies, WebSocket
@@ -208,6 +221,7 @@ with `Intl` before interpolating.
 | `buyer_nip` | `checksum` | `buyer.nip` | `nip` | validate |
 | `bank_account` | `missing` | `payment.bankAccount` | (none) | validate |
 | `bank_account` | `checksum` | `payment.bankAccount` | `bank_account` | validate |
+| `new_bank_account` | (none) | `payment.bankAccount` | `account`, `known_accounts` | validate |
 | `exemption_basis` | `missing` | `exemptionBasis` | (none) | validate |
 | `exemption_basis` | `unexpected` | `exemptionBasis` | `exemption_basis` | validate |
 | `buyer_organization` | `not_organization` | `buyer.nip` | `nip`, `expected` | validate |

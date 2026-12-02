@@ -169,6 +169,7 @@ def backend_finding_codes() -> set[str]:
                 "FAKE_PROVIDER_UNKNOWN_FILE",
                 "UNSUPPORTED_VARIANT",
                 "NO_EXTRACTOR_FOR_TYPE",
+                "NEW_BANK_ACCOUNT",
             ],
         )
         | _module_codes(stage_codes, ["KSEF_SCHEMA_INVALID", "INVALID_EXTRACTION"])

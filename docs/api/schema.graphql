@@ -183,6 +183,7 @@ enum FindingCode {
   seller_nip
   buyer_nip
   bank_account
+  new_bank_account
   exemption_basis
   # invoice rules (stage validate)
   buyer_organization
@@ -387,6 +388,9 @@ type Query {
   not see it (the three cases are indistinguishable on purpose).
   """
   document(id: ID!): Document
+
+  "Human decisions and edits, newest first, in pages of 20."
+  reviewHistory(documentId: ID!, beforeVersion: Int): ReviewHistoryPage!
 
   """
   FAILED documents the user may see, most recent failure first (`failure.at`). The same
@@ -679,6 +683,25 @@ type DocumentFailure {
   at: DateTime!
   "Attempts made in the failing pass (4 after exhausted retries, 1 for a permanent error)."
   attempts: Int!
+}
+
+type ReviewFieldChange {
+  path: String!
+  before: String
+  after: String
+}
+
+type ReviewHistoryEntry {
+  version: Int!
+  actorName: String!
+  action: String!
+  at: DateTime!
+  changes: [ReviewFieldChange!]!
+}
+
+type ReviewHistoryPage {
+  entries: [ReviewHistoryEntry!]!
+  nextBeforeVersion: Int
 }
 
 type ReviewAssignee {

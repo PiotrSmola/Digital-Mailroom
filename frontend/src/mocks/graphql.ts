@@ -203,6 +203,8 @@ function rootValue(db: MockDb) {
       const document = db.find(id);
       return document && canSee(user, document) ? projectFor(user, document, db.now()) : null;
     },
+    reviewHistory: ({ documentId, beforeVersion }: { documentId: string; beforeVersion?: number | null }, { user }: Context) =>
+      db.reviewHistory(user, documentId, beforeVersion),
     failedDocuments: ({ page }: { page?: PageInput | null }, { user }: Context) => {
       const failed = visible(user)
         .filter((document) => document.status === 'FAILED')

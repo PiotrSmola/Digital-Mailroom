@@ -359,8 +359,11 @@ describe('contract 1.1: validate, final findings, stuck retry, duplicates, files
 
     const document = mockDb.find(INVOICE_NEEDS_REVIEW);
     expect(document?.status).toBe('APPROVED');
-    expect(document?.finalFindings).toEqual(validateResponse.findings);
-    expect(document?.finalFieldStates).toEqual(validateResponse.fieldStates);
+    expect(document?.finalFindings).toEqual(validateResponse.findings.filter((finding) => finding.code !== 'new_bank_account'));
+    expect(document?.finalFieldStates.filter((entry) => entry.path !== 'payment.bankAccount'))
+      .toEqual(validateResponse.fieldStates.filter((entry) => entry.path !== 'payment.bankAccount'));
+    expect(document?.finalFieldStates.find((entry) => entry.path === 'payment.bankAccount'))
+      .toMatchObject({ state: 'confirmed', rule: null, findings: [] });
     // The pipeline's findings about `extracted` stay as they were.
     expect(document?.findings.some((finding) => finding.code === 'totals' && !finding.passed)).toBe(true);
   });

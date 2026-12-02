@@ -28,6 +28,7 @@ from fastapi import FastAPI
 from pydantic import HttpUrl
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_bank_history_support import seed_reviewed_example_accounts
 
 from digital_mailroom.api.app import create_app
 from digital_mailroom.config import Settings
@@ -290,6 +291,7 @@ async def stack(
             transport=transport, base_url="http://testserver", headers=admin_headers
         ) as client:
             current = Stack(settings, create_session_factory(engine), client, broker, amqp)
+            await seed_reviewed_example_accounts(current.factory, EXAMPLES_DIR)
             await current.start()
             try:
                 yield current
@@ -300,6 +302,38 @@ async def stack(
 
 
 # -------------------------------------------------------------------------- tests
+
+
+async def test_unconfirmed_bank_account_is_held_before_export(
+    stack: Stack, receiver: StubReceiver
+) -> None:
+    previous = b"65098128657135216173113632"
+    new = b"61109010140000071219812874"
+    source = APPROVABLE_XML.read_bytes()
+    assert previous in source
+    document_id = await stack.upload(source.replace(previous, new))
+    document = await stack.wait(document_id, lambda row: row.status is DocumentStatus.NEEDS_REVIEW)
+    assert document.final is None and not receiver.requests
+
+    details = await stack.client.post(
+        "/graphql",
+        json={
+            "query": "query Warning($id: ID!) { document(id: $id) { findings { code params } } }",
+            "variables": {"id": str(document_id)},
+        },
+    )
+    [warning] = [
+        item
+        for item in details.json()["data"]["document"]["findings"]
+        if item["code"] == "new_bank_account"
+    ]
+    assert warning["params"] == {"account": new.decode(), "known_accounts": previous.decode()}
+
+    approved = await stack.client.post(
+        f"/api/documents/{document_id}/approve", json={"version": document.version}
+    )
+    assert approved.status_code == 200, approved.text
+    assert (await stack.wait(document_id)).status is DocumentStatus.EXPORTED
 
 
 async def test_an_uploaded_invoice_reaches_the_accounting_system(

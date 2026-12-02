@@ -75,6 +75,9 @@ describe('DocumentPage', () => {
     await user.click(within(assignment).getByRole('button', { name: 'Zapisz przypisanie' }));
     expect(await within(assignment).findByText('Po terminie')).toBeInTheDocument();
     expect(within(assignment).getByText(ACCOUNTING_REVIEWER.displayName)).toBeInTheDocument();
+    const journal = screen.getByRole('region', { name: 'Dziennik zmian' });
+    expect(await within(journal).findByText('Zmieniono przypisanie lub termin')).toBeInTheDocument();
+    expect(within(journal).getByText(ACCOUNTING_REVIEWER.displayName, { exact: true, selector: 'span' })).toBeInTheDocument();
 
     await act(async () => { await router.navigate('/'); });
     await findPageHeading('Skrzynka');
@@ -157,7 +160,8 @@ describe('DocumentPage', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     expect(within(dialog).getByText('Razem brutto')).toBeInTheDocument();
-    expect(within(dialog).getByText(/Poprawione dane przechodzą wszystkie kontrole bez uwag \(14\)/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Pozostała uwaga (1)' })).toBeInTheDocument();
+    expect(within(dialog).getByText(/To pierwszy rachunek tego kontrahenta do potwierdzenia/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź z poprawkami' }));
 
     expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();

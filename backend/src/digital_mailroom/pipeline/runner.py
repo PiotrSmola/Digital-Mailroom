@@ -76,6 +76,7 @@ from digital_mailroom.domain.status import (
     is_stage_success,
     next_stage,
 )
+from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.export import has_exporter
 from digital_mailroom.export.data import APPROVAL_TIME
 from digital_mailroom.export.schedule import enqueue_export, record_export_attempt
@@ -102,12 +103,14 @@ from digital_mailroom.pipeline.contracts import (
     Approval,
     DocumentSnapshot,
     Fail,
+    Finding,
     Retry,
     StageContext,
     StageHandler,
     StageInterrupted,
     StageResult,
 )
+from digital_mailroom.review.bank_history import invoice_account_warning
 
 logger = get_logger(__name__)
 
@@ -307,6 +310,12 @@ class DatabaseLookups:
         if row is None:
             raise LookupError(f"document {document_id} does not exist")
         return Approval(approved_at=row.approved_at, approved_by=row.email)
+
+    async def invoice_account_warning(
+        self, invoice: Invoice, *, exclude: uuid.UUID
+    ) -> Finding | None:
+        async with self._session_factory() as session:
+            return await invoice_account_warning(session, invoice, exclude=exclude)
 
     async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
         statement = (

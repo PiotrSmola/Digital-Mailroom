@@ -89,6 +89,7 @@ export function ApproveDialog({
   const show = (path: string, value: unknown) => formatFieldValue(kindOfPath(path), value, language, labels) ?? t('form.empty');
   const message = dialogError(error);
   const corrections = mode === 'corrections';
+  const confirmsAccount = findings.some((finding) => finding.code === 'new_bank_account');
   // A plain approval with no failed rule asks only because fields are still unconfirmed.
   const onlyUncertain = !corrections && findings.length === 0;
   const stateOf = new Map(fieldStates.map((entry) => [entry.path, entry.state]));
@@ -145,7 +146,9 @@ export function ApproveDialog({
             <h3 id={findingsId} className="font-semibold text-fg">
               {validated ? t('approve.remaining', { count: findings.length }) : t('approve.findings', { count: findings.length })}
             </h3>
-            <p className="text-sm text-fg-muted">{validated ? t('approve.remainingNote') : t('approve.findingsNote')}</p>
+            <p className="text-sm text-fg-muted">
+              {confirmsAccount ? t('approve.confirmAccountNote') : validated ? t('approve.remainingNote') : t('approve.findingsNote')}
+            </p>
             <ul className="flex flex-col gap-2">
               {findings.map((finding) => {
                 const touched = corrections && !validated && touchedByChanges(finding, changes);

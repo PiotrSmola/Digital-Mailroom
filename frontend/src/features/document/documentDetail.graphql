@@ -184,3 +184,20 @@ fragment DetailCustomerEmail on CustomerEmail {
   urgency
   summary
 }
+
+query DocumentReviewHistory($id: ID!, $beforeVersion: Int) {
+  reviewHistory(documentId: $id, beforeVersion: $beforeVersion) {
+    entries {
+      version
+      actorName
+      action
+      at
+      changes {
+        path
+        before
+        after
+      }
+    }
+    nextBeforeVersion
+  }
+}
