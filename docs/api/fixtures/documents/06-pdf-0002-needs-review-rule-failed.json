@@ -24,6 +24,7 @@
   "updatedAt": "2026-11-23T07:55:30.327Z",
   "referenceDate": "2026-11-23",
   "reviewAssignment": {
+    "pending": true,
     "assignee": null,
     "dueOn": null,
     "overdue": false,

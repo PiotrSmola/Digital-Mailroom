@@ -29,8 +29,6 @@ from digital_mailroom.export.data import (
 )
 from digital_mailroom.log import get_logger
 
-logger = get_logger(__name__)
-
 NAMESPACE: Final = "urn:digital-mailroom:export:invoices:1"
 MEDIA_TYPE: Final = "application/xml"
 
@@ -145,7 +143,10 @@ def _split(
         else:
             problem = schema_problem(item.invoice)
         if problem is not None:
-            logger.warning(
+            # A logger looked up per skip (a rare event), not the module's cached one, so
+            # the warning follows the logging configuration in force now (tests capture it
+            # with `structlog.testing.capture_logs` after the API has logged a skip).
+            get_logger(__name__).warning(
                 "export_invoice_skipped",
                 document_id=str(item.document_id),
                 format="xml",

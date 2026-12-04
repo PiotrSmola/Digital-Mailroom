@@ -190,9 +190,10 @@ def evidence(params) -> dict:
 
 
 def validate(extracted_snake: dict, *, reference: date, from_xml: bool, first_account=False):
-    """The validate stage on an invoice. `first_account`: no person has approved an account
-    of this seller yet, so the stage adds the supplier-account finding `new_supplier_account`
-    (passed, informational), after the rules as the stage does."""
+    """The validate stage on an invoice. `first_account`: no invoice of this seller has been
+    approved yet (trust on first use, `review/bank_history.py`), so the stage adds the
+    supplier-account finding `new_supplier_account` (passed, informational), after the
+    rules as the stage does."""
     invoice = Invoice.model_validate(extracted_snake)
     rules = rule_findings(invoice, reference_date=reference, duplicates=())
     if first_account:
@@ -400,6 +401,7 @@ def review_assignment(status, department, uploaded_by, assignee, due_on):
         )
     today = FIXTURE_NOW.astimezone(WARSAW).date().isoformat()
     return {
+        "pending": pending,
         "assignee": (
             {"id": assignee["id"], "displayName": assignee["displayName"]} if assignee else None
         ),
@@ -622,11 +624,9 @@ runs = [
     c.run("extract", 37, corr=corr, model="fake"),
     c.run("validate", 33, corr=corr),
 ]
-# The seller's only earlier invoice (1) was approved automatically: no person has
-# approved its account yet.
-findings, states, ok = validate(
-    p0, reference=date(2026, 11, 16), from_xml=False, first_account=True
-)
+# The seller's earlier invoice (1) was approved (automatically) with the same account:
+# trust on first use, so no account finding.
+findings, states, ok = validate(p0, reference=date(2026, 11, 16), from_xml=False)
 assert not ok
 docs.append(
     (
@@ -751,8 +751,8 @@ docs.append(
 )
 approve_request = {"version": docs[-1][1]["version"], "data": camel_keys(p2)}
 # POST /validate of the reviewer's first try: the gross total fixed, but the net total
-# mistyped (10 zl too much), so the totals rule still fails. No human has approved an
-# account of this seller yet: `new_supplier_account`, passed and informational.
+# mistyped (10 zl too much), so the totals rule still fails. No invoice of this seller has
+# been approved yet: `new_supplier_account`, passed and informational.
 p2_try = copy.deepcopy(p2)
 p2_try["total_net"] = str(Decimal(p2["total_net"]) + Decimal("10.00"))
 validate_request = {"data": camel_keys(p2_try)}

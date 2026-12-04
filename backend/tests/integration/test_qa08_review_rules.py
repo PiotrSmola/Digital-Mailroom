@@ -1,7 +1,8 @@
 """Acceptance tests for the review rules of the 08 review round (contract `docs/api` 1.3).
 
 - D1: the supplier-account history decides auto-approval (`new_supplier_account` passes,
-  `bank_account_changed` fails); only a person's approval makes history; the seller is its NIP;
+  `bank_account_changed` fails); every approved invoice, automatic or by a person, makes
+  history (trust on first use); the seller is its NIP;
 - D3: an assignment bumps `assignmentVersion` only; a repeated one writes nothing; a stale one
   is a 409 `assignment_version_conflict`;
 - D4: a pending review assigned to X refuses the decisions of other reviewers
@@ -234,27 +235,34 @@ async def test_after_a_human_approval_the_same_account_is_approved_and_another_i
     ] == ["bank_account_changed"]
 
 
-async def test_an_automatic_approval_is_not_account_history(env: RestEnv) -> None:
+async def test_an_automatic_approval_is_account_history(env: RestEnv) -> None:
+    """Trust on first use: an auto-approved first invoice makes the account known, so a
+    changed account of the same NIP goes to review."""
     first_id, first = await stage_outcome(env, priced(ACCOUNT_A, number="FV/AUTO/1"))
     assert isinstance(first, Advance) and first.status is DocumentStatus.APPROVED
-    # What the runner would write: approved, `final` set, nobody reviewed it.
+    # What the runner writes: approved, `final` set, nobody reviewed it.
     async with env.factory() as session, session.begin():
         await session.execute(
             update(Document)
             .where(Document.id == first_id)
             .values(status=DocumentStatus.APPROVED, final=priced(ACCOUNT_A, number="FV/AUTO/1"))
         )
+    assert (await env.document(first_id)).reviewed_at is None
 
-    _, second = await stage_outcome(env, priced(ACCOUNT_B, number="FV/AUTO/2"))
-    assert isinstance(second, Advance) and second.status is DocumentStatus.APPROVED
-    assert account_findings(second) == [("new_supplier_account", True)]
-    assert await validated(env, priced(ACCOUNT_B, number="FV/AUTO/3")) == [
+    _, same = await stage_outcome(env, priced(ACCOUNT_A, number="FV/AUTO/2"))
+    _, second = await stage_outcome(env, priced(ACCOUNT_B, number="FV/AUTO/3"))
+
+    assert isinstance(same, Advance) and same.status is DocumentStatus.APPROVED
+    assert account_findings(same) == []
+    assert isinstance(second, Advance) and second.status is DocumentStatus.NEEDS_REVIEW
+    assert account_findings(second) == [("bank_account_changed", False)]
+    assert await validated(env, priced(ACCOUNT_B, number="FV/AUTO/4")) == [
         {
-            "code": "new_supplier_account",
+            "code": "bank_account_changed",
             "kind": None,
             "field": "payment.bankAccount",
-            "passed": True,
-            "params": {"account": ACCOUNT_B},
+            "passed": False,
+            "params": {"account": ACCOUNT_B, "known_accounts": ACCOUNT_A},
             "stage": "validate",
         }
     ]
@@ -265,14 +273,14 @@ async def test_an_automatic_approval_is_not_account_history(env: RestEnv) -> Non
     [
         (DocumentStatus.APPROVED, True, True),
         (DocumentStatus.EXPORTED, True, True),
-        (DocumentStatus.APPROVED, False, False),
-        (DocumentStatus.EXPORTED, False, False),
+        (DocumentStatus.APPROVED, False, True),
+        (DocumentStatus.EXPORTED, False, True),
         (DocumentStatus.REJECTED, True, False),
         (DocumentStatus.NEEDS_REVIEW, True, False),
         (DocumentStatus.FAILED, True, False),
     ],
 )
-async def test_only_a_reviewed_approved_or_exported_invoice_is_history(
+async def test_only_an_approved_or_exported_invoice_is_history(
     env: RestEnv, status: DocumentStatus, reviewed: bool, counts: bool
 ) -> None:
     await env.add_document(
@@ -330,10 +338,13 @@ async def test_the_seller_is_its_nip_not_its_name(env: RestEnv) -> None:
 async def test_two_sellers_sharing_an_account_have_separate_histories(env: RestEnv) -> None:
     await human_approves(env, priced(ACCOUNT_A, number="FV/X/1"))  # seller X owns A
 
-    # Seller Y has no history: its first invoice is new, even with X's account.
+    # Seller Y has no history of its own, but X's account (and X's name) are known under
+    # another NIP: it goes to review.
     _, y_first = await stage_outcome(env, priced(ACCOUNT_A, OTHER_NIP, number="FV/Y/1"))
-    assert isinstance(y_first, Advance) and y_first.status is DocumentStatus.APPROVED
+    assert isinstance(y_first, Advance) and y_first.status is DocumentStatus.NEEDS_REVIEW
     assert account_findings(y_first) == [("new_supplier_account", True)]
+    [shared] = [item for item in y_first.findings if item.code == "bank_account_other_seller"]
+    assert shared.params == {"account": ACCOUNT_A, "known_nips": SELLER_NIP}
 
     # Y gets its own account approved by a person.
     await human_approves(env, priced(ACCOUNT_C, OTHER_NIP, number="FV/Y/2"))
@@ -345,7 +356,7 @@ async def test_two_sellers_sharing_an_account_have_separate_histories(env: RestE
     assert await validated(env, priced(ACCOUNT_A, number="FV/X/2")) == []
     [for_x] = await validated(env, priced(ACCOUNT_C, number="FV/X/3"))
     assert for_x["params"] == {"account": ACCOUNT_C, "known_accounts": ACCOUNT_A}
-    # A third seller is still new.
+    # A third seller is still new to the account history.
     third = await validated(env, priced(ACCOUNT_A, THIRD_NIP, number="FV/Z/1"))
     assert [item["code"] for item in third] == ["new_supplier_account"]
 

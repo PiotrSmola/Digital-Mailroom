@@ -1,9 +1,11 @@
 """`--invoice-defects`: every labelled defect breaks its own rule, and only that one.
 
 The evaluation database is simulated per form as the evaluator builds it: for the test
-split, the dev split's clean invoices of the evaluated sellers are the approved history
+split, the dev split's clean invoices of the evaluated sellers run first and are approved
 (`tools.eval.history.history_entries`); every earlier evaluated invoice is in the
-database too (the duplicate rule sees it).
+database too (the duplicate rule sees it), and the clean ones are approved (the supplier
+checks trust them). Clean records must trip no supplier check either: no seller name
+shared by two NIPs, no account shared by two sellers.
 """
 
 import uuid
@@ -13,8 +15,14 @@ from pathlib import Path
 
 import pytest
 
-from digital_mailroom.pipeline.contracts import BANK_ACCOUNT_CHANGED
+from digital_mailroom.domain.rules.nip import is_valid_nip
+from digital_mailroom.pipeline.contracts import (
+    BANK_ACCOUNT_CHANGED,
+    BANK_ACCOUNT_OTHER_SELLER,
+    SELLER_NAME_OTHER_NIP,
+)
 from digital_mailroom.pipeline.stages.validate import rule_findings
+from digital_mailroom.review.bank_history import seller_name_key
 from digital_mailroom.tools.eval.history import history_entries
 from digital_mailroom.tools.synth.cli import (
     DEFECT_EVERY,
@@ -59,14 +67,28 @@ def _failed_rules(
         invoice, reference_date=REFERENCE_DATE, duplicates=[uuid.uuid4() for _ in others]
     )
     failed = {finding.code for finding in findings if not finding.passed}
-    # `review.bank_history.invoice_account_warning`: the seller's approved accounts.
+    # `review.bank_history.invoice_supplier_findings`, trust on first use: every invoice
+    # approved before (the history, and the earlier evaluated invoices without a defect).
+    approved = [other.expected_invoice() for other in (*history, *earlier) if not other.defects]
+    if not is_valid_nip(invoice.seller.nip):
+        return failed
+    account = invoice.payment.bank_account
     accounts = {
-        approved.expected_invoice().payment.bank_account
-        for approved in history
-        if approved.expected_invoice().seller.nip == invoice.seller.nip
+        other.payment.bank_account for other in approved if other.seller.nip == invoice.seller.nip
     }
-    if accounts and invoice.payment.bank_account not in accounts:
+    if accounts and account not in accounts:
         failed.add(BANK_ACCOUNT_CHANGED)
+    if any(
+        other.payment.bank_account == account and other.seller.nip != invoice.seller.nip
+        for other in approved
+    ):
+        failed.add(BANK_ACCOUNT_OTHER_SELLER)
+    key = seller_name_key(invoice.seller.name)
+    if any(
+        seller_name_key(other.seller.name) == key and other.seller.nip != invoice.seller.nip
+        for other in approved
+    ):
+        failed.add(SELLER_NAME_OTHER_NIP)
     return failed
 
 

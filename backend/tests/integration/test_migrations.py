@@ -1,3 +1,5 @@
+import json
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -150,3 +152,121 @@ async def _version(settings: Settings) -> set[str]:
     finally:
         await connection.close()
     return {row["version_num"] for row in rows}
+
+
+async def test_upgrade_to_0009_numbers_the_journal_and_splits_the_assignee(
+    empty_database: Settings, alembic: Alembic
+) -> None:
+    """0009 on a journal written by 0008: entries numbered per document in version order
+    (gaps and insertion order do not matter), the assignee text split into
+    `assignee.id` / `assignee.display_name` (the id only where 0008 appended it), every
+    other change and entry kept."""
+    before = alembic(empty_database, "upgrade", "0008")
+    assert before.returncode == 0, before.stderr
+    anna_1, anna_2, bob = (uuid.UUID(int=number) for number in (1, 2, 3))
+    first, second = uuid.UUID(int=101), uuid.UUID(int=102)
+    connection = await _connect(empty_database)
+    try:
+        for user, name in ((anna_1, "Anna"), (anna_2, "Anna"), (bob, "Bob")):
+            await connection.execute(
+                "INSERT INTO users (id, email, password_hash, role, display_name) "
+                "VALUES ($1, $2, 'x', 'admin', $3)",
+                user,
+                f"{user.int}@example.com",
+                name,
+            )
+        for document, digit in ((first, "1"), (second, "2")):
+            await connection.execute(
+                """
+                INSERT INTO documents
+                (id, sha256, original_filename, stored_path, content_type, size_bytes,
+                 reference_date)
+                VALUES ($1, repeat($2, 64), 'a.pdf', 'a.pdf', 'application/pdf', 1,
+                        DATE '2026-11-23')
+                """,
+                document,
+                digit,
+            )
+        due = {"path": "due_on", "before": None, "after": "2026-12-10"}
+        status = {"path": "status", "before": "NEEDS_REVIEW", "after": "APPROVED"}
+        moved = {"path": "department", "before": "accounting", "after": "trainee_office"}
+        rejected = {"path": "status", "before": "NEEDS_REVIEW", "after": "REJECTED"}
+        journal = [  # not in version order, with gaps
+            (first, 5, "approve", [status]),
+            (first, 2, "assign", [{"path": "assignee", "before": None, "after": "Anna"}, due]),
+            (
+                first,
+                3,
+                "assign",
+                [{"path": "assignee", "before": f"Anna ({anna_1})", "after": f"Anna ({anna_2})"}],
+            ),
+            (first, 4, "reclassify", [{"path": "assignee", "before": "Bob", "after": None}, moved]),
+            (second, 7, "reject", [rejected]),
+            (second, 3, "assign", [{"path": "assignee", "before": "Bob", "after": "Anna"}]),
+        ]
+        for document, version, action, changes in journal:
+            await connection.execute(
+                "INSERT INTO review_changes "
+                "(document_id, version, actor_id, actor_name, action, changes) "
+                "VALUES ($1, $2, $3, 'Admin', $4, $5::jsonb)",
+                document,
+                version,
+                bob,
+                action,
+                json.dumps(changes),
+            )
+
+        after = alembic(empty_database, "upgrade", "head")
+        assert after.returncode == 0, after.stderr
+        rows = await connection.fetch(
+            "SELECT document_id, sequence, version, action, changes FROM review_changes "
+            "ORDER BY document_id, sequence"
+        )
+        assert [(row[0], row[1], row[2], row[3], json.loads(row[4])) for row in rows] == [
+            (
+                first,
+                1,
+                2,
+                "assign",
+                [{"path": "assignee.display_name", "before": None, "after": "Anna"}, due],
+            ),
+            (
+                first,
+                2,
+                3,
+                "assign",
+                [{"path": "assignee.id", "before": str(anna_1), "after": str(anna_2)}],
+            ),
+            (
+                first,
+                3,
+                4,
+                "reclassify",
+                [{"path": "assignee.display_name", "before": "Bob", "after": None}, moved],
+            ),
+            (first, 4, 5, "approve", [status]),
+            (
+                second,
+                1,
+                3,
+                "assign",
+                [{"path": "assignee.display_name", "before": "Bob", "after": "Anna"}],
+            ),
+            (second, 2, 7, "reject", [rejected]),
+        ]
+        versions = await connection.fetch("SELECT DISTINCT assignment_version FROM documents")
+        assert [row[0] for row in versions] == [1]
+    finally:
+        await connection.close()
+    check = alembic(empty_database, "check")
+    assert check.returncode == 0, check.stdout + check.stderr
+
+
+async def _connect(settings: Settings) -> asyncpg.Connection:
+    return await asyncpg.connect(
+        host=settings.postgres_host,
+        port=settings.postgres_port,
+        user=settings.postgres_user,
+        password=settings.postgres_password.get_secret_value(),
+        database=settings.postgres_db,
+    )

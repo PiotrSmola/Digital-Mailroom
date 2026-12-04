@@ -555,6 +555,11 @@ class ReviewAssignmentNode:
         return visible_assignee(self.row, user)
 
     @strawberry.field
+    def pending(self) -> bool:
+        """The review is pending (`review.assignments.review_pending`)."""
+        return review_pending(self.row)
+
+    @strawberry.field
     async def assignee(self, info: GraphQLInfo) -> ReviewAssigneeNode | None:
         user = await self._owner(info)
         if user is None:

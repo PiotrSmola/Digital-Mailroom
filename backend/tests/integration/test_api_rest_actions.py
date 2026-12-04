@@ -116,10 +116,59 @@ async def test_invoice_export_download_checks_department_and_dates(
     assert response.headers["content-type"].startswith(media_type)
     assert f"invoices-2026-11-25-2026-11-25.{extension}" in response.headers["content-disposition"]
     assert str(included) in response.text and str(excluded) not in response.text
+    assert response.headers["x-export-skipped"] == "0"
     invalid = await env.http.get(
         endpoint, params=query | {"to": "2026-11-24"}, headers=env.accounting.headers
     )
     assert (invalid.status_code, invalid.json()["code"]) == (422, "invalid_date_range")
+
+
+def repeated_positions() -> dict[str, Any]:
+    """An invoice whose two lines both have position 1 (valid for the model)."""
+    line = {
+        "position": 1,
+        "name": "Szkolenie BHP",
+        "unit": "szt.",
+        "quantity": "1",
+        "unit_net_price": "100.00",
+        "net_value": "100.00",
+        "vat_rate": "23",
+    }
+    return invoice(lines=[line, {**line, "name": "Szkolenie PPOŻ"}])
+
+
+async def test_repeated_line_positions_are_a_failed_finding(env: RestEnv) -> None:
+    document_id = await env.add_document()
+    response = await env.http.post(
+        url(document_id, "validate"),
+        json={"data": invoice_input(repeated_positions())},
+        headers=env.accounting.headers,
+    )
+    assert response.status_code == 200, response.text
+    [positions] = [item for item in response.json()["findings"] if item["code"] == "line_positions"]
+    assert (positions["passed"], positions["kind"], positions["params"]) == (
+        False,
+        "not_sequential",
+        {"positions": "1,1"},
+    )
+
+
+@pytest.mark.parametrize(("extension", "skipped"), [("csv", "0"), ("xml", "1")])
+async def test_the_export_tells_how_many_invoices_it_left_out(
+    env: RestEnv, extension: str, skipped: str
+) -> None:
+    kept = await env.add_document(status=DocumentStatus.APPROVED, final=invoice())
+    # A person approved it anyway: the XML schema cannot hold repeated positions.
+    odd = await env.add_document(status=DocumentStatus.APPROVED, final=repeated_positions())
+    response = await env.http.get(
+        f"/api/exports/invoices.{extension}",
+        params={"from": "2026-11-25", "to": "2026-11-25"},
+        headers=env.accounting.headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["x-export-skipped"] == skipped
+    assert str(kept) in response.text
+    assert (str(odd) in response.text) is (skipped == "0")
 
 
 async def test_approve_without_a_body_and_without_version(env: RestEnv) -> None:

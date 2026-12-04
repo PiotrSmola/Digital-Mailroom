@@ -123,6 +123,8 @@ class FindingCode(StrEnum):
     bank_account = "bank_account"
     bank_account_changed = "bank_account_changed"
     new_supplier_account = "new_supplier_account"
+    bank_account_other_seller = "bank_account_other_seller"
+    seller_name_other_nip = "seller_name_other_nip"
     exemption_basis = "exemption_basis"
     # invoice rules (stage validate)
     buyer_organization = "buyer_organization"

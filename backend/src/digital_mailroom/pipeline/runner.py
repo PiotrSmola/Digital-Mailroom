@@ -110,7 +110,7 @@ from digital_mailroom.pipeline.contracts import (
     StageInterrupted,
     StageResult,
 )
-from digital_mailroom.review.bank_history import invoice_account_warning
+from digital_mailroom.review.bank_history import invoice_supplier_findings
 
 logger = get_logger(__name__)
 
@@ -311,11 +311,11 @@ class DatabaseLookups:
             raise LookupError(f"document {document_id} does not exist")
         return Approval(approved_at=row.approved_at, approved_by=row.email)
 
-    async def invoice_account_warning(
+    async def invoice_supplier_findings(
         self, invoice: Invoice, *, exclude: uuid.UUID
-    ) -> Finding | None:
+    ) -> Sequence[Finding]:
         async with self._session_factory() as session:
-            return await invoice_account_warning(session, invoice, exclude=exclude)
+            return await invoice_supplier_findings(session, invoice, exclude=exclude)
 
     async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
         statement = (

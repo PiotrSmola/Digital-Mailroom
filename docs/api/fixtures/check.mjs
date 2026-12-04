@@ -464,6 +464,20 @@ for (const { path, doc } of documents) {
   if (['APPROVED', 'EXPORTED'].includes(doc.status) && doc.docType === 'invoice' && !doc.final) {
     fail(where, 'an approved invoice has final data');
   }
+  // `reviewAssignment.pending`: the review is pending (NEEDS_REVIEW, or FAILED at export
+  // with a correctable refusal); a saved assignment of a finished review is not.
+  const assignment = doc.reviewAssignment;
+  if (doc.status === 'NEEDS_REVIEW' && !assignment?.pending) {
+    fail(where, 'a NEEDS_REVIEW document has a pending reviewAssignment');
+  }
+  if (assignment?.pending) {
+    const correctable = doc.status === 'FAILED' && doc.failure?.stage === 'export';
+    if (doc.status !== 'NEEDS_REVIEW' && !correctable) {
+      fail(where, `reviewAssignment.pending only for NEEDS_REVIEW or a refused export, not ${doc.status}`);
+    }
+  } else if (assignment && assignment.overdue) {
+    fail(where, 'a finished review (pending: false) is never overdue');
+  }
   if (PROCESSING.includes(doc.status)) {
     if (doc.availableActions.length && !isDeepStrictEqual(doc.availableActions, ['retry'])) {
       fail(where, `only retry (stuck, admin) is available in ${doc.status}`);

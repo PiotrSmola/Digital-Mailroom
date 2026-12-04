@@ -183,10 +183,14 @@ enum FindingCode {
   seller_nip
   buyer_nip
   bank_account
-  "Failed: the seller (by NIP) has other human-approved accounts and none is this one."
+  "Failed: the seller (by NIP) has approved invoices with other accounts and none with this one."
   bank_account_changed
-  "Passed, informational: the seller has no human-approved account yet."
+  "Passed, informational: the seller has no approved invoice with an account yet."
   new_supplier_account
+  "Failed: the account is on approved invoices of another NIP."
+  bank_account_other_seller
+  "Failed: the seller's name (normalised) is on approved invoices of another NIP."
+  seller_name_other_nip
   exemption_basis
   # invoice rules (stage validate)
   buyer_organization
@@ -748,6 +752,13 @@ type ReviewAssignee {
 }
 
 type ReviewAssignment {
+  """
+  True while the review is pending: `NEEDS_REVIEW`, or `FAILED` with an export the
+  receiver refused with HTTP 422 (correctable). False for the saved assignment of a
+  finished review (decided, or failed for another reason): it then gates nothing and
+  `overdue` is false. The panel shows "held by" only while this is true.
+  """
+  pending: Boolean!
   assignee: ReviewAssignee
   "Inclusive deadline in Europe/Warsaw."
   dueOn: Date

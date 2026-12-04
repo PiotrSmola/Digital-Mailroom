@@ -24,6 +24,7 @@
   "updatedAt": "2026-11-16T08:12:05.336Z",
   "referenceDate": "2026-11-16",
   "reviewAssignment": {
+    "pending": true,
     "assignee": null,
     "dueOn": null,
     "overdue": false,
@@ -228,16 +229,6 @@
       "field": null,
       "passed": true,
       "params": {},
-      "stage": "validate"
-    },
-    {
-      "code": "new_supplier_account",
-      "kind": null,
-      "field": "payment.bankAccount",
-      "passed": true,
-      "params": {
-        "account": "65098128657135216173113632"
-      },
       "stage": "validate"
     }
   ],

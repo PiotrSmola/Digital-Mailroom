@@ -172,6 +172,8 @@ def backend_finding_codes() -> set[str]:
                 "NO_EXTRACTOR_FOR_TYPE",
                 "BANK_ACCOUNT_CHANGED",
                 "NEW_SUPPLIER_ACCOUNT",
+                "BANK_ACCOUNT_OTHER_SELLER",
+                "SELLER_NAME_OTHER_NIP",
             ],
         )
         | _module_codes(stage_codes, ["KSEF_SCHEMA_INVALID", "INVALID_EXTRACTION"])

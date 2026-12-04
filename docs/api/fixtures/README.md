@@ -28,9 +28,9 @@ invoices `pipeline/stages/validate.py`, for trainee requests and e-mails
 | `01-ksef-0000-exported` | EXPORTED | KSeF XML, exempt (`zw`) lines; approved automatically and exported |
 | `02-ksef-0001-approved` | APPROVED | KSeF XML approved automatically (export not run yet); uploaded by the accounting reviewer |
 | `03-ksef-0002-extracted` | EXTRACTED | KSeF XML waiting for validation (`extracted` set, no findings yet); untouched for over an hour, so stuck: `retry` for the admin |
-| `04-pdf-0000-needs-review-uncertain` | NEEDS_REVIEW | PDF, every rule passes, but fields are `uncertain` (no grounding before stage 3); only the NIPs `confirmed` (a bank account needs evidence in the text); a passed, informational `new_supplier_account` (no person has approved an account of this seller yet) |
+| `04-pdf-0000-needs-review-uncertain` | NEEDS_REVIEW | PDF, every rule passes, but fields are `uncertain` (no grounding before stage 3); only the NIPs `confirmed` (a bank account needs evidence in the text); no account finding: the seller's invoice 01, approved automatically, has the same account (trust on first use) |
 | `05-pdf-0001-approved-corrected` | APPROVED | PDF; the model read the due date day/month swapped (`due_date` rule failed), the reviewer corrected it (`review.correctedFields`); the rules re-ran on the corrected data and all passed (`finalFindings`, `finalFieldStates` all `confirmed`) |
-| `06-pdf-0002-needs-review-rule-failed` | NEEDS_REVIEW | PDF; gross total misread (`totals`/`gross_mismatch`, `totalGross` `rule_failed`) plus uncertain fields; the invoice number is found in the text layer (`confirmed`, basis `source_text` with offsets 8..17); a passed `new_supplier_account` as in 04 |
+| `06-pdf-0002-needs-review-rule-failed` | NEEDS_REVIEW | PDF; gross total misread (`totals`/`gross_mismatch`, `totalGross` `rule_failed`) plus uncertain fields; the invoice number is found in the text layer (`confirmed`, basis `source_text` with offsets 8..17); a passed, informational `new_supplier_account` (no invoice of this seller approved yet) |
 | `07-scan-0000-classified` | CLASSIFIED | scan classified by a model, extraction queued an hour ago and never ran: stuck, `retry` for the admin |
 | `08-phone-0001-failed-classify` | FAILED | phone photo; the model server never answered: 3 retries (5 s, 30 s, 120 s), then failed; no department (admin only) |
 | `09-scan-0002-failed-extract` | FAILED | scan; extraction timed out, then the model server went away; accounting |
@@ -69,7 +69,7 @@ files are valid requests against these documents (their `version` matches), and
 `11-email-received` is classified as a customer e-mail). `rest/validate.*.json` are a
 `POST /validate` of document 06 with the gross total fixed but the net total mistyped by
 10 zl (two `totals` problems remain, and the passed `new_supplier_account` of a seller
-without a human-approved account); `rest/too-many-requests.response.json` is a
+without an approved invoice); `rest/too-many-requests.response.json` is a
 rate-limited sign-in.
 
 ## Checking

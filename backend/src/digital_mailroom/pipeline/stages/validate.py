@@ -284,10 +284,8 @@ class ValidateStage:
                 ocr=document.content_kind is ContentKind.IMAGE,
                 require_printed_payment=True,
             )
-        # `bank_account_changed` (failed) or `new_supplier_account` (passed, informational).
-        account = await ctx.lookups.invoice_account_warning(invoice, exclude=document.id)
-        if account is not None:
-            rules.append(account)
+        # The seller and its account against the approved invoices (`review.bank_history`).
+        rules.extend(await ctx.lookups.invoice_supplier_findings(invoice, exclude=document.id))
         fields = field_state_findings(extracted, rules, from_xml=from_xml, groundings=groundings)
         findings = (*rules, *fields)
         if all(finding.passed for finding in findings):

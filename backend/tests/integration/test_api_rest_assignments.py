@@ -6,6 +6,7 @@ rules of who may assign whom, assignments gating the decisions
 findings of `POST /validate` and `POST /approve`, and the recovery of a refused export.
 """
 
+import random
 import uuid
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -14,7 +15,14 @@ from typing import Any
 
 import pytest
 from sqlalchemy import func, select, update
-from test_api_rest_support import ApiUser, RestEnv, invoice, invoice_input, rest_env
+from test_api_rest_support import (
+    SELLER_NIP,
+    ApiUser,
+    RestEnv,
+    invoice,
+    invoice_input,
+    rest_env,
+)
 
 from digital_mailroom.config import Settings
 from digital_mailroom.db.models import (
@@ -27,6 +35,7 @@ from digital_mailroom.db.models import (
     UserRole,
 )
 from digital_mailroom.domain.document import FindingTarget
+from digital_mailroom.domain.rules.nip import generate_nip
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.messaging.messages import DocumentEvent
 from digital_mailroom.messaging.topology import EVENTS_EXCHANGE
@@ -611,7 +620,7 @@ async def test_review_history_pages_by_sequence(env: RestEnv) -> None:
 # --------------------------------------------------------------- supplier accounts
 
 
-async def test_validate_compares_the_account_with_human_approvals(env: RestEnv) -> None:
+async def test_validate_compares_the_account_with_approved_invoices(env: RestEnv) -> None:
     document_id = await env.add_document()
 
     async def account_findings(account: str) -> list[dict[str, Any]]:
@@ -636,7 +645,7 @@ async def test_validate_compares_the_account_with_human_approvals(env: RestEnv) 
         assert state["rule"] == ("bank_account_changed" if changed else None)
         return findings
 
-    # No human-approved history yet: informational, passed.
+    # No approved invoice of the seller yet: informational, passed.
     [first] = await account_findings(PREVIOUS_ACCOUNT)
     assert (first["code"], first["passed"], first["field"]) == (
         "new_supplier_account",
@@ -644,22 +653,89 @@ async def test_validate_compares_the_account_with_human_approvals(env: RestEnv) 
         "payment.bankAccount",
     )
     assert first["params"] == {"account": PREVIOUS_ACCOUNT}
-    # An automatic approval is no history.
-    previous = invoice(
-        number="FV/PREVIOUS", payment={"bank_account": PREVIOUS_ACCOUNT, "form": "6"}
-    )
+    # An automatic approval is history too (trust on first use).
+    previous = invoice(number="FV/PREVIOUS", payment=PREVIOUS_PAYMENT)
     await env.add_document(status=DocumentStatus.APPROVED, final=previous)
-    assert [item["code"] for item in await account_findings(PREVIOUS_ACCOUNT)] == [
-        "new_supplier_account"
-    ]
-    # A person approves the previous account.
-    reviewed = await env.add_document(extracted=previous)
-    approval = await env.http.post(url(reviewed, "approve"), headers=env.accounting.headers)
-    assert approval.status_code == 200, approval.text
     [changed] = await account_findings(CURRENT_ACCOUNT)
     assert (changed["code"], changed["passed"]) == ("bank_account_changed", False)
     assert changed["params"] == {"account": CURRENT_ACCOUNT, "known_accounts": PREVIOUS_ACCOUNT}
     assert await account_findings(PREVIOUS_ACCOUNT) == []
+
+
+# A valid NIP of another company.
+IMPOSTOR_NIP = generate_nip(random.Random(21))
+
+
+def supplier(name: str, nip: str, account: str) -> dict[str, Any]:
+    data = invoice(
+        number=f"FV/{nip}/{account[-4:]}", payment={"bank_account": account, "form": "6"}
+    )
+    data["seller"] = {**data["seller"], "name": name, "nip": nip}
+    return data
+
+
+async def supplier_findings(env: RestEnv, data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    document_id = await env.add_document()
+    response = await env.http.post(
+        url(document_id, "validate"),
+        json={"data": invoice_input(data)},
+        headers=env.accounting.headers,
+    )
+    assert response.status_code == 200, response.text
+    codes = {
+        "new_supplier_account",
+        "bank_account_changed",
+        "bank_account_other_seller",
+        "seller_name_other_nip",
+    }
+    return {item["code"]: item for item in response.json()["findings"] if item["code"] in codes}
+
+
+async def test_a_known_suppliers_name_under_another_nip_is_flagged(env: RestEnv) -> None:
+    await env.add_document(
+        status=DocumentStatus.EXPORTED,
+        final=supplier("Hurtownia Kowalski Sp. z o.o.", SELLER_NIP, PREVIOUS_ACCOUNT),
+    )
+
+    findings = await supplier_findings(
+        env,
+        supplier(
+            "HURTOWNIA  KOWALSKI spółka z ograniczoną odpowiedzialnością",
+            IMPOSTOR_NIP,
+            CURRENT_ACCOUNT,
+        ),
+    )
+
+    assert set(findings) == {"new_supplier_account", "seller_name_other_nip"}
+    impostor = findings["seller_name_other_nip"]
+    assert (impostor["passed"], impostor["field"]) == (False, "seller.nip")
+    assert impostor["params"] == {
+        "name": "HURTOWNIA KOWALSKI spółka z ograniczoną odpowiedzialnością",
+        "known_nips": SELLER_NIP,
+    }
+    # Another name is no impersonation; the same NIP is the same seller.
+    assert "seller_name_other_nip" not in await supplier_findings(
+        env, supplier("Hurtownia Nowak Sp. z o.o.", IMPOSTOR_NIP, CURRENT_ACCOUNT)
+    )
+    assert "seller_name_other_nip" not in await supplier_findings(
+        env, supplier("Hurtownia Kowalski sp. z o. o.", SELLER_NIP, PREVIOUS_ACCOUNT)
+    )
+
+
+async def test_an_account_known_under_another_nip_is_flagged(env: RestEnv) -> None:
+    await env.add_document(
+        status=DocumentStatus.APPROVED,
+        final=supplier("Hurtownia Kowalski Sp. z o.o.", SELLER_NIP, PREVIOUS_ACCOUNT),
+    )
+
+    findings = await supplier_findings(
+        env, supplier("Zupełnie Inna Firma S.A.", IMPOSTOR_NIP, PREVIOUS_ACCOUNT)
+    )
+
+    assert set(findings) == {"new_supplier_account", "bank_account_other_seller"}
+    shared = findings["bank_account_other_seller"]
+    assert (shared["passed"], shared["field"]) == (False, "payment.bankAccount")
+    assert shared["params"] == {"account": PREVIOUS_ACCOUNT, "known_nips": SELLER_NIP}
 
 
 async def test_approve_with_corrections_stores_the_account_finding(env: RestEnv) -> None:
@@ -699,3 +775,27 @@ async def test_document_rows_load_the_export_status(env: RestEnv) -> None:
     async with env.factory() as session:
         document = await session.scalar(select(Document).where(Document.id == document_id))
     assert document is not None and document.export_http_status == 422
+
+
+async def test_review_assignment_tells_a_pending_review_from_a_saved_assignment(
+    env: RestEnv,
+) -> None:
+    yesterday = review_today() - timedelta(days=1)
+    saved: dict[str, Any] = {"review_assignee_id": env.accounting.id, "review_due_on": yesterday}
+    pending = await env.add_document(**saved)
+    refused = await env.add_refused_export(http_status=422, **saved)
+    server_error = await env.add_refused_export(http_status=503, **saved)
+    approved = await env.add_document(status=DocumentStatus.APPROVED, **saved)
+    data = await graphql(
+        env,
+        env.accounting,
+        "query { documents { nodes { id reviewAssignment { pending overdue assignee { id } } } } }",
+    )
+    rows = {row["id"]: row["reviewAssignment"] for row in data["documents"]["nodes"]}
+    assignee = {"id": str(env.accounting.id)}
+    assert rows == {
+        str(pending): {"pending": True, "overdue": True, "assignee": assignee},
+        str(refused): {"pending": True, "overdue": True, "assignee": assignee},
+        str(server_error): {"pending": False, "overdue": False, "assignee": assignee},
+        str(approved): {"pending": False, "overdue": False, "assignee": assignee},
+    }

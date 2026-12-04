@@ -62,7 +62,7 @@ from digital_mailroom.review.assignments import (
     review_pending,
     visible_assignee,
 )
-from digital_mailroom.review.bank_history import invoice_account_warning
+from digital_mailroom.review.bank_history import invoice_supplier_findings
 from digital_mailroom.review.codes import DocumentAction, RejectionReason, ReviewAction
 from digital_mailroom.review.data import parse_invoice_input
 from digital_mailroom.review.errors import (
@@ -261,10 +261,8 @@ async def _corrected_rule_results(
 ) -> list[Finding]:
     """The rules of the validate stage on corrected data, the supplier-account check
     included: what `validate` shows and `approve` stores."""
-    account = await invoice_account_warning(session, invoice, exclude=document.id)
-    return await _rule_results(
-        session, document, invoice, additional_findings=(account,) if account is not None else ()
-    )
+    supplier = await invoice_supplier_findings(session, invoice, exclude=document.id)
+    return await _rule_results(session, document, invoice, additional_findings=supplier)
 
 
 def _corrected_invoice(doc_type: DocType, data: Mapping[str, Any]) -> Invoice:

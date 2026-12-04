@@ -24,6 +24,7 @@
   "updatedAt": "2026-11-23T08:14:28.987Z",
   "referenceDate": "2026-11-23",
   "reviewAssignment": {
+    "pending": true,
     "assignee": {
       "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
       "displayName": "Tomasz Lewandowski"

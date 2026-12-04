@@ -144,6 +144,13 @@ status (`events.md`). Sending the current assignee and due date again changes no
 no write, no event, no journal entry. Reclassifying into another department clears both
 the assignee and the due date (and bumps `assignmentVersion`).
 
+`Document.reviewAssignment` is set for a pending review and for the saved assignment of
+a finished one. `reviewAssignment.pending` tells them apart: true exactly while the review
+is pending (`NEEDS_REVIEW`, or `FAILED` with an export refused with HTTP 422), the same
+condition as the `assignedToMe` filter and the action gate. A saved assignment
+(`pending: false`) gates nothing and is never overdue; the inbox and the detail use the
+same field.
+
 The inbox can filter for reviews assigned to the caller (`assignedToMe`), overdue reviews
 (`reviewOverdue`), or both. A review becomes overdue on the day after its deadline in
 Europe/Warsaw. Finished documents remain visible in the general inbox.
@@ -172,18 +179,31 @@ The assignee is always two paths, its id and its display name at the time, so tw
 with the same name stay distinguishable (`assignee.id` changes). Values of `status`,
 `docType`, `department`, `reason` and `stage` are the backend codes.
 
-For a valid invoice account and seller NIP, validation compares the account with the
-accounts of the seller's earlier invoices that a person approved (`APPROVED` or
-`EXPORTED`, `reviewedAt` set):
+For an invoice with a valid seller NIP, validation compares the seller and its account
+with the earlier approved invoices (`APPROVED` or `EXPORTED`, automatically or by a
+person: trust on first use; the first invoice of a seller establishes its accounts):
 
-- the seller has such accounts and this one is not among them: `bank_account_changed`,
-  a failed finding that sends the invoice to review (a changed account is the classic
-  invoice fraud). `params`: `account`, `known_accounts` (comma-separated);
+- the seller has approved invoices with accounts and this account is not among them:
+  `bank_account_changed`, a failed finding that sends the invoice to review (a changed
+  account is the classic invoice fraud). `params`: `account`, `known_accounts`
+  (comma-separated);
 - the seller has none yet: `new_supplier_account`, a passed, informational finding that
   does not block automatic approval. `params`: `account`;
-- the account is one of them: no finding.
+- the account is on approved invoices of another NIP: `bank_account_other_seller`
+  (failed, `payment.bankAccount`). `params`: `account`, `known_nips` (comma-separated);
+- the seller's name is the name of approved invoices of another NIP:
+  `seller_name_other_nip` (failed, `seller.nip`; a known supplier impersonated under a
+  new NIP). Names are compared normalised: case, diacritics, punctuation, whitespace and
+  the spellings of a Polish legal form ("Sp. z o.o." = "spółka z ograniczoną
+  odpowiedzialnością"). `params`: `name`, `known_nips` (comma-separated);
+- the account is one of the seller's: no account finding.
 
-Approving with corrections stores the same finding in `finalFindings` as
+Known gap: the history is what was approved before the invoice was validated. Two first
+invoices of a new seller with different accounts validated at the same moment both pass
+with `new_supplier_account`; the next invoice with either account is then compared with
+both.
+
+Approving with corrections stores the same findings in `finalFindings` as
 `POST /validate` shows.
 
 ## Naming and data conventions
@@ -268,6 +288,8 @@ with `Intl` before interpolating.
 | `bank_account` | `checksum` | `payment.bankAccount` | `bank_account` | validate |
 | `bank_account_changed` | (none) | `payment.bankAccount` | `account`, `known_accounts` (comma-separated) | validate |
 | `new_supplier_account` (passed) | (none) | `payment.bankAccount` | `account` | validate |
+| `bank_account_other_seller` | (none) | `payment.bankAccount` | `account`, `known_nips` (comma-separated) | validate |
+| `seller_name_other_nip` | (none) | `seller.nip` | `name`, `known_nips` (comma-separated) | validate |
 | `exemption_basis` | `missing` | `exemptionBasis` | (none) | validate |
 | `exemption_basis` | `unexpected` | `exemptionBasis` | `exemption_basis` | validate |
 | `buyer_organization` | `not_organization` | `buyer.nip` | `nip`, `expected` | validate |

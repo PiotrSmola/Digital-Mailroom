@@ -125,7 +125,8 @@ ETag, and `304` on `If-None-Match`.
   version. Entries that share a version are merged into the decision of that version
   (or the newest entry); it keeps its actor, action and time and gets every merged
   entry's `changes` in journal order. Changes survive, the separate assignment entries
-  (their actors and times) do not.
+  (their actors and times) do not. The assignee keeps its new paths (`assignee.id`,
+  `assignee.display_name`); the old "Name (id)" text is not rebuilt.
 
 ## Tests
 

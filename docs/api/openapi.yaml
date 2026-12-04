@@ -737,6 +737,9 @@ paths:
       responses:
         '200':
           description: The CSV file (possibly only the header row).
+          headers:
+            X-Export-Skipped:
+              $ref: '#/components/headers/ExportSkipped'
           content:
             text/csv:
               schema:
@@ -770,6 +773,9 @@ paths:
       responses:
         '200':
           description: The XML file.
+          headers:
+            X-Export-Skipped:
+              $ref: '#/components/headers/ExportSkipped'
           content:
             application/xml:
               schema:
@@ -844,6 +850,19 @@ components:
       schema:
         type: string
         format: date
+
+  headers:
+    ExportSkipped:
+      description: |
+        How many approved invoices of the range were left out of the file (each is logged
+        as `export_invoice_skipped` with the reason): data that is not a valid invoice,
+        or, in the XML file only, data the schema refuses (repeated line positions). 0 when
+        the file is complete. Line positions that are not 1..n are a failed `line_positions`
+        finding, so such an invoice is never approved automatically; a person may still
+        approve it, and the XML then leaves it out.
+      schema:
+        type: integer
+        minimum: 0
 
   responses:
     NotAuthenticated:
@@ -1146,7 +1165,7 @@ components:
     RuleCode:
       description: The rule codes of GraphQL `FindingCode` (consistency checks and invoice rules).
       type: string
-      enum: [line_positions, line_net_value, rate_totals, totals, due_date, payment, seller_nip, buyer_nip, bank_account, bank_account_changed, new_supplier_account, exemption_basis, buyer_organization, seller_not_buyer, issue_date, duplicate]
+      enum: [line_positions, line_net_value, rate_totals, totals, due_date, payment, seller_nip, buyer_nip, bank_account, bank_account_changed, new_supplier_account, bank_account_other_seller, seller_name_other_nip, exemption_basis, buyer_organization, seller_not_buyer, issue_date, duplicate]
     RuleKind:
       description: The rule kinds of GraphQL `FindingKind` (`ProblemKind`, `InvoiceRuleKind`).
       type: string

@@ -263,8 +263,8 @@ def test_xml_is_always_confirmed_except_where_a_rule_failed(corpus: list[Doc]) -
 
 
 class NoDuplicates:
-    async def invoice_account_warning(self, invoice: object, *, exclude: uuid.UUID) -> None:
-        return None
+    async def invoice_supplier_findings(self, invoice: object, *, exclude: uuid.UUID) -> tuple[()]:
+        return ()
 
     async def invoice_duplicates(
         self, *, seller_nip: str, number: str, exclude: uuid.UUID

@@ -92,8 +92,8 @@ class Lookups:
         self.duplicates = list(duplicates)
         self.calls: list[tuple[str, str, uuid.UUID]] = []
 
-    async def invoice_account_warning(self, invoice: object, *, exclude: uuid.UUID) -> None:
-        return None
+    async def invoice_supplier_findings(self, invoice: object, *, exclude: uuid.UUID) -> tuple[()]:
+        return ()
 
     async def invoice_duplicates(
         self, *, seller_nip: str, number: str, exclude: uuid.UUID

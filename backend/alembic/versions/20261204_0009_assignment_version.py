@@ -17,7 +17,9 @@ share a version are merged into one: the decision of that version if there is on
 action other than `assign`; a decision bumps the version, so there is at most one), else
 the newest entry, keeps its actor, action and time, and gets the `changes` of every merged
 entry concatenated in journal order. No change is lost; who made each assignment and when
-is. Upgrading again numbers the merged entries 1, 2, ... by version.
+is. Upgrading again numbers the merged entries 1, 2, ... by version. The downgrade keeps
+the `assignee.id` / `assignee.display_name` paths (the 0008 code shows them like any other
+path); it does not rebuild the old "Name (id)" text.
 
 Revision ID: 0009
 Revises: 0008
@@ -160,7 +162,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     _merge_entries_sharing_a_version()
     op.drop_constraint(op.f("pk_review_changes"), "review_changes", type_="primary")
-    op.create_primary_key("review_changes_pkey", "review_changes", ["document_id", "version"])
+    # The name 0008 gave it (the naming convention of `db.models`).
+    op.create_primary_key(op.f("pk_review_changes"), "review_changes", ["document_id", "version"])
     op.drop_column("review_changes", "sequence")
 
     op.drop_constraint(op.f("ck_documents_assignment_version_positive"), "documents", type_="check")
