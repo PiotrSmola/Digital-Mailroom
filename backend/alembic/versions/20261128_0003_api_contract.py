@@ -9,6 +9,12 @@
   without a department, and the `duplicate` rule's lookup on
   `coalesce(final, extracted)` (seller NIP, number).
 
+Idempotent: every object is created only when it is missing. Databases migrated from a
+linear history of an earlier branch (0002 -> 0003 -> 0003_trainees -> 0004) already
+have all of it, but are stamped `0004`, whose ancestors in today's graph do not include
+0003, so the merge 0005 runs this migration a second time
+(`tests/integration/test_migrations.py`).
+
 Revision ID: 0003
 Revises: 0002
 Create Date: 2026-11-28 00:00:00+00:00
@@ -27,78 +33,112 @@ depends_on: str | Sequence[str] | None = None
 _INVOICE_DATA = "coalesce(final, extracted)"
 
 
+def _columns(table: str) -> set[str]:
+    return {column["name"] for column in sa.inspect(op.get_bind()).get_columns(table)}
+
+
+def _indexes(table: str) -> set[str | None]:
+    return {index["name"] for index in sa.inspect(op.get_bind()).get_indexes(table)}
+
+
+def _constraints(table: str) -> set[str | None]:
+    inspector = sa.inspect(op.get_bind())
+    names = {check["name"] for check in inspector.get_check_constraints(table)}
+    return names | {key["name"] for key in inspector.get_foreign_keys(table)}
+
+
+def _has_table(table: str) -> bool:
+    return sa.inspect(op.get_bind()).has_table(table)
+
+
 def upgrade() -> None:
-    op.add_column("documents", sa.Column("uploaded_by", sa.Uuid(), nullable=True))
-    op.add_column("documents", sa.Column("page_count", sa.Integer(), nullable=True))
-    op.create_foreign_key(
-        op.f("fk_documents_uploaded_by_users"),
-        "documents",
-        "users",
-        ["uploaded_by"],
-        ["id"],
-        ondelete="SET NULL",
-    )
-    op.create_check_constraint(
-        op.f("ck_documents_page_count_not_negative"), "documents", "page_count >= 0"
-    )
-    op.create_index(
-        "ix_documents_department_status_created_at",
-        "documents",
-        ["department", "status", "created_at"],
-    )
-    op.create_index(
-        "ix_documents_uploaded_by_no_department",
-        "documents",
-        ["uploaded_by"],
-        postgresql_where=sa.text("department IS NULL"),
-    )
-    op.create_index(
-        "ix_documents_invoice_duplicate_key",
-        "documents",
-        [
-            sa.text(f"({_INVOICE_DATA} -> 'seller' ->> 'nip')"),
-            sa.text(f"({_INVOICE_DATA} ->> 'number')"),
-        ],
-    )
+    documents = _columns("documents")
+    if "uploaded_by" not in documents:
+        op.add_column("documents", sa.Column("uploaded_by", sa.Uuid(), nullable=True))
+    if "page_count" not in documents:
+        op.add_column("documents", sa.Column("page_count", sa.Integer(), nullable=True))
+    constraints = _constraints("documents")
+    if "fk_documents_uploaded_by_users" not in constraints:
+        op.create_foreign_key(
+            op.f("fk_documents_uploaded_by_users"),
+            "documents",
+            "users",
+            ["uploaded_by"],
+            ["id"],
+            ondelete="SET NULL",
+        )
+    if "ck_documents_page_count_not_negative" not in constraints:
+        op.create_check_constraint(
+            op.f("ck_documents_page_count_not_negative"), "documents", "page_count >= 0"
+        )
+    indexes = _indexes("documents")
+    if "ix_documents_department_status_created_at" not in indexes:
+        op.create_index(
+            "ix_documents_department_status_created_at",
+            "documents",
+            ["department", "status", "created_at"],
+        )
+    if "ix_documents_uploaded_by_no_department" not in indexes:
+        op.create_index(
+            "ix_documents_uploaded_by_no_department",
+            "documents",
+            ["uploaded_by"],
+            postgresql_where=sa.text("department IS NULL"),
+        )
+    if "ix_documents_invoice_duplicate_key" not in indexes:
+        op.create_index(
+            "ix_documents_invoice_duplicate_key",
+            "documents",
+            [
+                sa.text(f"({_INVOICE_DATA} -> 'seller' ->> 'nip')"),
+                sa.text(f"({_INVOICE_DATA} ->> 'number')"),
+            ],
+        )
 
-    op.add_column(
-        "validation_results",
-        sa.Column(
-            "target",
-            sa.Enum(
-                "extracted",
-                "final",
-                name="target",
-                native_enum=False,
-                create_constraint=True,
-                length=32,
+    if "target" not in _columns("validation_results"):
+        op.add_column(
+            "validation_results",
+            sa.Column(
+                "target",
+                sa.Enum(
+                    "extracted",
+                    "final",
+                    name="target",
+                    native_enum=False,
+                    create_constraint=True,
+                    length=32,
+                ),
+                server_default="extracted",
+                nullable=False,
             ),
-            server_default="extracted",
-            nullable=False,
-        ),
-    )
-    op.drop_index("ix_validation_results_document_id_stage", table_name="validation_results")
-    op.create_index(
-        "ix_validation_results_document_id_target_stage",
-        "validation_results",
-        ["document_id", "target", "stage"],
-    )
+        )
+    indexes = _indexes("validation_results")
+    if "ix_validation_results_document_id_stage" in indexes:
+        op.drop_index("ix_validation_results_document_id_stage", table_name="validation_results")
+    if "ix_validation_results_document_id_target_stage" not in indexes:
+        op.create_index(
+            "ix_validation_results_document_id_target_stage",
+            "validation_results",
+            ["document_id", "target", "stage"],
+        )
 
-    op.create_table(
-        "login_failures",
-        sa.Column("id", sa.BigInteger(), sa.Identity(always=True), nullable=False),
-        sa.Column("email", sa.String(length=320), nullable=False),
-        sa.Column("address", sa.String(length=64), nullable=False),
-        sa.Column("attempted_at", sa.DateTime(timezone=True), nullable=False),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_login_failures")),
-    )
-    op.create_index(
-        "ix_login_failures_email_attempted_at", "login_failures", ["email", "attempted_at"]
-    )
-    op.create_index(
-        "ix_login_failures_address_attempted_at", "login_failures", ["address", "attempted_at"]
-    )
-    op.create_index("ix_login_failures_attempted_at", "login_failures", ["attempted_at"])
+    if not _has_table("login_failures"):
+        op.create_table(
+            "login_failures",
+            sa.Column("id", sa.BigInteger(), sa.Identity(always=True), nullable=False),
+            sa.Column("email", sa.String(length=320), nullable=False),
+            sa.Column("address", sa.String(length=64), nullable=False),
+            sa.Column("attempted_at", sa.DateTime(timezone=True), nullable=False),
+            sa.PrimaryKeyConstraint("id", name=op.f("pk_login_failures")),
+        )
+    indexes = _indexes("login_failures")
+    for name, columns in (
+        ("ix_login_failures_email_attempted_at", ["email", "attempted_at"]),
+        ("ix_login_failures_address_attempted_at", ["address", "attempted_at"]),
+        ("ix_login_failures_attempted_at", ["attempted_at"]),
+    ):
+        if name not in indexes:
+            op.create_index(name, "login_failures", columns)
 
 
 def downgrade() -> None:

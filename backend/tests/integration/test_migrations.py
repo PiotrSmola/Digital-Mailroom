@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from pathlib import Path
 from subprocess import CompletedProcess
 
 import asyncpg
@@ -99,3 +100,53 @@ async def test_upgrade_replaces_legacy_json_nulls(
         assert [tuple(row) for row in rows] == [(False, True, "FV/1"), (True, False, "FV/2")]
     finally:
         await connection.close()
+
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+LINEAR_HISTORY = BACKEND_DIR / "tests" / "fixtures" / "migrations_7b6381b"
+
+
+async def test_a_database_of_the_linear_history_upgrades_to_head(
+    empty_database: Settings, alembic: Alembic, tmp_path: Path
+) -> None:
+    """Commit 7b6381b had the chain 0002 -> 0003 -> 0003_trainees -> 0004 (its files are
+    under `tests/fixtures/migrations_7b6381b`). Such a database is stamped `0004`, whose
+    ancestors today do not include 0003, so the merge runs 0003 again: it must be a
+    no-op there."""
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    for source in LINEAR_HISTORY.glob("*.py.txt"):
+        (versions / source.name.removesuffix(".txt")).write_text(source.read_text("utf-8"), "utf-8")
+    ini = tmp_path / "alembic.ini"
+    ini.write_text(
+        "[alembic]\n"
+        f"script_location = {BACKEND_DIR / 'alembic'}\n"
+        f"version_locations = {versions}\n"
+        f"prepend_sys_path = {BACKEND_DIR / 'src'}\n"
+        "path_separator = os\n",
+        "utf-8",
+    )
+    old = alembic(empty_database, "-c", str(ini), "upgrade", "head")
+    assert old.returncode == 0, old.stderr
+    assert await _version(empty_database) == {"0004"}
+
+    upgraded = alembic(empty_database, "upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+    assert await _tables(empty_database) == ALL_TABLES
+    check = alembic(empty_database, "check")
+    assert check.returncode == 0, check.stdout + check.stderr
+
+
+async def _version(settings: Settings) -> set[str]:
+    connection = await asyncpg.connect(
+        host=settings.postgres_host,
+        port=settings.postgres_port,
+        user=settings.postgres_user,
+        password=settings.postgres_password.get_secret_value(),
+        database=settings.postgres_db,
+    )
+    try:
+        rows = await connection.fetch("SELECT version_num FROM alembic_version")
+    finally:
+        await connection.close()
+    return {row["version_num"] for row in rows}
