@@ -3,14 +3,14 @@
 import pytest
 from pydantic import ValidationError
 
-from digital_mailroom.config import DEFAULT_WEBHOOK_URL, Settings
+from digital_mailroom.config import DEFAULT_WEBHOOK_URL, EXPORT_TIMEOUT_MARGIN_SECONDS, Settings
 
 SECRET = "s" * 40
 
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("WEBHOOK_URL", "WEBHOOK_TIMEOUT", "WEBHOOK_SECRET"):
+    for name in ("WEBHOOK_URL", "WEBHOOK_TIMEOUT", "WEBHOOK_SECRET", "STAGE_TIMEOUT_EXPORT"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("POSTGRES_PASSWORD", "pg")
     monkeypatch.setenv("RABBITMQ_PASSWORD", "mq")
@@ -60,3 +60,30 @@ def test_webhook_timeout(monkeypatch: pytest.MonkeyPatch, value: str, accepted: 
     else:
         with pytest.raises(ValidationError):
             Settings()
+
+
+@pytest.mark.parametrize(
+    ("webhook", "stage", "accepted"),
+    [
+        ("10", "120", True),  # the defaults
+        ("60", "65", True),  # exactly the margin
+        ("60", "64.9", False),
+        ("10", "10", False),
+        ("30", "20", False),
+    ],
+)
+def test_the_export_stage_outlasts_the_webhook_request(
+    monkeypatch: pytest.MonkeyPatch, webhook: str, stage: str, accepted: bool
+) -> None:
+    assert EXPORT_TIMEOUT_MARGIN_SECONDS == 5.0
+    monkeypatch.setenv("WEBHOOK_TIMEOUT", webhook)
+    monkeypatch.setenv("STAGE_TIMEOUT_EXPORT", stage)
+    if accepted:
+        settings = Settings()
+        assert settings.stage_timeout_export >= settings.webhook_timeout + 5
+        return
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    message = str(caught.value)
+    assert f"STAGE_TIMEOUT_EXPORT ({float(stage):g} s) must be at least" in message
+    assert f"WEBHOOK_TIMEOUT ({float(webhook):g} s) + 5 s" in message

@@ -52,6 +52,11 @@ CURRENCY: Final = "PLN"
 CENT: Final = Decimal("0.01")
 # FA(3) amounts (`TKwotowy`, `TKwotowy2`, `TIlosci`) have at most 16 integer digits.
 MAX_INTEGER_DIGITS: Final = 16
+# Most lines one invoice may have: the limit of the accounting system the invoices are
+# delivered to (docs/webhook.md, `invoice.lines`), so an invoice the mailroom holds can
+# always be delivered. Checked by the model only: as `maxItems` in the JSON Schema it
+# would expand into a thousand grammar rules in constrained decoding (see `llm.schema`).
+MAX_LINES: Final = 1000
 
 
 # ---------------------------------------------------------------------------- enums
@@ -373,6 +378,12 @@ class Payment(_Frozen):
     )
 
 
+def _at_most_lines(lines: tuple[InvoiceLine, ...]) -> tuple[InvoiceLine, ...]:
+    if len(lines) > MAX_LINES:
+        raise ValueError(f"at most {MAX_LINES} lines")
+    return lines
+
+
 class Invoice(_Frozen):
     """A plain domestic VAT invoice in PLN, as the document states it.
 
@@ -392,7 +403,7 @@ class Invoice(_Frozen):
     currency: Literal["PLN"] = Field(default=CURRENCY, description="Currency code; only PLN")
     seller: Party
     buyer: Party
-    lines: tuple[InvoiceLine, ...] = Field(min_length=1)
+    lines: Annotated[tuple[InvoiceLine, ...], AfterValidator(_at_most_lines)] = Field(min_length=1)
     rate_totals: tuple[RateTotal, ...] = Field(
         min_length=1, description="Summary per VAT rate, one row per rate"
     )

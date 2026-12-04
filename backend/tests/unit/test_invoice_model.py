@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from digital_mailroom.domain.types.invoice import Invoice, Payment, PaymentForm, VatRate
+from digital_mailroom.domain.types.invoice import MAX_LINES, Invoice, Payment, PaymentForm, VatRate
 from digital_mailroom.tools.synth.records import InvoiceRecord, generate_invoice_records
 
 
@@ -242,6 +242,23 @@ def test_zero_unit_price_is_allowed_and_zero_quantity_is_not() -> None:
     with pytest.raises(ValidationError, match="greater than zero"):
         Invoice.model_validate(data)
     assert not _pattern(*_LINE, "quantity").fullmatch("0.000000")
+
+
+def test_an_invoice_has_at_most_the_receivers_number_of_lines() -> None:
+    # The accounting receiver refuses more (docs/webhook.md: `invoice.lines`, 1 to 1000).
+    assert MAX_LINES == 1000
+    data = _data()
+    line = data["lines"][0]
+    data["lines"] = [{**line, "position": index} for index in range(1, MAX_LINES + 1)]
+    assert len(Invoice.model_validate(data).lines) == MAX_LINES
+    data["lines"].append({**line, "position": MAX_LINES + 1})
+    with pytest.raises(ValidationError, match=f"at most {MAX_LINES} lines"):
+        Invoice.model_validate(data)
+
+
+def test_the_line_limit_stays_out_of_the_json_schema() -> None:
+    # As `maxItems` it would become a thousand grammar rules in constrained decoding.
+    assert "maxItems" not in json.dumps(Invoice.model_json_schema())
 
 
 @pytest.mark.parametrize("value", ["1" * 30, "1e30", "-" + "9" * 17, 10**30])

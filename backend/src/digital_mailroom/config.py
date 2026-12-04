@@ -10,10 +10,10 @@ import os
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from urllib.parse import quote
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator
+from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -25,6 +25,9 @@ MIN_SECRET_LENGTH = 32
 DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # The invoice receiver of the Compose stack (`accounting-mock`, a Laravel app).
 DEFAULT_WEBHOOK_URL = "http://accounting-mock:8080/api/invoices"
+# Room the export stage needs beyond one webhook request (the approval lookup, building
+# and signing the body), in seconds: STAGE_TIMEOUT_EXPORT >= WEBHOOK_TIMEOUT + this.
+EXPORT_TIMEOUT_MARGIN_SECONDS = 5.0
 
 # Host names the API always accepts: the browser on this machine, and the Compose service
 # names used inside the network: `api` (healthcheck, direct calls) and `web` (requests
@@ -177,8 +180,8 @@ class Settings(BaseSettings):
     webhook_url: HttpUrl = HttpUrl(DEFAULT_WEBHOOK_URL)
     webhook_hmac_secret: SecretStr
     # Seconds one webhook request may take in total (connect, send, wait for the answer);
-    # an expired request is retried like a connection error. Keep it well below
-    # `stage_timeout_export`.
+    # an expired request is retried like a connection error. `stage_timeout_export` must
+    # exceed it by at least `EXPORT_TIMEOUT_MARGIN_SECONDS` (checked at start-up).
     webhook_timeout: float = Field(default=10.0, gt=0, le=60)
 
     # Language model. Both base URLs are OpenAI-compatible endpoints including the /v1
@@ -327,6 +330,20 @@ class Settings(BaseSettings):
         if value.fragment:
             raise ValueError("must not contain a fragment")
         return value
+
+    @model_validator(mode="after")
+    def _export_outlasts_the_webhook(self) -> Self:
+        # Otherwise a slow receiver ends as `stage_timeout` instead of `webhook_timeout`,
+        # and the stage is cancelled in the middle of a delivery.
+        needed = self.webhook_timeout + EXPORT_TIMEOUT_MARGIN_SECONDS
+        if self.stage_timeout_export < needed:
+            raise ValueError(
+                f"STAGE_TIMEOUT_EXPORT ({self.stage_timeout_export:g} s) must be at least "
+                f"WEBHOOK_TIMEOUT ({self.webhook_timeout:g} s) + "
+                f"{EXPORT_TIMEOUT_MARGIN_SECONDS:g} s = {needed:g} s: raise "
+                "STAGE_TIMEOUT_EXPORT or lower WEBHOOK_TIMEOUT"
+            )
+        return self
 
     @field_validator("jwt_secret", "webhook_hmac_secret")
     @classmethod
