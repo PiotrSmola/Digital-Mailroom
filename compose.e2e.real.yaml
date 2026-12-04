@@ -9,6 +9,9 @@ services:
       COOKIE_SECURE: "false"
   web:
     ports: !reset []
+  # Reached by the workers on the network only; a host port would clash with a running stack.
+  accounting-mock:
+    ports: !reset []
   e2e-real:
     build:
       context: ./frontend
