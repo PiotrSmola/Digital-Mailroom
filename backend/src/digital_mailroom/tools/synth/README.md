@@ -11,10 +11,12 @@ the interfaces between its parts.
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --count 30 --clean
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --examples
-docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth   --out datasets/generated --clean --count 40 --trainee-requests 15 --emails 15   --vary-invoice-layouts --invoice-defects --image-profiles scan,phone,phone_hard
+docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth \
+  --out datasets/generated --clean --count 80 --trainee-requests 15 --emails 15 \
+  --vary-invoice-layouts --invoice-defects --image-profiles scan,phone,phone_hard
 ```
 
-The last command is the evaluation corpus (about 150 files). It writes to
+The last command is the evaluation corpus (about 270 files). It writes to
 `datasets/generated`, the directory `compose.eval.yaml` mounts for the `fake` provider, so
 the evaluator reads `datasets/generated/manifest.jsonl` (see `tools/eval/README.md`).
 
@@ -113,9 +115,9 @@ invoices arrive (`tools/eval/README.md`).
 The test split starts its cycle with the two defects that need an anchor (and uses
 `totals` while there is none yet); a returning seller without a defect keeps the anchor's
 account, so its invoice should pass. Every defect breaks exactly its own rule
-(`tests/unit/test_synth_defect_plan.py`). With 40 records the test split holds about 12
-per form, so only the first two or three defects of the cycle appear there; a larger
-`--count` covers more.
+(`tests/unit/test_synth_defect_plan.py`). With 80 records the test split holds about 24
+per form, about five of them defective, so roughly the first five defects of the cycle
+appear there; a larger `--count` covers more.
 
 ### Determinism
 
