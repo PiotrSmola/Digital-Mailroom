@@ -1,0 +1,79 @@
+{
+    "description": "Shared webhook signature vector (docs/webhook.md, \"Signature\"). pytest (backend/tests/unit/test_export_webhook.py) asserts that the Python sender, given `delivery`, `secret` and `timestamp`, sends exactly `body` with `signature`; PHPUnit (tests/Feature/SharedSignatureFixtureTest.php) asserts that the receiver accepts it and refuses a one-byte change. `body` is the raw request body as a JSON string (its UTF-8 bytes are the wire bytes). Never edit one field alone: regenerate it from the sender.",
+    "secret": "shared-fixture-secret-0123456789-abcdefghij",
+    "timestamp": "1795852800",
+    "deliveryId": "7d0f8a52-3c1e-4b7a-9a43-0f6c2a1e5b90",
+    "delivery": {
+        "documentId": "5b2e9f40-1c7d-4e36-8a55-93d0c4b7e2f1",
+        "deliveryId": "7d0f8a52-3c1e-4b7a-9a43-0f6c2a1e5b90",
+        "receivedAt": "2026-11-20T08:15:02.123456+00:00",
+        "approvedAt": "2026-11-20T09:30:45.5+01:00",
+        "approvedBy": "accounting@wektra.example",
+        "invoice": {
+            "number": "FV/2026/11/0153",
+            "issue_date": "2026-11-18",
+            "sale_date": "2026-11-18",
+            "place_of_issue": "Łódź",
+            "currency": "PLN",
+            "seller": {
+                "name": "Biuro „Serwis” Sp. z o.o.",
+                "nip": "7792433421",
+                "address_line1": "ul. Głogowska 12",
+                "address_line2": "60-101 Poznań",
+                "country_code": "PL"
+            },
+            "buyer": {
+                "name": "Centrum Szkoleń Zawodowych Wektra",
+                "nip": "5832741092",
+                "address_line1": "ul. Wektorowa 12",
+                "address_line2": "90-361 Łódź",
+                "country_code": "PL"
+            },
+            "lines": [
+                {
+                    "position": 1,
+                    "name": "Papier ksero A4 / karton \"Premium\" – 5 ryz",
+                    "unit": "szt.",
+                    "quantity": "4",
+                    "unit_net_price": "112.50",
+                    "net_value": "450.00",
+                    "vat_rate": "23"
+                },
+                {
+                    "position": 2,
+                    "name": "Szkolenie BHP",
+                    "unit": null,
+                    "quantity": null,
+                    "unit_net_price": null,
+                    "net_value": "1000.00",
+                    "vat_rate": "zw"
+                }
+            ],
+            "rate_totals": [
+                {
+                    "rate": "23",
+                    "net": "450.00",
+                    "vat": "103.50"
+                },
+                {
+                    "rate": "zw",
+                    "net": "1000.00",
+                    "vat": "0.00"
+                }
+            ],
+            "total_net": "1450.00",
+            "total_vat": "103.50",
+            "total_gross": "1553.50",
+            "payment": {
+                "due_date": "2026-12-02",
+                "form": "6",
+                "bank_account": "61109010140000071219812874",
+                "paid": false,
+                "payment_date": null
+            },
+            "exemption_basis": "art. 43 ust. 1 pkt 29 ustawy o VAT"
+        }
+    },
+    "body": "{\"event\":\"invoice.approved\",\"documentId\":\"5b2e9f40-1c7d-4e36-8a55-93d0c4b7e2f1\",\"receivedAt\":\"2026-11-20T08:15:02.123Z\",\"approvedAt\":\"2026-11-20T08:30:45.500Z\",\"approvedBy\":\"accounting@wektra.example\",\"invoice\":{\"number\":\"FV/2026/11/0153\",\"issueDate\":\"2026-11-18\",\"saleDate\":\"2026-11-18\",\"placeOfIssue\":\"Łódź\",\"currency\":\"PLN\",\"seller\":{\"name\":\"Biuro „Serwis” Sp. z o.o.\",\"nip\":\"7792433421\",\"addressLine1\":\"ul. Głogowska 12\",\"addressLine2\":\"60-101 Poznań\",\"countryCode\":\"PL\"},\"buyer\":{\"name\":\"Centrum Szkoleń Zawodowych Wektra\",\"nip\":\"5832741092\",\"addressLine1\":\"ul. Wektorowa 12\",\"addressLine2\":\"90-361 Łódź\",\"countryCode\":\"PL\"},\"lines\":[{\"position\":1,\"name\":\"Papier ksero A4 / karton \\\"Premium\\\" – 5 ryz\",\"unit\":\"szt.\",\"quantity\":\"4\",\"unitNetPrice\":\"112.50\",\"netValue\":\"450.00\",\"vatRate\":\"23\"},{\"position\":2,\"name\":\"Szkolenie BHP\",\"unit\":null,\"quantity\":null,\"unitNetPrice\":null,\"netValue\":\"1000.00\",\"vatRate\":\"zw\"}],\"rateTotals\":[{\"rate\":\"23\",\"net\":\"450.00\",\"vat\":\"103.50\"},{\"rate\":\"zw\",\"net\":\"1000.00\",\"vat\":\"0.00\"}],\"totalNet\":\"1450.00\",\"totalVat\":\"103.50\",\"totalGross\":\"1553.50\",\"payment\":{\"dueDate\":\"2026-12-02\",\"form\":\"6\",\"bankAccount\":\"61109010140000071219812874\",\"paid\":false,\"paymentDate\":null},\"exemptionBasis\":\"art. 43 ust. 1 pkt 29 ustawy o VAT\"}}",
+    "signature": "sha256=8232ea84f01b8527ace79c17c5ad1e3e332091e36755692045e32d9871130e9d"
+}

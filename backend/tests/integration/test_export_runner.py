@@ -576,7 +576,8 @@ async def test_a_stale_export_message_sends_nothing(
 ) -> None:
     document_id = await _add(factory)
     message = await _approve(factory, migrated_database, document_id)
-    receiver = Receiver(httpx.Response(201), httpx.Response(201))
+    accepted = {"status": "accepted", "invoiceId": 7}
+    receiver = Receiver(httpx.Response(201, json=accepted), httpx.Response(201, json=accepted))
     runner = _runner(factory, migrated_database, {Stage.EXPORT: receiver.stage()})
     assert await runner.process(Stage.EXPORT, message.to_json_bytes()) is Disposition.ACK
     # A duplicate of the delivered message: the document is EXPORTED, the run is skipped.

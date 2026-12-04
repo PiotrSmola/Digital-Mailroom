@@ -15,7 +15,8 @@ a `DeliveryResult` classified as the contract's "Retries (sender)" table says:
 
 | What happened | Outcome | Code |
 |---|---|---|
-| any 2xx (also `duplicate_delivery`, `duplicate_document`) | delivered | |
+| 2xx with `status` `accepted`, `duplicate_delivery` or `duplicate_document` | delivered | |
+| any other 2xx (no JSON, no `status`, another one) | rejected | `webhook_unexpected_response` |
 | no answer within `WEBHOOK_TIMEOUT` | retry | `webhook_timeout` |
 | connection refused or reset, DNS failure, broken answer | retry | `webhook_unreachable` |
 | 408, 425, 429 | retry | `webhook_busy` |
@@ -25,8 +26,8 @@ a `DeliveryResult` classified as the contract's "Retries (sender)" table says:
 
 On 429 and 503 a `Retry-After` header in seconds is passed on (`retry_after`); the stage
 runner then waits at least that long when one of its retry delays allows it. A permanent
-error's message carries the HTTP status and the receiver's error `code`, never the rest
-of its body.
+error's message carries the HTTP status and the receiver's error `code` (or the `status`
+of an unexpected 2xx), never the rest of its body.
 """
 
 import asyncio
@@ -39,7 +40,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final
 
@@ -48,6 +49,7 @@ import httpx
 from digital_mailroom import __version__
 from digital_mailroom.config import Settings
 from digital_mailroom.domain.types.invoice import Invoice, Party
+from digital_mailroom.export.data import rfc3339
 
 EVENT: Final = "invoice.approved"
 CONTENT_TYPE: Final = "application/json"
@@ -73,11 +75,15 @@ WEBHOOK_REJECTED: Final = "webhook_rejected"
 _REJECTION_MESSAGE: Final = "the receiver refused the invoice: "
 INVALID_PAYLOAD_MESSAGE: Final = _REJECTION_MESSAGE + "HTTP 422"
 WEBHOOK_UNEXPECTED_STATUS: Final = "webhook_unexpected_status"
+WEBHOOK_UNEXPECTED_RESPONSE: Final = "webhook_unexpected_response"
+
+# The `status` of a 2xx answer that confirms the delivery (docs/webhook.md, "Responses").
+DELIVERED_STATUSES: Final = frozenset({"accepted", "duplicate_delivery", "duplicate_document"})
 
 # A receiver error code is shown only when it looks like one (snake_case, short).
 _RECEIVER_CODE: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
-# Read at most this much of an error answer (to find its `code`).
-_MAX_ERROR_BODY_BYTES: Final = 64 * 1024
+# Read at most this much of an answer (to find its `code` or `status`).
+_MAX_ANSWER_BODY_BYTES: Final = 64 * 1024
 
 
 # --------------------------------------------------------------------------- payload
@@ -98,11 +104,6 @@ class WebhookDelivery:
         for name in ("received_at", "approved_at"):
             if getattr(self, name).tzinfo is None:
                 raise ValueError(f"{name} must be time-zone aware")
-
-
-def rfc3339(moment: datetime) -> str:
-    """UTC, millisecond precision, `Z`: `2026-11-20T08:15:02.000Z` (stable for one value)."""
-    return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _party(party: Party) -> dict[str, Any]:
@@ -233,16 +234,26 @@ def parse_retry_after(value: str | None) -> float | None:
     return float(min(int(digits or "0"), MAX_RETRY_AFTER_SECONDS))
 
 
-def receiver_code(body: bytes) -> str | None:
-    """The `code` of an error answer (`{"code": "signature_invalid", ...}`), if usable."""
+def _answer_field(body: bytes, name: str) -> str | None:
+    """A snake_case string field of a JSON object answer, if there is a usable one."""
     try:
-        data = json.loads(body[:_MAX_ERROR_BODY_BYTES])
+        data = json.loads(body[:_MAX_ANSWER_BODY_BYTES])
     except (ValueError, UnicodeDecodeError):
         return None
-    code = data.get("code") if isinstance(data, dict) else None
-    if isinstance(code, str) and _RECEIVER_CODE.fullmatch(code):
-        return code
+    value = data.get(name) if isinstance(data, dict) else None
+    if isinstance(value, str) and _RECEIVER_CODE.fullmatch(value):
+        return value
     return None
+
+
+def receiver_code(body: bytes) -> str | None:
+    """The `code` of an error answer (`{"code": "signature_invalid", ...}`), if usable."""
+    return _answer_field(body, "code")
+
+
+def receiver_status(body: bytes) -> str | None:
+    """The `status` of a 2xx answer (`{"status": "accepted", ...}`), if usable."""
+    return _answer_field(body, "status")
 
 
 def classify_response(
@@ -250,7 +261,18 @@ def classify_response(
 ) -> DeliveryResult:
     """What an HTTP answer means for the delivery (see the module docstring)."""
     if 200 <= status <= 299:
-        return DeliveryResult(DeliveryOutcome.DELIVERED, http_status=status)
+        answered = receiver_status(body)
+        if answered in DELIVERED_STATUSES:
+            return DeliveryResult(DeliveryOutcome.DELIVERED, http_status=status)
+        # Not the receiver of the contract (a proxy page, another app at the URL): a
+        # misconfiguration that another attempt would not fix.
+        shown = f"status {answered}" if answered else "no known status"
+        return DeliveryResult(
+            DeliveryOutcome.REJECTED,
+            http_status=status,
+            error_code=WEBHOOK_UNEXPECTED_RESPONSE,
+            message=f"unexpected answer from the receiver: HTTP {status} with {shown}",
+        )
     code = receiver_code(body)
     described = f"HTTP {status}" + (f" {code}" if code else "")
     retry_after = (
@@ -370,12 +392,10 @@ class WebhookSender:
             ) as client,
             client.stream("POST", self._url, content=body, headers=headers) as answer,
         ):
-            status = answer.status_code
-            if 200 <= status <= 299:
-                return classify_response(status, answer.headers, b"")
-            error_body = bytearray()
+            # The body decides too: a 2xx must carry a known `status`, an error its `code`.
+            content = bytearray()
             async for chunk in answer.aiter_bytes():
-                error_body += chunk
-                if len(error_body) >= _MAX_ERROR_BODY_BYTES:
+                content += chunk
+                if len(content) >= _MAX_ANSWER_BODY_BYTES:
                     break
-            return classify_response(status, answer.headers, bytes(error_body))
+            return classify_response(answer.status_code, answer.headers, bytes(content))
