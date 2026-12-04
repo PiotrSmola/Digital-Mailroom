@@ -22,7 +22,12 @@ from strawberry.fastapi import BaseContext
 from digital_mailroom.api.auth import CurrentUser
 from digital_mailroom.config import Settings
 from digital_mailroom.db.models import StageRun, User, ValidationResult
-from digital_mailroom.review.assignments import review_today
+from digital_mailroom.review.assignments import (
+    AssigneeScope,
+    assignees_for_scope,
+    eligible_assignees_by_scope,
+    review_today,
+)
 
 
 class Database:
@@ -50,7 +55,8 @@ class Database:
 
 
 class Loaders:
-    """Batch loaders for what documents nest: stage runs, findings, users."""
+    """Batch loaders for what documents nest: stage runs, findings, users, and the users
+    an admin may assign a review to (per department, or per uploader without one)."""
 
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -59,6 +65,9 @@ class Loaders:
             load_fn=self._validation_results
         )
         self.users = DataLoader[uuid.UUID, User | None](load_fn=self._users)
+        self.assignee_options = DataLoader[AssigneeScope, list[User]](
+            load_fn=self._assignee_options
+        )
 
     async def _stage_runs(self, keys: list[uuid.UUID]) -> list[list[StageRun]]:
         runs: Sequence[StageRun] = await self._db.scalars(
@@ -86,6 +95,10 @@ class Loaders:
         users: Sequence[User] = await self._db.scalars(select(User).where(User.id.in_(keys)))
         by_id = {user.id: user for user in users}
         return [by_id.get(key) for key in keys]
+
+    async def _assignee_options(self, keys: list[AssigneeScope]) -> list[list[User]]:
+        users: Sequence[User] = await self._db.scalars(eligible_assignees_by_scope(keys))
+        return [assignees_for_scope(users, key) for key in keys]
 
 
 class GraphQLContext(BaseContext):

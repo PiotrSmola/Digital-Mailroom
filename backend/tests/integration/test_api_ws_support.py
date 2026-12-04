@@ -343,11 +343,13 @@ def changed(
     status: DocumentStatus = DocumentStatus.CLASSIFIED,
     version: int = 3,
     document_id: uuid.UUID | None = None,
+    assignment_version: int = 1,
 ) -> DocumentEvent:
     return status_changed(
         document_id or uuid.uuid4(),
         status=status,
         version=version,
+        assignment_version=assignment_version,
         department=department,
         previous_department=previous,
         uploaded_by=uploaded_by,
@@ -369,6 +371,7 @@ def expected_message(event: DocumentEvent, *, removed: bool = False) -> dict[str
             "id": str(event.document_id),
             "at": at,
             "version": event.version,
+            "assignmentVersion": event.assignment_version,
         }
     return {
         "type": event.type.value,
@@ -377,6 +380,7 @@ def expected_message(event: DocumentEvent, *, removed: bool = False) -> dict[str
         "department": event.department.value if event.department is not None else None,
         "at": at,
         "version": event.version,
+        "assignmentVersion": event.assignment_version,
     }
 
 

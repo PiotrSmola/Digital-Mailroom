@@ -7,7 +7,7 @@ rather than native PostgreSQL enums, so adding a value later is a plain migratio
 import enum
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     BigInteger,
@@ -24,10 +24,11 @@ from sqlalchemy import (
     Text,
     func,
     literal_column,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column
 from sqlalchemy.sql.elements import ColumnElement
 
 from digital_mailroom.domain.document import ContentKind, DocType, FieldState, FindingTarget
@@ -157,6 +158,7 @@ class Document(Base):
     __table_args__ = (
         CheckConstraint("size_bytes >= 0", name="size_not_negative"),
         CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("assignment_version >= 1", name="assignment_version_positive"),
         CheckConstraint("page_count >= 0", name="page_count_not_negative"),
         CheckConstraint(
             "(status = 'FAILED') = (failed_stage IS NOT NULL)",
@@ -236,6 +238,9 @@ class Document(Base):
         ForeignKey("users.id", name="fk_documents_review_assignee_id_users", ondelete="SET NULL")
     )
     review_due_on: Mapped[date | None] = mapped_column(Date)
+    # The assignment's own optimistic-concurrency counter: bumped by every change of
+    # `review_assignee_id` / `review_due_on`, which leave `version` and `updated_at` alone.
+    assignment_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
     reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -250,19 +255,30 @@ class Document(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
+    if TYPE_CHECKING:
+        # HTTP status of a refused export (`exports.http_status` while the export is
+        # `failed`), loaded with every document; mapped below `Export`.
+        export_http_status: int | None
+
     def __repr__(self) -> str:
         return f"Document(id={self.id!s}, status={self.status.value!r})"
 
 
 class ReviewChange(Base):
-    """One human action, committed with the document version it produced."""
+    """One human action: its place in the document's journal and the version after it.
+
+    `sequence` numbers a document's entries 1, 2, ... (written under the document's row
+    lock). `version` is the document's version after the action; an assignment keeps it,
+    so several entries may share one version.
+    """
 
     __tablename__ = "review_changes"
 
     document_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
     )
-    version: Mapped[int] = mapped_column(primary_key=True)
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column()
     actor_id: Mapped[uuid.UUID] = mapped_column()
     actor_name: Mapped[str] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(CODE_LENGTH))
@@ -390,6 +406,18 @@ class Export(Base):
     )
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# The receiver's HTTP status of a document's failed export (None otherwise). A 422 means
+# the receiver refused the data itself, which a person may correct and resubmit
+# (`review.assignments.can_correct_export`). One indexed lookup per loaded document.
+Document.export_http_status = column_property(  # type: ignore[assignment]
+    select(Export.http_status)
+    .where(Export.document_id == Document.id, Export.status == ExportStatus.FAILED)
+    .correlate_except(Export)
+    .scalar_subquery(),
+    deferred=False,
+)
 
 
 class OutboxMessage(Base):

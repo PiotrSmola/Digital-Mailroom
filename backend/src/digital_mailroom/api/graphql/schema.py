@@ -96,13 +96,13 @@ class Query:
         self,
         info: GraphQLInfo,
         document_id: strawberry.ID,
-        before_version: int | None = strawberry.UNSET,
+        before_sequence: int | None = strawberry.UNSET,
     ) -> ReviewHistoryPage:
         return await review_history_page(
             info.context.db,
             info.context.user,
             str(document_id),
-            None if before_version is strawberry.UNSET else before_version,
+            None if before_sequence is strawberry.UNSET else before_sequence,
         )
 
     @strawberry.field

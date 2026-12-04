@@ -60,7 +60,10 @@ NO_EXTRACTOR_FOR_TYPE: Final = "no_extractor_for_type"
 # One aggregated finding per extracted field: `field` is the path, `field_state` the
 # state, by precedence rule_failed > uncertain > confirmed.
 FIELD_STATE: Final = "field_state"
-NEW_BANK_ACCOUNT: Final = "new_bank_account"
+# Supplier account history (`review/bank_history.py`): a failed finding when the seller
+# has other human-approved accounts, a passed (informational) one when it has none yet.
+BANK_ACCOUNT_CHANGED: Final = "bank_account_changed"
+NEW_SUPPLIER_ACCOUNT: Final = "new_supplier_account"
 
 # ------------------------------------------------------------------------- validation
 
@@ -236,7 +239,9 @@ class DocumentLookups(Protocol):
     async def invoice_account_warning(
         self, invoice: Invoice, *, exclude: uuid.UUID
     ) -> "Finding | None":
-        """The review warning, when no earlier human approval confirms the account."""
+        """The supplier-account finding (`review.bank_history`): `bank_account_changed`
+        (failed), `new_supplier_account` (passed), or None when an earlier human approval
+        confirms the account or the account or NIP is absent or malformed."""
         ...
 
     async def course_known(self, *, course_code: str) -> bool:

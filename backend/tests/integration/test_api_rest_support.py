@@ -28,6 +28,8 @@ from digital_mailroom.config import Settings
 from digital_mailroom.db.models import (
     Department,
     Document,
+    Export,
+    ExportStatus,
     OutboxMessage,
     User,
     UserRole,
@@ -161,6 +163,35 @@ class RestEnv:
             session.add(document)
             await session.flush()
             return document.id
+
+    async def add_refused_export(
+        self, *, http_status: int = 422, error: str = "the receiver refused it", **values: Any
+    ) -> uuid.UUID:
+        """A FAILED invoice whose export the receiver refused with `http_status`."""
+        document_id = await self.add_document(
+            status=DocumentStatus.FAILED,
+            failed_stage=Stage.EXPORT,
+            last_error_code="webhook_rejected",
+            last_error=error,
+            final=copy.deepcopy(VALID_INVOICE),
+            **values,
+        )
+        async with self.factory() as session, session.begin():
+            session.add(
+                Export(
+                    document_id=document_id,
+                    delivery_id=uuid.uuid4(),
+                    status=ExportStatus.FAILED,
+                    http_status=http_status,
+                    attempts=1,
+                    last_error_code="webhook_rejected",
+                    last_error=error,
+                )
+            )
+        return document_id
+
+    async def add_user(self, role: UserRole, department: Department | None) -> "ApiUser":
+        return await _add_user(self.factory, self.settings, role, department)
 
     async def age(self, document_id: uuid.UUID, minutes: float) -> None:
         """Set `updated_at` to `minutes` ago (a stuck document)."""

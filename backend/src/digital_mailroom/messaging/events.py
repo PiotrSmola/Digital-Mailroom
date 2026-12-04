@@ -7,6 +7,9 @@ same way:
 
 - `version`: the document's version *after* the change (what GraphQL then returns as
   `Document.version`);
+- `assignment_version`: the document's assignment version after the change
+  (`Document.assignmentVersion`). A change of the review assignment keeps `version` and
+  bumps only this one, so the panel compares the pair;
 - `department`: the department after the change;
 - `previous_department`: the department the document had right *before* the change, set
   even when the change kept it (None means "it had none", never "unknown"); the API sends
@@ -18,11 +21,12 @@ Typical use, with the values the guarded UPDATE returned::
 
     row = (await session.execute(
         update(Document)....returning(Document.version, Document.department,
-                                      Document.uploaded_by)
+                                      Document.uploaded_by, Document.assignment_version)
     )).one()
     await enqueue_event(session, status_changed(
         document_id, status=new_status, version=row.version, department=row.department,
         previous_department=department_before, uploaded_by=row.uploaded_by,
+        assignment_version=row.assignment_version,
     ))
 """
 
@@ -52,6 +56,7 @@ def document_created(
     status: DocumentStatus = DocumentStatus.RECEIVED,
     department: str | None = None,
     at: datetime | None = None,
+    assignment_version: int = 1,
 ) -> DocumentEvent:
     """`document.created` for a new document (intake): RECEIVED, no department yet."""
     return DocumentEvent(
@@ -61,6 +66,7 @@ def document_created(
         department=_department(department),
         at=at or utc_now(),
         version=version,
+        assignment_version=assignment_version,
         previous_department=None,
         uploaded_by=uploaded_by,
     )
@@ -74,9 +80,11 @@ def status_changed(
     department: str | None,
     previous_department: str | None,
     uploaded_by: uuid.UUID | None,
+    assignment_version: int,
     at: datetime | None = None,
 ) -> DocumentEvent:
-    """`document.status_changed`: a new version, including assignment changes.
+    """`document.status_changed`: a new version, or a new assignment version (an
+    assignment change, which keeps the status and `version`).
 
     All arguments but `at` are required on purpose: a writer that does not know the
     department before its change, or the uploader, should read them in its UPDATE's
@@ -89,6 +97,7 @@ def status_changed(
         department=_department(department),
         at=at or utc_now(),
         version=version,
+        assignment_version=assignment_version,
         previous_department=_previous(previous_department),
         uploaded_by=uploaded_by,
     )

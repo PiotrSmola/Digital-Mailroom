@@ -73,6 +73,8 @@ class ErrorCode(StrEnum):
     DOCUMENT_DATA_NOT_SUPPORTED = "document_data_not_supported"
     NOTE_REQUIRED = "note_required"
     INVALID_REVIEW_ASSIGNEE = "invalid_review_assignee"
+    ASSIGNMENT_VERSION_CONFLICT = "assignment_version_conflict"
+    REVIEW_ASSIGNED_ELSEWHERE = "review_assigned_elsewhere"
     # lists, stats and exports
     INVALID_CURSOR = "invalid_cursor"
     INVALID_DATE_RANGE = "invalid_date_range"

@@ -73,7 +73,8 @@ class ReclassifyRequest(CamelModel):
 
 
 class ReviewAssignmentRequest(CamelModel):
-    version: Annotated[int, Field(ge=1, strict=True)]
+    # `Document.assignmentVersion` the user saw; the document's `version` plays no part.
+    assignment_version: Annotated[int, Field(ge=1, strict=True)]
     assignee_id: UUID | None
     due_on: date | None
 
@@ -93,6 +94,7 @@ class ActionResult(CamelModel):
     id: str
     status: DocumentStatus
     version: int
+    assignment_version: int
     department: Department | None
     resumed_stage: Stage | None
 
@@ -135,6 +137,7 @@ def _result(outcome: actions.ActionOutcome) -> ActionResult:
         id=str(outcome.document_id),
         status=outcome.status,
         version=outcome.version,
+        assignment_version=outcome.assignment_version,
         department=outcome.department,
         resumed_stage=outcome.resumed_stage,
     )
@@ -175,6 +178,13 @@ _DOCUMENT_ERRORS: dict[int | str, dict[str, Any]] = {
     status.HTTP_403_FORBIDDEN: {"description": "`origin_not_allowed`."},
     status.HTTP_404_NOT_FOUND: {"description": "`document_not_found`."},
 }
+# The decisions a pending review's assignment gates (`review.assignments.assigned_elsewhere`).
+_DECISION_ERRORS: dict[int | str, dict[str, Any]] = {
+    **_DOCUMENT_ERRORS,
+    status.HTTP_403_FORBIDDEN: {
+        "description": "`review_assigned_elsewhere` or `origin_not_allowed`."
+    },
+}
 
 
 # ------------------------------------------------------------------------ endpoints
@@ -188,7 +198,7 @@ _DOCUMENT_ERRORS: dict[int | str, dict[str, Any]] = {
         **_DOCUMENT_ERRORS,
         status.HTTP_403_FORBIDDEN: {"description": "`forbidden` or `origin_not_allowed`."},
         status.HTTP_409_CONFLICT: {
-            "description": "`document_not_reviewable` or `document_version_conflict`."
+            "description": "`document_not_reviewable` or `assignment_version_conflict`."
         },
         status.HTTP_422_UNPROCESSABLE_CONTENT: {
             "description": "`invalid_request` or `invalid_review_assignee`."
@@ -206,7 +216,7 @@ async def assign_document_review(
             session,
             user,
             document_id,
-            expected_version=body.version,
+            expected_assignment_version=body.assignment_version,
             assignee_id=body.assignee_id,
             due_on=body.due_on,
         )
@@ -221,7 +231,7 @@ async def assign_document_review(
     response_model=ActionResult,
     summary="Approve a document in NEEDS_REVIEW",
     responses={
-        **_DOCUMENT_ERRORS,
+        **_DECISION_ERRORS,
         status.HTTP_409_CONFLICT: {
             "description": "`document_not_reviewable`, `document_type_required` or "
             "`document_version_conflict`."
@@ -284,7 +294,7 @@ async def validate_document_data(
     response_model=ActionResult,
     summary="Reject a document",
     responses={
-        **_DOCUMENT_ERRORS,
+        **_DECISION_ERRORS,
         status.HTTP_409_CONFLICT: {
             "description": "`document_not_rejectable` or `document_version_conflict`."
         },
@@ -319,7 +329,7 @@ async def reject_document(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Retry a FAILED or stuck document",
     responses={
-        **_DOCUMENT_ERRORS,
+        **_DECISION_ERRORS,
         status.HTTP_409_CONFLICT: {
             "description": "`document_not_retryable`, `document_not_stuck` or "
             "`document_version_conflict`."
@@ -350,7 +360,7 @@ async def retry_document(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Pick the type of a document in NEEDS_REVIEW",
     responses={
-        **_DOCUMENT_ERRORS,
+        **_DECISION_ERRORS,
         status.HTTP_409_CONFLICT: {
             "description": "`document_not_reclassifiable` or `document_version_conflict`."
         },

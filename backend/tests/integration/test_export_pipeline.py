@@ -26,13 +26,19 @@ import pytest
 from aio_pika.abc import AbstractRobustConnection
 from fastapi import FastAPI
 from pydantic import HttpUrl
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_bank_history_support import seed_reviewed_example_accounts
 
 from digital_mailroom.api.app import create_app
 from digital_mailroom.config import Settings
-from digital_mailroom.db.models import Document, Export, ExportStatus, StageRun
+from digital_mailroom.db.models import (
+    Document,
+    Export,
+    ExportStatus,
+    StageRun,
+    ValidationResult,
+)
 from digital_mailroom.db.session import create_engine, create_session_factory
 from digital_mailroom.domain.status import DocumentStatus, Stage, StageOutcome
 from digital_mailroom.export.schedule import delivery_id_for
@@ -304,7 +310,7 @@ async def stack(
 # -------------------------------------------------------------------------- tests
 
 
-async def test_unconfirmed_bank_account_is_held_before_export(
+async def test_a_changed_bank_account_is_held_before_export(
     stack: Stack, receiver: StubReceiver
 ) -> None:
     previous = b"65098128657135216173113632"
@@ -325,7 +331,7 @@ async def test_unconfirmed_bank_account_is_held_before_export(
     [warning] = [
         item
         for item in details.json()["data"]["document"]["findings"]
-        if item["code"] == "new_bank_account"
+        if item["code"] == "bank_account_changed"
     ]
     assert warning["params"] == {"account": new.decode(), "known_accounts": previous.decode()}
 
@@ -334,6 +340,26 @@ async def test_unconfirmed_bank_account_is_held_before_export(
     )
     assert approved.status_code == 200, approved.text
     assert (await stack.wait(document_id)).status is DocumentStatus.EXPORTED
+
+
+async def test_a_new_suppliers_first_invoice_is_not_held(
+    stack: Stack, receiver: StubReceiver
+) -> None:
+    # Forget the human-approved history: the seller of the example is new again.
+    async with stack.factory() as session, session.begin():
+        await session.execute(delete(Document).where(Document.reviewed_at.is_not(None)))
+    document_id = await stack.upload(APPROVABLE_XML.read_bytes())
+    document = await stack.wait(document_id)
+
+    assert document.status is DocumentStatus.EXPORTED, document.last_error
+    async with stack.factory() as session:
+        account = await session.scalar(
+            select(ValidationResult).where(
+                ValidationResult.document_id == document_id,
+                ValidationResult.code == "new_supplier_account",
+            )
+        )
+    assert account is not None and account.passed
 
 
 async def test_an_uploaded_invoice_reaches_the_accounting_system(

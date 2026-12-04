@@ -22,8 +22,9 @@ and nothing is written.
 import dataclasses
 import uuid
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from digital_mailroom.db.models import Department, Document, ValidationResult
@@ -107,6 +108,36 @@ class ProcessingResumed:
     correlation_id: uuid.UUID  # of the new pass through the pipeline
     version: int  # the document's new version (also in the queued message)
     department: Department | None = None  # the document's department now
+    # The document's assignment version now (bumped when reclassification cleared the
+    # assignment; `documents.assignment_version`).
+    assignment_version: int = 1
+
+
+# What every guarded update of this module returns (the event needs all of it).
+_RETURNED = (
+    Document.version,
+    Document.department,
+    Document.uploaded_by,
+    Document.assignment_version,
+)
+
+
+def _assignment_after_move(*, moved: bool) -> dict[str, Any]:
+    """UPDATE values for the review assignment when a document changes department.
+
+    A move clears the assignee and the due date (they belonged to the old department's
+    review) and bumps `assignment_version` when there was anything to clear.
+    """
+    if not moved:
+        return {}
+    assigned = or_(Document.review_assignee_id.is_not(None), Document.review_due_on.is_not(None))
+    return {
+        "review_assignee_id": None,
+        "review_due_on": None,
+        "assignment_version": case(
+            (assigned, Document.assignment_version + 1), else_=Document.assignment_version
+        ),
+    }
 
 
 def check_version(
@@ -154,7 +185,7 @@ async def retry_document(
                 Document.version == current.version,
             )
             .values(status=resumed, failed_stage=None, version=Document.version + 1)
-            .returning(Document.version, Document.department, Document.uploaded_by)
+            .returning(*_RETURNED)
             .execution_options(synchronize_session=False)
         )
     ).one_or_none()
@@ -169,6 +200,7 @@ async def retry_document(
         department=row.department,
         previous_department=row.department,  # a retry keeps the department
         uploaded_by=row.uploaded_by,
+        assignment_version=row.assignment_version,
     )
 
 
@@ -216,7 +248,7 @@ async def requeue_stuck_document(
                 Document.updated_at < stuck_before,
             )
             .values(version=Document.version + 1)  # `updated_at` follows (onupdate)
-            .returning(Document.version, Document.department, Document.uploaded_by)
+            .returning(*_RETURNED)
             .execution_options(synchronize_session=False)
         )
     ).one_or_none()
@@ -231,6 +263,7 @@ async def requeue_stuck_document(
         department=row.department,
         previous_department=row.department,
         uploaded_by=row.uploaded_by,
+        assignment_version=row.assignment_version,
     )
 
 
@@ -246,7 +279,8 @@ async def reclassify_document(
 
     In the caller's transaction: guarded update to CLASSIFIED with `doc_type` and
     `department` (the caller maps the type to its department), `extracted` and `final`
-    cleared, the findings of classification and of every later stage deleted (they
+    cleared (a move to another department also clears the review assignee and due date,
+    `_assignment_after_move`), the findings of classification and of every later stage deleted (they
     describe the old type), then `extract` queued with the new version and a status
     event. Raises ValueError for `DocType.UNKNOWN`, `DocumentNotFoundError`,
     `DocumentVersionConflictError`, or `DocumentNotReclassifiableError` (not
@@ -280,14 +314,12 @@ async def reclassify_document(
                 status=DocumentStatus.CLASSIFIED,
                 doc_type=doc_type,
                 department=department,
-                review_assignee_id=(
-                    Document.review_assignee_id if current.department == department else None
-                ),
+                **_assignment_after_move(moved=current.department != department),
                 extracted=None,
                 final=None,
                 version=Document.version + 1,
             )
-            .returning(Document.version, Document.department, Document.uploaded_by)
+            .returning(*_RETURNED)
             .execution_options(synchronize_session=False)
         )
     ).one_or_none()
@@ -308,6 +340,7 @@ async def reclassify_document(
         department=row.department,
         previous_department=current.department,
         uploaded_by=row.uploaded_by,
+        assignment_version=row.assignment_version,
     )
 
 
@@ -321,6 +354,7 @@ async def _resume(
     department: Department | None,
     previous_department: Department | None,
     uploaded_by: uuid.UUID | None,
+    assignment_version: int,
 ) -> ProcessingResumed:
     """Queue `stage` for the document (a new pass, new correlation id) and a status event."""
     correlation_id = uuid.uuid4()
@@ -343,6 +377,7 @@ async def _resume(
             department=department,
             previous_department=previous_department,
             uploaded_by=uploaded_by,
+            assignment_version=assignment_version,
         ),
     )
     return ProcessingResumed(
@@ -352,4 +387,5 @@ async def _resume(
         correlation_id=correlation_id,
         version=version,
         department=department,
+        assignment_version=assignment_version,
     )
