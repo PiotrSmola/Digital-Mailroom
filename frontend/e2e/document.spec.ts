@@ -85,8 +85,10 @@ test.describe('document details', () => {
     await page.getByRole('button', { name: 'Popraw i zatwierdź' }).click();
     let dialog = page.getByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     await expect(dialog.getByText('Razem brutto', { exact: true })).toBeVisible();
+    // Only the totals rule fails: the supplier's first account is a note, not a finding.
     await expect(dialog.getByRole('heading', { name: 'Pozostała uwaga (1)' })).toBeVisible();
     await expect(dialog.getByText(/Suma brutto 3300,00.?zł nie równa się/)).toBeVisible();
+    await expect(dialog.getByText(/To pierwszy rachunek tego kontrahenta/)).toBeVisible();
     await page.keyboard.press('Escape');
 
     // The right one passes every check; the person approves.
@@ -97,7 +99,9 @@ test.describe('document details', () => {
     await expect(dialog.getByText(/Poprawione dane przechodzą wszystkie kontrole/)).toBeVisible();
     await dialog.getByRole('button', { name: 'Zatwierdź z poprawkami' }).click();
 
-    await expect(page.getByText('Zatwierdzono dokument')).toBeVisible();
+    // The notification (the journal names the action with the same words).
+    await expect(page.getByText('Zatwierdzono dokument').first()).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Dziennik zmian' }).getByText('Zatwierdzono dokument')).toBeVisible();
     await expect(page.getByText(/Poprawiono 1 pole: Razem brutto/)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Wynik sprawdzenia zatwierdzonych danych' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Decyzja' })).toHaveCount(0);

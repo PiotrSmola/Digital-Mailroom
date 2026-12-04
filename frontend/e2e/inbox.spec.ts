@@ -70,12 +70,12 @@ test.describe('inbox', () => {
 
   test('filters on the server, keeps the filters in the URL and opens a document', async ({ page }) => {
     await expect(page.getByRole('link', { name: 'invoice-pdf-0002.pdf' })).toBeVisible();
-    await expect(page.getByText('1–14 z 14')).toBeVisible();
+    await expect(page.getByText('1–16 z 16')).toBeVisible();
 
     await statusTab(page, /^Do sprawdzenia/).click();
     await expect(page).toHaveURL(/\?status=needs_review$/);
     await expect(statusTab(page, /^Do sprawdzenia/)).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('1–4 z 4')).toBeVisible();
+    await expect(page.getByText('1–6 z 6')).toBeVisible();
 
     await page.getByRole('searchbox', { name: 'Szukaj' }).fill('Kosiec');
     await expect(page).toHaveURL(/q=Kosiec/);
@@ -129,7 +129,7 @@ test.describe('inbox', () => {
     // The new document is in the list, marked as new.
     const row = page.getByRole('row', { name: /faktura-FV-2026-11-0412\.pdf/ });
     await expect(row).toContainText('Nowy');
-    await expect(page.getByText('1–15 z 15')).toBeVisible();
+    await expect(page.getByText('1–17 z 17')).toBeVisible();
 
     // The duplicate's link leads to the document uploaded first.
     await page.getByRole('button', { name: 'Prześlij dokumenty' }).click();

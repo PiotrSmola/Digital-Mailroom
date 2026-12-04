@@ -5,11 +5,13 @@
 // interface text.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { expectNoAxeViolations, MOCK_PASSWORD, openWithTheme, signIn, ADMIN_EMAIL, type Theme } from './helpers';
+import { expectNoAxeViolations, expectNoSideScroll, MOCK_PASSWORD, openWithTheme, signIn, ADMIN_EMAIL, type Theme } from './helpers';
 
 const DOC_NEEDS_REVIEW = { id: '90f3bbaf-7dc6-5bd7-a45e-56d29ef32cb7', name: 'invoice-pdf-0000.pdf' };
 const DOC_RULE_FAILED = { id: '0b8c4aff-1755-571b-afbf-a413d22621a7', name: 'invoice-pdf-0002.pdf' };
 const SCAN_ID = '7b929e10-06ee-5210-a735-6bea687998e3';
+const DOC_TRAINEE = { id: '9f5bd7c8-b157-598e-9878-1903948df7c0', name: 'trainee_request-pdf-0002.pdf' };
+const DOC_EMAIL = { id: '64676837-4fd5-53d5-be9b-029f43e1ef7c', name: 'customer_email-eml-0002.eml' };
 
 interface MockDbHandle {
   all(): { id: string; status: string; version: number; file: { filename: string } }[];
@@ -115,6 +117,7 @@ for (const theme of ['light', 'dark'] satisfies Theme[]) {
       // Inbox: list, filtered empty, truly empty, load failure.
       await expect(page.getByRole('link', { name: DOC_RULE_FAILED.name })).toBeVisible();
       await expectNoAxeViolations(page, where('inbox'));
+      await expectNoSideScroll(page, where('inbox'));
       await visit(page, '/?q=nie-ma-takiego-dokumentu');
       await expect(page.getByRole('heading', { level: 2, name: 'Brak dokumentów dla tych filtrów' })).toBeVisible();
       await expectNoAxeViolations(page, where('inbox, no results'));
@@ -133,6 +136,17 @@ for (const theme of ['light', 'dark'] satisfies Theme[]) {
         [...document.querySelectorAll<HTMLImageElement>('main img')].every((image) => image.complete && image.naturalWidth > 0),
       );
       await expectNoAxeViolations(page, where('document'));
+      await expectNoSideScroll(page, where('document'));
+      // A trainee request and a customer e-mail: their own fields, states and findings.
+      for (const record of [DOC_TRAINEE, DOC_EMAIL]) {
+        await visit(page, `/documents/${record.id}`);
+        await expect(page.getByRole('heading', { level: 1, name: record.name })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 2, name: 'Historia przetwarzania' })).toBeVisible();
+        if (width < 1024) await page.getByRole('tab', { name: /Dane/ }).click();
+        await expect(page.getByText('Niezgodne z regułą').first()).toBeVisible();
+        await expectNoAxeViolations(page, where(record.name));
+        await expectNoSideScroll(page, where(record.name));
+      }
       await visit(page, '/documents/00000000-0000-4000-8000-000000000000');
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       await expectNoAxeViolations(page, where('document, not found'));
@@ -144,6 +158,7 @@ for (const theme of ['light', 'dark'] satisfies Theme[]) {
       await visit(page, '/failed');
       await expect(page.getByRole('heading', { level: 2, name: '2 dokumenty z błędem' })).toBeVisible();
       await expectNoAxeViolations(page, where('errors'));
+      await expectNoSideScroll(page, where('errors'));
       await visit(page, '/failed', [EMPTY_FAILED]);
       await expect(page.getByRole('heading', { level: 2, name: 'Nic nie czeka na ponowienie' })).toBeVisible();
       await expectNoAxeViolations(page, where('errors, empty'));
@@ -155,6 +170,7 @@ for (const theme of ['light', 'dark'] satisfies Theme[]) {
       await visit(page, '/stats');
       await expect(page.getByText('Przyjęte dokumenty', { exact: true })).toBeVisible();
       await expectNoAxeViolations(page, where('statistics'));
+      await expectNoSideScroll(page, where('statistics'));
       await page.getByRole('button', { name: 'Pokaż dane dzienne w tabeli' }).click();
       await expect(page.getByRole('table', { name: /Przepustowość dzienna/ })).toBeVisible();
       await expectNoAxeViolations(page, where('statistics, table open'));

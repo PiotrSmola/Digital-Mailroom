@@ -40,3 +40,19 @@ export async function expectNoAxeViolations(page: Page, context: string): Promis
   );
   expect(summary, `axe violations on ${context}`).toEqual([]);
 }
+
+/**
+ * Fails when the page scrolls sideways (wider than the window): content must wrap or
+ * scroll inside its own strip at every width, 375 px included.
+ */
+export async function expectNoSideScroll(page: Page, context: string): Promise<void> {
+  const sizes = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+    wide: [...document.querySelectorAll<HTMLElement>('body *')]
+      .filter((element) => element.getBoundingClientRect().right > window.innerWidth + 1)
+      .slice(0, 5)
+      .map((element) => `${element.tagName}.${(element.getAttribute('class') ?? '').slice(0, 60)}`),
+  }));
+  expect(sizes.scrollWidth, `${context} scrolls sideways (${sizes.wide.join(', ')})`).toBeLessThanOrEqual(sizes.innerWidth);
+}

@@ -38,7 +38,7 @@ test('returns to the requested page after signing in', async ({ page }) => {
 test('live updates: a change on the server reaches the navigation counts without a reload', async ({ page }) => {
   await page.goto('/');
   await signIn(page);
-  await expect(page.getByRole('link', { name: 'Skrzynka (4 do sprawdzenia)' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Skrzynka (6 do sprawdzenia)' })).toBeVisible();
 
   // Someone else rejects a document waiting for review (the mock's in-page server).
   await page.evaluate(() => {
@@ -48,5 +48,5 @@ test('live updates: a change on the server reaches the navigation counts without
     db.reject(db.currentUser(), waiting.id, { version: waiting.version, reason: 'illegible' });
   });
 
-  await expect(page.getByRole('link', { name: 'Skrzynka (3 do sprawdzenia)' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Skrzynka (5 do sprawdzenia)' })).toBeVisible();
 });
