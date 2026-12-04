@@ -97,12 +97,37 @@ The text stage by file (`pipeline/stages/text.py`):
 
 | File (stored `content_type`) | `content_kind` | `source_text` |
 |---|---|---|
-| PDF with a text layer (at least `MIN_PDF_TEXT_CHARS` = 50 printable characters) | `text` | the text layer of every page (pdfium) |
-| PDF without one (a scan) | `image` | whatever layer text there is, then the OCR text of the first `OCR_MAX_PDF_PAGES` pages |
-| PDF whose text layer the pages do not show (`hidden_text_reason`: text in render mode 3 or 7, as in a searchable scan; text outside the page; any text on a page an image covers to 85 %) | `image` | the OCR text only: the hidden layer is dropped, so it cannot confirm the values it holds |
+| PDF whose pages all show their text (no page flagged, see below) with at least `MIN_PDF_TEXT_CHARS` = 50 visible printable characters | `text` | the visible text layer of every page (pdfium) |
+| PDF with a page flagged for OCR, or with fewer visible characters (a scan) | `image` | page by page, the page's visible layer text, then its OCR text: of the flagged pages, or with no page flagged of the first pages (at most `OCR_MAX_PDF_PAGES`); with both kinds of text, each part after a marker line such as `[page 2: OCR]` |
 | JPEG, PNG | `image` | the OCR text (Tesseract, `OCR_LANGUAGE`); none when Tesseract reads nothing |
 | `.eml` | `email` | the main headers and the plain-text body |
 | KSeF XML (`Faktura` root) | `xml` | none: the extractor reads the XML |
+
+Hidden text (`extraction/pdf_layer.py`): a PDF's text layer may hold text a reader never
+sees, which would otherwise confirm values nobody can check on the page. Each page is
+rendered at 72 dpi twice, as it is and with all its text switched to render mode 3; a
+character is kept only when the two renders differ inside its box (it paints visible
+pixels: not render mode 3 or 7, not white or transparent, not clipped, covered by an
+image or rectangle, in an optional-content layer that is off, or outside the page box)
+and it is legible (its font size scaled by its matrix at least 3.5 pt across the
+baseline and 1.75 pt along it, and a glyph of its word at least 1.5 px: a 4 pt footer
+stays, 1-3 pt text or text squashed to a hairline goes). The other characters are
+dropped. A page is flagged for OCR when:
+
+- it holds content ink (a scan) and either fewer than 50 visible characters or more
+  invisible characters than visible ones (a searchable scan: its invisible layer is
+  dropped);
+- it has no text layer but content ink;
+- visible characters of different text overlap (by 30 % of the smaller box; every box
+  is compared with every box it touches, a large glyph's included; underscores, hyphens,
+  dashes and dots are left out, so text typed on a form line or struck through is no
+  conflict): invisible text laid over visible text changes the same pixels, so its text
+  layer is dropped altogether.
+
+In the source text of a PDF with both kinds of text, the marker lines tell grounding
+which parts OCR read: those are searched with OCR tolerance, the text-layer parts
+exactly (`extraction/source_parts.py`). A page cannot mark its own text: marker lines
+in a page's text are removed first.
 
 - Time: one deadline per file, the text stage timeout less a margin (5 s, at most a
   tenth), covers the PDF reading (at most 60 s), the wait for an OCR slot and OCR of all

@@ -298,5 +298,9 @@ async def test_a_scanned_pdf_keeps_its_layer_text_before_the_ocr_text(
     result = await _run_text(tmp_path, document)
     assert isinstance(result, Advance)
     assert result.updates.content_kind is ContentKind.IMAGE
-    assert result.updates.source_text == "skan 7\n\nFaktura VAT nr 7/2026"
+    # Both kinds of text: each part after its marker, so grounding reads the layer text
+    # exactly and only the OCR text with OCR tolerance (`extraction.source_parts`).
+    assert result.updates.source_text == (
+        "[page 1: text layer]\nskan 7\n\n[page 1: OCR]\nFaktura VAT nr 7/2026"
+    )
     assert result.updates.page_count == 1
