@@ -14,12 +14,14 @@ from pydantic import SecretStr
 from digital_mailroom.config import Settings
 from digital_mailroom.db.models import Department
 from digital_mailroom.domain.document import ContentKind, DocType
+from digital_mailroom.domain.registry import INVOICE_SPEC, REGISTRY, Exporter
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.export import EXPORTABLE_TYPES, has_exporter
 from digital_mailroom.export.schedule import delivery_id_for
 from digital_mailroom.export.webhook import (
     WEBHOOK_REJECTED,
     WEBHOOK_SERVER_ERROR,
+    WEBHOOK_UNEXPECTED_RESPONSE,
     WEBHOOK_UNREACHABLE,
     WebhookSender,
 )
@@ -161,10 +163,20 @@ async def test_final_is_sent_rather_than_extracted(tmp_path: Path) -> None:
 
 
 async def test_extracted_is_used_without_final(tmp_path: Path) -> None:
-    handler, requests = stage(httpx.Response(201))
+    handler, requests = stage(httpx.Response(201, json={"status": "accepted", "invoiceId": 2}))
     result = await handler(context(tmp_path, Lookups()), snapshot(final=None))
     assert isinstance(result, Advance)
     assert json.loads(requests[0].content)["invoice"]["number"] == "FV/7/2026"
+
+
+async def test_a_2xx_without_a_known_status_fails(tmp_path: Path) -> None:
+    handler, _ = stage(httpx.Response(200, text="<html>Default page</html>"))
+    result = await handler(context(tmp_path, Lookups()), snapshot())
+    assert result == Fail(
+        WEBHOOK_UNEXPECTED_RESPONSE,
+        "unexpected answer from the receiver: HTTP 200 with no known status",
+        http_status=200,
+    )
 
 
 async def test_5xx_is_retried_with_its_status(tmp_path: Path) -> None:
@@ -233,6 +245,9 @@ async def test_lookups_without_approval_are_a_bug(tmp_path: Path) -> None:
 
 def test_only_invoices_have_an_exporter() -> None:
     assert frozenset({DocType.INVOICE}) == EXPORTABLE_TYPES
+    assert INVOICE_SPEC.exporter is Exporter.WEBHOOK
+    for doc_type, spec in REGISTRY.items():
+        assert has_exporter(doc_type) is (spec.exporter is not None)
     assert has_exporter(DocType.INVOICE)
     assert not has_exporter(DocType.UNKNOWN)
     assert not has_exporter(None)
