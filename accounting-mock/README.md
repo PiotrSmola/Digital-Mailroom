@@ -36,12 +36,14 @@ Development (code mounted, `vendor/` in a named volume): `scripts/dev`. Checks
 |---|---|
 | Route `POST /api/invoices` | `routes/api.php` |
 | HMAC-SHA256 signature, timestamp window (300 s), delivery id header | `app/Http/Middleware/VerifyWebhookSignature.php` |
+| A known delivery id answered `200 duplicate_delivery` before the body is validated | `app/Http/Middleware/AnswerKnownDelivery.php` |
 | Body validation (patterns of `InvoiceInput` in the API contract, NIP checksum) and 422 with field paths | `app/Http/Requests/ReceiveInvoiceRequest.php`, `app/Rules/Nip.php` |
 | Booking in one transaction, idempotent per delivery id and per document | `app/Actions/BookInvoice.php` |
 | Models: invoices, their lines, processed deliveries | `app/Models/`, `database/migrations/` |
 | Money as integer grosze, exposed as decimal strings | `app/Casts/MoneyCast.php`, `app/Support/Money.php` |
 | List and detail pages (Blade components, plain CSS, light and dark) | `resources/views/`, `public/css/app.css` |
 | Demo sender | `app/Console/Commands/SendWebhook.php` |
+| Signature vector shared with the Python sender's tests | `tests/Fixtures/webhook-signature-v1.json`, `tests/Feature/SharedSignatureFixtureTest.php` |
 
 Choices worth knowing:
 

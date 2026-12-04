@@ -11,7 +11,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * Books one webhook delivery, idempotently (docs/webhook.md, "Idempotency"):
  *
- * - a delivery id seen before is answered with the outcome it had, writing nothing;
+ * - a delivery id seen before is answered `duplicate_delivery` (whatever its first
+ *   outcome was) with the invoice it concerns, writing nothing. AnswerKnownDelivery
+ *   answers it before the body is validated; the lookup here covers concurrent attempts;
  * - a new delivery for a document that is already booked is recorded, the invoice is not;
  * - otherwise the invoice, its lines and the delivery are stored together.
  *
