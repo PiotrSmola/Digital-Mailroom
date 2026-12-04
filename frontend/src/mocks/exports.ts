@@ -59,11 +59,21 @@ function escapeXml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
-function attachment(body: string, type: string, filename: string): Response {
+function attachment(body: string, type: string, filename: string, skipped: number): Response {
   return new Response(body, {
     status: 200,
-    headers: { 'Content-Type': type, 'Content-Disposition': `attachment; filename="${filename}"` },
+    headers: {
+      'Content-Type': type,
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'X-Export-Skipped': String(skipped),
+    },
   });
+}
+
+/** Line positions the XML schema refuses: a position repeated (openapi.yaml, ExportSkipped). */
+function repeatsPositions(invoice: Invoice): boolean {
+  const positions = invoice.lines.map((line) => line.position);
+  return new Set(positions).size !== positions.length;
 }
 
 export function exportInvoices(db: MockDb, request: Request, format: 'csv' | 'xml'): Response {
@@ -86,9 +96,10 @@ export function exportInvoices(db: MockDb, request: Request, format: 'csv' | 'xm
           .join(','),
       );
     }
-    return attachment(`${lines.join('\r\n')}\r\n`, 'text/csv; charset=utf-8', filename);
+    return attachment(`${lines.join('\r\n')}\r\n`, 'text/csv; charset=utf-8', filename, 0);
   }
-  const invoices = rows
+  const written = rows.filter(({ invoice }) => !repeatsPositions(invoice));
+  const invoices = written
     .map(
       ({ document, invoice }) =>
         `  <invoice document-id="${document.id}" received-date="${document.referenceDate}">\n` +
@@ -102,5 +113,5 @@ export function exportInvoices(db: MockDb, request: Request, format: 'csv' | 'xm
   const xml =
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<invoices xmlns="urn:digital-mailroom:export:invoices:1" from="${range.from}" to="${range.to}">\n${invoices}</invoices>\n`;
-  return attachment(xml, 'application/xml; charset=utf-8', filename);
+  return attachment(xml, 'application/xml; charset=utf-8', filename, rows.length - written.length);
 }

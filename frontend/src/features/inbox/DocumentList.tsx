@@ -193,8 +193,7 @@ export function DocumentCards({ rows, markOf, showDepartment, labelledBy, contai
 function AssignmentLine({ row }: { row: Row }) {
   const { t } = useTranslation('inbox');
   const assignment = row.reviewAssignment;
-  if (row.status !== 'NEEDS_REVIEW' && row.status !== 'FAILED') return null;
-  if (!assignment?.assignee && !assignment?.dueOn) return null;
+  if (!assignment?.pending || (!assignment.assignee && !assignment.dueOn)) return null;
   return (
     <p className="flex flex-wrap gap-x-2 text-sm text-fg-muted">
       {assignment.assignee ? <span>{t('list.assignee', { name: assignment.assignee.displayName })}</span> : null}

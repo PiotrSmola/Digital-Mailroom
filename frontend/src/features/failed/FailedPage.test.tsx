@@ -195,6 +195,17 @@ describe('next-step hints of the Errors view', () => {
   it('tells what to do after a refused or failed delivery', () => {
     const t = i18n.getFixedT('pl', 'failed');
     expect(t('hints.webhook_timeout')).toBe('Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.');
-    expect(t('hints.webhook_rejected')).toBe('Popraw dane i zatwierdź ponownie.');
+    // Correcting is offered only when the receiver refused the data (HTTP 422): conditional.
+    expect(t('hints.webhook_rejected')).toMatch(/^Jeśli przy dokumencie jest „Popraw i zatwierdź”/);
+  });
+
+  it.each(LANGUAGES)('suggests only what the view offers, and no server settings (%s)', (language) => {
+    const t = i18n.getFixedT(language, 'failed');
+    const hints = STAGE_ERROR_CODES.map((code) => t(`hints.${code}`));
+    // Reviewers read these too: no configuration names.
+    expect(hints.filter((hint) => /WEBHOOK_URL|LLM_PROVIDER|\.env/.test(hint))).toEqual([]);
+    // A FAILED document cannot be reclassified, and invalid export data cannot be corrected.
+    expect(t('hints.no_exporter_for_type')).not.toMatch(/zmień jego typ|change its type/i);
+    expect(t('hints.export_invalid_data')).not.toMatch(/Popraw|Correct/);
   });
 });

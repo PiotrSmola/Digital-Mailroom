@@ -16,7 +16,9 @@
       "reason": "Rejection reason",
       "note": "Note",
       "stage": "Stage"
-    }
+    },
+    "noAssignee": "none",
+    "noDueDate": "no due date"
   },
   "assignment": {
     "title": "Review assignment",
@@ -24,7 +26,7 @@
     "you": "{{name}} (you)",
     "dueOn": "Review due date",
     "dueOnOptional": "Review due date (optional)",
-    "unassigned": "Unassigned",
+    "unassigned": "None",
     "noDueDate": "No due date",
     "overdue": "Overdue",
     "assign": "Assign review",
@@ -43,7 +45,8 @@
       "saved": "Assignment saved",
       "taken": "The review is assigned to you",
       "released": "Review released"
-    }
+    },
+    "nobody": "No assignee"
   },
   "record": {
     "fullName": "Full name",
@@ -341,7 +344,8 @@
     "department": "Goes to: {{department}}",
     "required": "Choose a document type.",
     "leavesScope": "The document goes to “{{department}}” and leaves your inbox.",
-    "confirm": "Change type"
+    "confirm": "Change type",
+    "clearsAssignment": "The assignee and the due date will be cleared: the review moves to another department."
   },
   "data": {
     "failed": "No data was read because processing stopped earlier. It appears here after a retry.",

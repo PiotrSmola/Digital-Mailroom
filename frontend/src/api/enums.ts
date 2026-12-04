@@ -124,6 +124,8 @@ export const FINDING_CODES = [
   'bank_account',
   'bank_account_changed',
   'new_supplier_account',
+  'bank_account_other_seller',
+  'seller_name_other_nip',
   'exemption_basis',
   'buyer_organization',
   'seller_not_buyer',

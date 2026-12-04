@@ -6,7 +6,8 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apiFetch } from '../../api/http';
-import { attachmentName } from '../../api/exports';
+import { attachmentName, downloadInvoiceExport, REVOKE_AFTER_MS, skippedCount } from '../../api/exports';
+import i18n from '../../lib/i18n';
 import type { MockDb } from '../../mocks/db';
 import { exportInvoices } from '../../mocks/exports';
 import { ACCOUNTING_REVIEWER, ADMIN, findPageHeading, findToast, renderApp } from '../../test/render';
@@ -16,6 +17,7 @@ const FIXTURE = '/stats?from=2026-10-25&to=2026-11-23';
 
 let saved: { href: string; download: string }[] = [];
 let blobs: Blob[] = [];
+let revoke = vi.fn();
 
 beforeEach(() => {
   saved = [];
@@ -25,7 +27,8 @@ beforeEach(() => {
     blobs.push(blob);
     return `blob:mock/${String(blobs.length)}`;
   });
-  URL.revokeObjectURL = vi.fn();
+  revoke = vi.fn();
+  URL.revokeObjectURL = revoke;
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
     saved.push({ href: this.href, download: this.download });
   });
@@ -52,6 +55,10 @@ describe('export of approved invoices', () => {
       'CSVDo arkusza kalkulacyjnego',
       'XMLDo systemu księgowego',
     ]);
+    // Not modal: the page is not hidden from assistive technology behind the open menu
+    // (axe: aria-hidden-focus).
+    expect(document.getElementById('root') ?? document.body.firstElementChild).not.toHaveAttribute('aria-hidden');
+    expect(document.querySelector('[aria-hidden="true"] a, [aria-hidden="true"] button:not([tabindex="-1"])')).toBeNull();
   });
 
   it('downloads the CSV of the period as a file named by the server', async () => {
@@ -94,6 +101,23 @@ describe('export of approved invoices', () => {
   it('reads the file name of Content-Disposition', () => {
     expect(attachmentName('attachment; filename="invoices-2026-11-01-2026-11-30.xml"')).toBe('invoices-2026-11-01-2026-11-30.xml');
     expect(attachmentName(null)).toBeNull();
+    // A literal "%" that is not an escape: the name as written, not an exception.
+    expect(attachmentName('attachment; filename="raport-100%.csv"')).toBe('raport-100%.csv');
+  });
+
+  it('keeps the download URL valid for a moment after the click, then revokes it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      mockDb.signInAs(ADMIN);
+      await downloadInvoiceExport('csv', { from: '2026-11-01', to: '2026-11-30' });
+      expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(REVOKE_AFTER_MS - 1);
+      expect(revoke).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(revoke).toHaveBeenCalledWith('blob:mock/1');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -124,5 +148,45 @@ describe('the mock export endpoints', () => {
       .toThrow(expect.objectContaining({ status: 403 }) as Error);
     mockDb.signInAs(null);
     await expect(apiFetch('/api/exports/invoices.csv?from=2026-11-01&to=2026-11-30', {}, false)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('invoices left out of an export (X-Export-Skipped)', () => {
+  it('says how many after the download, calmly, and nothing when the file is complete', async () => {
+    // An approved invoice with a repeated line position: the XML schema refuses it.
+    const approved = mockDb.all().find((document) => document.status === 'APPROVED' && document.final && 'number' in document.final);
+    if (!approved?.final || !('number' in approved.final)) throw new Error('no approved invoice');
+    const [first] = approved.final.lines;
+    if (!first) throw new Error('no line');
+    approved.final.lines = [{ ...first, position: 1 }, { ...first, position: 1 }];
+
+    const { user } = renderApp(FIXTURE);
+    await findPageHeading('Statystyki');
+    await user.click(screen.getByRole('button', { name: 'Eksportuj zatwierdzone faktury' }));
+    await user.click(await screen.findByRole('menuitem', { name: /XML/ }));
+    expect(await findToast('Pominięto 1 fakturę, której nie da się zapisać w pliku XML. Sprawdź ją w skrzynce.')).toBeInTheDocument();
+    expect(saved).toHaveLength(1);
+
+    // The CSV holds it: no notice.
+    await user.click(screen.getByRole('button', { name: 'Eksportuj zatwierdzone faktury' }));
+    await user.click(await screen.findByRole('menuitem', { name: /CSV/ }));
+    await waitFor(() => {
+      expect(saved).toHaveLength(2);
+    });
+    expect(screen.getAllByText(/^Pominięto/, { selector: 'div' })).toHaveLength(1);
+  });
+
+  it('reads the header as a count (absent or malformed is 0)', () => {
+    expect(skippedCount('2')).toBe(2);
+    expect(skippedCount(' 0 ')).toBe(0);
+    expect(skippedCount(null)).toBe(0);
+    expect(skippedCount('two')).toBe(0);
+    expect(skippedCount('-1')).toBe(0);
+  });
+
+  it('the plural forms read naturally in Polish', () => {
+    const t = i18n.getFixedT('pl', 'stats');
+    expect(t('export.skipped', { count: 3, format: 'XML' })).toBe('Pominięto 3 faktury, których nie da się zapisać w pliku XML. Sprawdź je w skrzynce.');
+    expect(t('export.skipped', { count: 5, format: 'CSV' })).toBe('Pominięto 5 faktur, których nie da się zapisać w pliku CSV. Sprawdź je w skrzynce.');
   });
 });

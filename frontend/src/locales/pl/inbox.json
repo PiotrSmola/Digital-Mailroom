@@ -69,7 +69,7 @@
     "columns": {
       "document": "Dokument",
       "status": "Status",
-      "counterparty": "Od / kontrahent",
+      "counterparty": "Nadawca / kontrahent",
       "gross": "Kwota brutto",
       "received": "Przyjęto",
       "department": "Dział"

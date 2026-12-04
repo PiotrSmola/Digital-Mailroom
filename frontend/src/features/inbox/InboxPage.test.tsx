@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import i18n from '../../lib/i18n';
 import { ACCOUNTING_REVIEWER, ADMIN, findPageHeading, renderApp } from '../../test/render';
 import { mockDb, server } from '../../test/server';
+import { FIXTURE_NEEDS_REVIEW, FIXTURE_TOTAL } from '../../test/fixtureCounts';
 import { TABLE_MEDIA_QUERY } from './InboxPage';
 
 /**
@@ -67,8 +68,8 @@ describe('InboxPage', () => {
     await findPageHeading('Skrzynka');
 
     const table = await screen.findByRole('table');
-    // 16 fixtures for the admin, plus the header row.
-    expect(within(table).getAllByRole('row')).toHaveLength(17);
+    // Every fixture for the admin, plus the header row.
+    expect(within(table).getAllByRole('row')).toHaveLength(FIXTURE_TOTAL + 1);
     const row = within(table).getByRole('row', { name: /invoice-pdf-0002\.pdf/ });
     expect(within(row).getByRole('link', { name: 'invoice-pdf-0002.pdf' })).toHaveAttribute(
       'href',
@@ -84,14 +85,14 @@ describe('InboxPage', () => {
     const email = within(table).getByRole('row', { name: /zapytanie-o-termin-kursu\.eml/ });
     expect(email).toHaveTextContent('Przed rozpoznaniem typu');
     expect(email).toHaveTextContent('Bez działu');
-    expect(screen.getByText('1–16 z 16')).toBeInTheDocument();
+    expect(screen.getByText(`1–${String(FIXTURE_TOTAL)} z ${String(FIXTURE_TOTAL)}`)).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Przyjęto' })).toHaveAttribute('aria-sort', 'descending');
   });
 
   it('shows cards below 768 px', async () => {
     renderApp('/');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(16);
+      expect(cardLinks()).toHaveLength(FIXTURE_TOTAL);
     });
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     // Newest first.
@@ -111,9 +112,9 @@ describe('InboxPage', () => {
   it('filters by status with counts on the tabs, and keeps the filter in the URL', async () => {
     const { router, user } = renderApp('/');
     await waitFor(() => {
-      expect(tab(/^Do sprawdzenia/)).toHaveAccessibleName('Do sprawdzenia (6)');
+      expect(tab(/^Do sprawdzenia/)).toHaveAccessibleName(`Do sprawdzenia (${String(FIXTURE_NEEDS_REVIEW)})`);
     });
-    expect(tab(/^Wszystkie/)).toHaveAccessibleName('Wszystkie (16)');
+    expect(tab(/^Wszystkie/)).toHaveAccessibleName(`Wszystkie (${String(FIXTURE_TOTAL)})`);
     expect(tab(/^W przetwarzaniu/)).toHaveAccessibleName('W przetwarzaniu (4)');
     expect(tab(/^Z błędem/)).toHaveAccessibleName('Z błędem (2)');
     expect(tab(/^Zatwierdzone/)).toHaveAccessibleName('Zatwierdzone (3)');
@@ -132,7 +133,7 @@ describe('InboxPage', () => {
       ]);
     });
     expect(tab(/^Do sprawdzenia/)).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('1–6 z 6')).toBeInTheDocument();
+    expect(screen.getByText(`1–${String(FIXTURE_NEEDS_REVIEW)} z ${String(FIXTURE_NEEDS_REVIEW)}`)).toBeInTheDocument();
   });
 
   it('applies the filters from the URL and narrows the counts with them', async () => {
@@ -148,7 +149,7 @@ describe('InboxPage', () => {
   it('searches by file name, number, seller or NIP after a pause in typing', async () => {
     const { router, user } = renderApp('/');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(16);
+      expect(cardLinks()).toHaveLength(FIXTURE_TOTAL);
     });
     const search = screen.getByRole('searchbox', { name: 'Szukaj' });
     await user.type(search, '159-697-04-73');
@@ -175,7 +176,7 @@ describe('InboxPage', () => {
   it('says when the received dates are backwards and does not apply them', async () => {
     renderApp('/?from=2026-11-20&to=2026-11-01');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(16);
+      expect(cardLinks()).toHaveLength(FIXTURE_TOTAL);
     });
     expect(screen.getByLabelText('Przyjęto do')).toHaveAccessibleDescription(/przed datą „od”/);
   });
@@ -261,7 +262,7 @@ describe('InboxPage', () => {
     await user.click(clear);
     expect(router.state.location.search).toBe('');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(16);
+      expect(cardLinks()).toHaveLength(FIXTURE_TOTAL);
     });
     expect(screen.getByRole('searchbox', { name: 'Szukaj' })).toHaveValue('');
   });
@@ -289,14 +290,14 @@ describe('InboxPage', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Nie udało się wczytać dokumentów' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Spróbuj ponownie' }));
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(16);
+      expect(cardLinks()).toHaveLength(FIXTURE_TOTAL);
     });
   });
 
   it('shows new and changed rows in place, marked and announced, without moving focus', async () => {
     const { user } = renderApp('/');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(16);
+      expect(cardLinks()).toHaveLength(FIXTURE_TOTAL);
     });
     const search = screen.getByRole('searchbox', { name: 'Szukaj' });
     await user.click(search);
@@ -323,14 +324,14 @@ describe('InboxPage', () => {
     const changed = screen.getByRole('link', { name: 'invoice-pdf-0002.pdf' }).closest('li') as HTMLElement;
     expect(changed).toHaveAttribute('data-mark', 'changed');
     expect(changed).toHaveTextContent('Odrzucony');
-    expect(tab(/^Do sprawdzenia/)).toHaveAccessibleName('Do sprawdzenia (5)');
+    expect(tab(/^Do sprawdzenia/)).toHaveAccessibleName(`Do sprawdzenia (${String(FIXTURE_NEEDS_REVIEW - 1)})`);
     expect(search).toHaveFocus();
   });
 
   it('keeps the rows still while the pointer is over the list', async () => {
     const { user } = renderApp('/');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(16);
+      expect(cardLinks()).toHaveLength(FIXTURE_TOTAL);
     });
     const list = screen.getByRole('list', { name: 'Lista dokumentów' });
     await user.hover(list);
@@ -342,7 +343,7 @@ describe('InboxPage', () => {
       expect(screen.getByTestId('inbox-live')).toHaveTextContent('1 nowy dokument.');
     });
     // Announced, but not inserted under the pointer.
-    expect(cardLinks()).toHaveLength(16);
+    expect(cardLinks()).toHaveLength(FIXTURE_TOTAL);
     expect(cardLinks()).not.toContain('pod-kursorem.pdf');
 
     await user.unhover(list);

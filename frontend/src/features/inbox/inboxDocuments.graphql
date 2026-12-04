@@ -9,6 +9,7 @@ fragment InboxDocumentRow on Document {
   department
   receivedAt
   reviewAssignment {
+    pending
     assignee {
       displayName
     }

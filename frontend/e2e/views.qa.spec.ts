@@ -171,6 +171,12 @@ for (const theme of ['light', 'dark'] satisfies Theme[]) {
       await expect(page.getByText('Przyjęte dokumenty', { exact: true })).toBeVisible();
       await expectNoAxeViolations(page, where('statistics'));
       await expectNoSideScroll(page, where('statistics'));
+      // The export menu open: the rest of the page stays reachable and visible to assistive technology.
+      await page.getByRole('button', { name: 'Eksportuj zatwierdzone faktury' }).click();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await expectNoAxeViolations(page, where('statistics, export menu open'));
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
       await page.getByRole('button', { name: 'Pokaż dane dzienne w tabeli' }).click();
       await expect(page.getByRole('table', { name: /Przepustowość dzienna/ })).toBeVisible();
       await expectNoAxeViolations(page, where('statistics, table open'));

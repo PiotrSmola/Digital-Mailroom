@@ -12,6 +12,7 @@ import { AppShell } from '../components/AppShell';
 import { Page } from '../components/Page';
 import { ACCOUNTING_REVIEWER, renderApp } from '../test/render';
 import { mockDb } from '../test/server';
+import { FIXTURE_NEEDS_REVIEW } from '../test/fixtureCounts';
 import { approveDocument, reclassifyDocument } from './documents';
 import {
   BATCH_MS,
@@ -257,12 +258,12 @@ describe('live updates in the shell (mock WebSocket, real timers)', () => {
 
   it('an approval by someone else refreshes the counts in the navigation by itself', async () => {
     renderApp('/', { routes: shellRoutes });
-    expect(await within(nav()).findByRole('link', { name: 'Skrzynka (6 do sprawdzenia)' })).toBeInTheDocument();
+    expect(await within(nav()).findByRole('link', { name: `Skrzynka (${String(FIXTURE_NEEDS_REVIEW)} do sprawdzenia)` })).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 100)); // let the socket connect
 
     await approveDocument(ID, { version: 5 });
 
-    expect(await within(nav()).findByRole('link', { name: 'Skrzynka (5 do sprawdzenia)' })).toBeInTheDocument();
+    expect(await within(nav()).findByRole('link', { name: `Skrzynka (${String(FIXTURE_NEEDS_REVIEW - 1)} do sprawdzenia)` })).toBeInTheDocument();
   });
 
   it('a document that leaves a reviewer scope is marked removed and counted out', async () => {

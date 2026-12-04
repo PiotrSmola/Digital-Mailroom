@@ -53,10 +53,14 @@ export function isInfoFinding(finding: Pick<DetailFindingFragment, 'code' | 'pas
   return finding.passed && INFO_CODES.has(finding.code);
 }
 
-export function indexFindings(document: Pick<DetailDocument, 'findings' | 'fieldStates'>): FindingIndex {
+/**
+ * `options.notes`: whether to keep the informational findings (they speak about a decision
+ * still to come, so a decided document leaves them out).
+ */
+export function indexFindings(document: Pick<DetailDocument, 'findings' | 'fieldStates'>, options: { notes?: boolean } = {}): FindingIndex {
   const states = new Map(document.fieldStates.map((entry) => [entry.path, entry]));
   const failed = document.findings.filter((finding) => !finding.passed);
-  const notes = document.findings.filter(isInfoFinding);
+  const notes = options.notes === false ? [] : document.findings.filter(isInfoFinding);
   const byField = new Map<string, DetailFindingFragment[]>();
   for (const finding of failed) {
     if (!finding.field) continue;

@@ -81,7 +81,7 @@ describe('DocumentPage', () => {
     const journal = screen.getByRole('region', { name: 'Dziennik zmian' });
     expect(await within(journal).findByText('Zmieniono przypisanie')).toBeInTheDocument();
     const row = within(journal).getByText('Osoba prowadząca').closest('div') as HTMLElement;
-    expect(row).toHaveTextContent(`Nieprzypisanazmieniono na${ACCOUNTING_REVIEWER.displayName}`);
+    expect(row).toHaveTextContent(`brakzmieniono na${ACCOUNTING_REVIEWER.displayName}`);
 
     await act(async () => { await router.navigate('/'); });
     await findPageHeading('Skrzynka');
@@ -171,7 +171,7 @@ describe('DocumentPage', () => {
     expect(within(dialog).getByText('Razem brutto')).toBeInTheDocument();
     // Every rule holds now; the supplier's first account is said, in the calm info tone.
     expect(within(dialog).getByText(/Poprawione dane przechodzą wszystkie kontrole/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/To pierwszy rachunek tego kontrahenta/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/nie ma jeszcze zatwierdzonych faktur/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('heading', { name: /Pozostał/ })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź z poprawkami' }));
 

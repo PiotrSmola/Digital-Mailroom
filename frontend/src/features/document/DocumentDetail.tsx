@@ -17,7 +17,7 @@ import { validateDocumentData } from '../../api/documents';
 import type { InvoiceInput, ValidationResult } from '../../api/types';
 import { isApiError, type ApiError } from '../../api/errors';
 import { isStaleDocumentError, reportStaleDocument, useDocumentAction } from '../../api/useDocumentAction';
-import { KNOWN_DOC_TYPES, type KnownDocType } from '../../api/enums';
+import { KNOWN_DOC_TYPES, PROCESSING_STATUSES, type KnownDocType } from '../../api/enums';
 import { useCurrentUser } from '../../auth/session';
 import { Button } from '../../components/ui/Button';
 import { Dialog } from '../../components/ui/Dialog';
@@ -112,16 +112,19 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
   // Another reviewer took the review: the decision is theirs (D4), whatever the form holds.
   const takenOver = heldElsewhere(document, user);
   const lostEdits = !editable && isDirty && snapshot.availableActions.includes('approve_with_corrections');
-  const liveIndex = indexFindings(document);
+  // Informational notes ("approving confirms this account") speak about a decision still to
+  // come: only while the document waits for one.
+  const notes = { notes: document.status === 'NEEDS_REVIEW' || document.status === 'FAILED' };
+  const liveIndex = indexFindings(document, notes);
   // After an approval with corrections the rules were re-run on `final`: show those.
   const hasFinalChecks = document.finalFindings.length > 0;
   const viewIndex = hasFinalChecks
-    ? indexFindings({ findings: document.finalFindings, fieldStates: document.finalFieldStates })
+    ? indexFindings({ findings: document.finalFindings, fieldStates: document.finalFieldStates }, notes)
     : liveIndex;
   const formHasFinalChecks = snapshot.finalFindings.length > 0;
   const formIndex = formHasFinalChecks
-    ? indexFindings({ findings: snapshot.finalFindings, fieldStates: snapshot.finalFieldStates })
-    : indexFindings(snapshot);
+    ? indexFindings({ findings: snapshot.finalFindings, fieldStates: snapshot.finalFieldStates }, notes)
+    : indexFindings(snapshot, notes);
   const shownData = document.final ?? document.extracted;
   // The findings of what the data tab shows (the form, or the approved data with its checks).
   const failedCount = (editable ? formIndex : viewIndex).failed.length;
@@ -554,6 +557,8 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
           <ReclassifyDialog
             returnFocusTo={focusAfterDialog}
             current={(KNOWN_DOC_TYPES as readonly string[]).includes(document.docType ?? '') ? (document.docType as KnownDocType) : null}
+            department={document.department ?? null}
+            assigned={Boolean(document.reviewAssignment?.assignee ?? document.reviewAssignment?.dueOn)}
             user={user}
             pending={action.isPending}
             error={action.error}
@@ -567,10 +572,15 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
   );
 }
 
-function noDataText(document: DetailDocument, t: ReturnType<typeof useTranslation<'document'>>['t']): string {
+/**
+ * Why there is no data to show: the pipeline stopped, is still on its way, the document was
+ * rejected without it, or (in review) the type is unknown or nothing was read.
+ */
+export function noDataText(document: Pick<DetailDocument, 'status' | 'docType'>, t: ReturnType<typeof useTranslation<'document'>>['t']): string {
   if (document.status === 'FAILED') return t('data.failed');
+  if ((PROCESSING_STATUSES as readonly string[]).includes(document.status)) return t('data.notYet');
+  if (document.status === 'REJECTED') return t('data.rejected');
   if (document.docType === 'unknown') return t('data.unknownType');
   if (document.docType && document.docType !== 'invoice') return t('data.notRead');
-  if (document.status === 'REJECTED') return t('data.rejected');
   return t('data.notYet');
 }

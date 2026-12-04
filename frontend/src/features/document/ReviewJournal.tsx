@@ -67,8 +67,8 @@ export function ReviewJournal({ id }: { id: string }) {
   /** A value as text, or null for an empty one (shown as a dash). */
   const valueOf = (path: string, value: string | null | undefined): string | null => {
     if (value == null || value === '') {
-      if (path === 'assignee') return t('assignment.unassigned');
-      if (path === 'dueOn') return t('assignment.noDueDate');
+      if (path === 'assignee') return t('journal.noAssignee');
+      if (path === 'dueOn') return t('journal.noDueDate');
       return null;
     }
     switch (path) {

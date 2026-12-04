@@ -88,7 +88,7 @@ test.describe('document details', () => {
     // Only the totals rule fails: the supplier's first account is a note, not a finding.
     await expect(dialog.getByRole('heading', { name: 'Pozostała uwaga (1)' })).toBeVisible();
     await expect(dialog.getByText(/Suma brutto 3300,00.?zł nie równa się/)).toBeVisible();
-    await expect(dialog.getByText(/To pierwszy rachunek tego kontrahenta/)).toBeVisible();
+    await expect(dialog.getByText(/nie ma jeszcze zatwierdzonych faktur/)).toBeVisible();
     await page.keyboard.press('Escape');
 
     // The right one passes every check; the person approves.

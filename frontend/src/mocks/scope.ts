@@ -64,7 +64,7 @@ export function projectFor(user: User, document: DocumentRecord, now: Date = new
   const { assignee = null, dueOn = null } = document.reviewAssignment ?? {};
   const pending = reviewPending(document);
   const reviewAssignment = pending || assignee || dueOn ? {
-    assignee, dueOn,
+    pending, assignee, dueOn,
     overdue: pending && Boolean(dueOn && dueOn < warsawDay(now.toISOString())),
     assigneeOptions: assigneeOptions(user, document),
   } : null;

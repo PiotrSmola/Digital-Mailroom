@@ -56,3 +56,15 @@ export async function expectNoSideScroll(page: Page, context: string): Promise<v
   }));
   expect(sizes.scrollWidth, `${context} scrolls sideways (${sizes.wide.join(', ')})`).toBeLessThanOrEqual(sizes.innerWidth);
 }
+
+/**
+ * How many documents the mock in the page holds, all and waiting for review: tests derive
+ * their expected counts from the fixtures instead of repeating numbers.
+ */
+export async function mockCounts(page: Page): Promise<{ total: number; needsReview: number }> {
+  return page.evaluate(() => {
+    const db = (window as unknown as { __dmMock: { all(): { status: string }[] } }).__dmMock;
+    const all = db.all();
+    return { total: all.length, needsReview: all.filter((document) => document.status === 'NEEDS_REVIEW').length };
+  });
+}

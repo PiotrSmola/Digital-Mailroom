@@ -69,7 +69,7 @@
     "columns": {
       "document": "Document",
       "status": "Status",
-      "counterparty": "From / counterparty",
+      "counterparty": "Sender / counterparty",
       "gross": "Gross amount",
       "received": "Received",
       "department": "Department"

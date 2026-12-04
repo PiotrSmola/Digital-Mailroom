@@ -114,6 +114,15 @@ export function groupedAccount(value: string): string {
   return `${value.slice(0, 2)} ${value.slice(2).replace(/(\d{4})(?=\d)/g, '$1 ')}`;
 }
 
+/** NIPs in findings (`buyer_organization` also gives ours as `expected`). */
+const NIP_PARAMS = new Set(['nip', 'seller_nip', 'known_nips']);
+
+/** `1234563218` -> `123-456-32-18`, the usual written form; anything else as it is. */
+export function groupedNip(value: string): string {
+  const match = /^(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(value);
+  return match ? match.slice(1).join('-') : value;
+}
+
 /** A comma-separated list from the backend, spaced (`a,b` -> `a, b`), each item mapped. */
 function spacedList(raw: string, map: (item: string) => string = (item) => item): string {
   return raw
@@ -143,6 +152,8 @@ export function formatFindingParams(finding: Pick<Finding, 'code' | 'params'>, l
       out[key] = hasContractKey(`enums.DocType.${raw}`) ? contractText(`enums.DocType.${raw}`, { lng: language }) : raw;
     } else if (ACCOUNT_PARAMS.has(key)) {
       out[key] = spacedList(raw, groupedAccount);
+    } else if (NIP_PARAMS.has(key) || (finding.code === 'buyer_organization' && key === 'expected')) {
+      out[key] = spacedList(raw, groupedNip);
     } else if (key === 'allowed' && family) {
       // The allowed codes as the labels the person sees at the field, each in quotes.
       out[key] = spacedList(raw, (item) => quoted(recordCodeLabel(family, item, language), language));

@@ -4,7 +4,7 @@
 // layouts, and review screenshots (only with E2E_SCREENSHOTS=1).
 import { expect, test, type Page } from '@playwright/test';
 
-import { expectNoAxeViolations, openWithTheme, signIn, type Theme } from './helpers';
+import { expectNoAxeViolations, mockCounts, openWithTheme, signIn, type Theme } from './helpers';
 
 const outputDir = process.env.E2E_OUTPUT_DIR ?? 'test-results';
 
@@ -70,12 +70,13 @@ test.describe('inbox', () => {
 
   test('filters on the server, keeps the filters in the URL and opens a document', async ({ page }) => {
     await expect(page.getByRole('link', { name: 'invoice-pdf-0002.pdf' })).toBeVisible();
-    await expect(page.getByText('1–16 z 16')).toBeVisible();
+    const { total, needsReview } = await mockCounts(page);
+    await expect(page.getByText(`1–${String(total)} z ${String(total)}`)).toBeVisible();
 
     await statusTab(page, /^Do sprawdzenia/).click();
     await expect(page).toHaveURL(/\?status=needs_review$/);
     await expect(statusTab(page, /^Do sprawdzenia/)).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('1–6 z 6')).toBeVisible();
+    await expect(page.getByText(`1–${String(needsReview)} z ${String(needsReview)}`)).toBeVisible();
 
     await page.getByRole('searchbox', { name: 'Szukaj' }).fill('Kosiec');
     await expect(page).toHaveURL(/q=Kosiec/);
@@ -129,7 +130,8 @@ test.describe('inbox', () => {
     // The new document is in the list, marked as new.
     const row = page.getByRole('row', { name: /faktura-FV-2026-11-0412\.pdf/ });
     await expect(row).toContainText('Nowy');
-    await expect(page.getByText('1–17 z 17')).toBeVisible();
+    const { total } = await mockCounts(page);
+    await expect(page.getByText(`1–${String(total)} z ${String(total)}`)).toBeVisible();
 
     // The duplicate's link leads to the document uploaded first.
     await page.getByRole('button', { name: 'Prześlij dokumenty' }).click();

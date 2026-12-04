@@ -80,6 +80,10 @@
     "csvHint": "Do arkusza kalkulacyjnego",
     "xml": "XML",
     "xmlHint": "Do systemu księgowego",
-    "failed": "Nie udało się pobrać eksportu"
+    "failed": "Nie udało się pobrać eksportu",
+    "skipped_one": "Pominięto {{count}} fakturę, której nie da się zapisać w pliku {{format}}. Sprawdź ją w skrzynce.",
+    "skipped_few": "Pominięto {{count}} faktury, których nie da się zapisać w pliku {{format}}. Sprawdź je w skrzynce.",
+    "skipped_many": "Pominięto {{count}} faktur, których nie da się zapisać w pliku {{format}}. Sprawdź je w skrzynce.",
+    "skipped_other": "Pominięto {{count}} faktury, których nie da się zapisać w pliku {{format}}. Sprawdź je w skrzynce."
   }
 }

@@ -16,7 +16,9 @@
       "reason": "Powód odrzucenia",
       "note": "Uzasadnienie",
       "stage": "Etap"
-    }
+    },
+    "noAssignee": "brak",
+    "noDueDate": "brak terminu"
   },
   "assignment": {
     "title": "Przypisanie sprawy",
@@ -24,7 +26,7 @@
     "you": "{{name}} (Ty)",
     "dueOn": "Termin weryfikacji",
     "dueOnOptional": "Termin weryfikacji (opcjonalny)",
-    "unassigned": "Nieprzypisana",
+    "unassigned": "Brak",
     "noDueDate": "Brak terminu",
     "overdue": "Po terminie",
     "assign": "Przypisz sprawę",
@@ -43,7 +45,8 @@
       "saved": "Zapisano przypisanie",
       "taken": "Sprawa jest przypisana do Ciebie",
       "released": "Zwolniono sprawę"
-    }
+    },
+    "nobody": "Bez osoby prowadzącej"
   },
   "record": {
     "fullName": "Imię i nazwisko",
@@ -341,7 +344,8 @@
     "department": "Trafi do działu: {{department}}",
     "required": "Wybierz typ dokumentu.",
     "leavesScope": "Dokument trafi do działu „{{department}}” i zniknie z Twojej skrzynki.",
-    "confirm": "Zmień typ"
+    "confirm": "Zmień typ",
+    "clearsAssignment": "Przypisanie i termin weryfikacji zostaną usunięte: sprawa trafi do innego działu."
   },
   "data": {
     "failed": "Danych nie odczytano, bo przetwarzanie zatrzymało się wcześniej. Po ponowieniu pojawią się tutaj.",

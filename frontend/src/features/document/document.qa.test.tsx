@@ -474,7 +474,7 @@ describe('document details: approving with corrections', () => {
     await user.click(approve);
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     // No person has approved an account of this seller yet: an informational note, not a finding.
-    expect(within(dialog).getByText(/To pierwszy rachunek tego kontrahenta: 61 1090 1014 0000 0712 1981 2874/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/rachunku 61 1090 1014 0000 0712 1981 2874 nie ma z czym porównać/)).toBeInTheDocument();
     // Only the totals rule the account change did not touch remains a finding.
     expect(within(dialog).getByRole('heading', { name: 'Pozostała uwaga (1)' })).toBeInTheDocument();
   });

@@ -398,8 +398,10 @@ export type Finding = {
  */
 export type FindingCode =
   | 'bank_account'
-  /** Failed: the seller (by NIP) has other human-approved accounts and none is this one. */
+  /** Failed: the seller (by NIP) has approved invoices with other accounts and none with this one. */
   | 'bank_account_changed'
+  /** Failed: the account is on approved invoices of another NIP. */
+  | 'bank_account_other_seller'
   | 'buyer_nip'
   | 'buyer_organization'
   | 'due_date'
@@ -414,13 +416,15 @@ export type FindingCode =
   | 'ksef_schema_invalid'
   | 'line_net_value'
   | 'line_positions'
-  /** Passed, informational: the seller has no human-approved account yet. */
+  /** Passed, informational: the seller has no approved invoice with an account yet. */
   | 'new_supplier_account'
   | 'no_extractor_for_type'
   | 'payment'
   | 'rate_totals'
   | 'request_date'
   | 'request_kind'
+  /** Failed: the seller's name (normalised) is on approved invoices of another NIP. */
+  | 'seller_name_other_nip'
   | 'seller_nip'
   | 'seller_not_buyer'
   | 'sender_address'
@@ -705,6 +709,13 @@ export type ReviewAssignment = {
   /** Inclusive deadline in Europe/Warsaw. */
   dueOn?: Maybe<Scalars['Date']['output']>;
   overdue: Scalars['Boolean']['output'];
+  /**
+   * True while the review is pending: `NEEDS_REVIEW`, or `FAILED` with an export the
+   * receiver refused with HTTP 422 (correctable). False for the saved assignment of a
+   * finished review (decided, or failed for another reason): it then gates nothing and
+   * `overdue` is false. The panel shows "held by" only while this is true.
+   */
+  pending: Scalars['Boolean']['output'];
 };
 
 /** What a person decided (`Review.decision`). */

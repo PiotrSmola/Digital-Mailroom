@@ -25,6 +25,7 @@ query DocumentDetail($id: ID!) {
     updatedAt
     referenceDate
     reviewAssignment {
+      pending
       assignee {
         id
         displayName

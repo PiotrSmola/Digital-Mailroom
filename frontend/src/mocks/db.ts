@@ -578,30 +578,49 @@ export class MockDb {
     const document = this.findVisible(user, id);
     this.requireReviewable(document);
     const invoice = this.correctedInvoice(document, request.data);
-    const warning = this.accountWarning(document, invoice);
-    return this.rulesFor(document, invoice, warning ? [warning] : []);
+    return this.rulesFor(document, invoice, this.supplierFindings(document, invoice));
   }
 
-  private accountWarning(document: DocumentRecord, invoice: Invoice): RuleFinding | null {
+  /**
+   * The seller and account findings of `invoice` (`review/bank_history.py`): its history
+   * is every other approved invoice (`APPROVED`/`EXPORTED`, automatically or by a person:
+   * trust on first use). In order: the account against the seller's own history
+   * (`new_supplier_account` passed, or `bank_account_changed`), the account on another
+   * NIP's invoices (`bank_account_other_seller`), the name under another NIP
+   * (`seller_name_other_nip`).
+   */
+  private supplierFindings(document: DocumentRecord, invoice: Invoice): RuleFinding[] {
+    const nip = invoice.seller.nip;
+    if (!isValidNip(nip)) return [];
+    const approved = this.documents.flatMap((other) =>
+      other.id !== document.id && (other.status === 'APPROVED' || other.status === 'EXPORTED') && other.final && 'number' in other.final
+        ? [other.final]
+        : [],
+    );
+    const finding = (code: RuleFinding['code'], passed: boolean, field: string, params: Record<string, string>): RuleFinding => ({
+      code, stage: 'validate', kind: null, passed, field, params,
+    });
+    const findings: RuleFinding[] = [];
     const account = invoice.payment.bankAccount;
-    if (!account || !isValidNrb(account) || !isValidNip(invoice.seller.nip)) return null;
-    const known = new Set<string>();
-    for (const other of this.documents) {
-      const final = other.final;
-      if (other.id === document.id || !other.review?.reviewedAt || (other.status !== 'APPROVED' && other.status !== 'EXPORTED')) continue;
-      if (!final || !('number' in final) || final.seller.nip !== invoice.seller.nip) continue;
-      const previous = final.payment.bankAccount;
-      if (previous && isValidNrb(previous)) known.add(previous);
+    if (account && isValidNrb(account)) {
+      const known = [...new Set(approved.filter((other) => other.seller.nip === nip).flatMap((other) => {
+        const previous = other.payment.bankAccount;
+        return previous && isValidNrb(previous) ? [previous] : [];
+      }))].sort();
+      if (known.length === 0) {
+        findings.push(finding('new_supplier_account', true, 'payment.bankAccount', { account }));
+      } else if (!known.includes(account)) {
+        findings.push(finding('bank_account_changed', false, 'payment.bankAccount', { account, known_accounts: known.join(',') }));
+      }
+      const others = [...new Set(approved.filter((other) => other.seller.nip !== nip && other.payment.bankAccount === account).map((other) => other.seller.nip))].sort();
+      if (others.length) findings.push(finding('bank_account_other_seller', false, 'payment.bankAccount', { account, known_nips: others.join(',') }));
     }
-    if (known.has(account)) return null;
-    // No human-approved account yet: an informational, passed finding that never blocks.
-    if (known.size === 0) {
-      return { code: 'new_supplier_account', stage: 'validate', kind: null, passed: true, field: 'payment.bankAccount', params: { account } };
-    }
-    return {
-      code: 'bank_account_changed', stage: 'validate', kind: null, passed: false,
-      field: 'payment.bankAccount', params: { account, known_accounts: [...known].sort().join(',') },
-    };
+    const key = sellerNameKey(invoice.seller.name);
+    const namesakes = key
+      ? [...new Set(approved.filter((other) => other.seller.nip !== nip && sellerNameKey(other.seller.name) === key).map((other) => other.seller.nip))].sort()
+      : [];
+    if (namesakes.length) findings.push(finding('seller_name_other_nip', false, 'seller.nip', { name: invoice.seller.name, known_nips: namesakes.join(',') }));
+    return findings;
   }
 
   approve(user: User, id: string, request: ApproveRequest): ActionResult {
@@ -623,8 +642,7 @@ export class MockDb {
       final = this.correctedInvoice(document, request.data);
       // The rules run again on what the person approved, with the supplier-account check:
       // the same result `POST /validate` gave. Failures do not block.
-      const account = this.accountWarning(document, final);
-      rules = this.rulesFor(document, final, account ? [account] : []);
+      rules = this.rulesFor(document, final, this.supplierFindings(document, final));
     }
     this.reviewUpdate(document, user, 'approve', (doc) => {
       doc.status = 'APPROVED';
@@ -726,7 +744,7 @@ export class MockDb {
     }
     const before = leaves(this.journalView(document, 'assign'));
     this.updateAssignment(document, (doc) => {
-      doc.reviewAssignment = { assignee, dueOn: request.dueOn, overdue: false };
+      doc.reviewAssignment = { pending: true, assignee, dueOn: request.dueOn, overdue: false };
     });
     const after = leaves(this.journalView(document, 'assign'));
     this.journal(document, user, 'assign', before, after, iso(this.now()));
@@ -811,9 +829,8 @@ export class MockDb {
           this.update(document, (doc) => {
             doc.status = 'NEEDS_REVIEW';
             if (doc.extracted && 'number' in doc.extracted) {
-              const warning = this.accountWarning(doc, doc.extracted);
-              doc.findings = doc.findings.filter((finding) => finding.code !== 'bank_account_changed' && finding.code !== 'new_supplier_account');
-              if (warning) doc.findings.push(warning);
+              const supplier = this.supplierFindings(doc, doc.extracted);
+              doc.findings = [...doc.findings.filter((finding) => !SUPPLIER_CODES.has(finding.code)), ...supplier];
             }
             doc.stageRuns.push(this.stageRun('validate', startedAt, 30));
           });
@@ -854,6 +871,32 @@ export class MockDb {
       // each round advances every waiting document by one stage
     }
   }
+}
+
+/** The findings of the seller and account history (`supplierFindings`). */
+export const SUPPLIER_CODES: ReadonlySet<string> = new Set(['new_supplier_account', 'bank_account_changed', 'bank_account_other_seller', 'seller_name_other_nip']);
+
+/**
+ * A seller's name as compared across invoices (`review/bank_history.py` seller_name_key):
+ * case, diacritics (`ł` too), punctuation and spacing folded, and the spellings of a
+ * Polish legal form made one.
+ */
+export function sellerNameKey(name: string): string {
+  const folded = name.toLowerCase().replaceAll('ł', 'l').normalize('NFKD').replace(/\p{M}/gu, '');
+  // Letters and digits stay; everything else (punctuation, "_", spaces) becomes one space.
+  let text = ` ${folded.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  const forms: [string, string][] = [
+    ['spolka z ograniczona odpowiedzialnoscia|sp ?z ?o ?o', 'sp_z_o_o'],
+    ['prosta spolka akcyjna|p ?s ?a', 'p_s_a'],
+    ['spolka komandytowo akcyjna|s ?k ?a|sp k ?a', 's_k_a'],
+    ['spolka akcyjna|s ?a', 's_a'],
+    ['spolka komandytowa|sp ?k', 'sp_k'],
+    ['spolka jawna|sp ?j', 'sp_j'],
+    ['spolka partnerska|sp ?p', 'sp_p'],
+    ['spolka cywilna|s ?c', 's_c'],
+  ];
+  for (const [spellings, form] of forms) text = text.replace(new RegExp(`(?<= )(?:${spellings})(?= )`, 'g'), form);
+  return text.trim().split(/\s+/u).filter(Boolean).join(' ');
 }
 
 function reviewFinding(code: Finding['code'], stage: Stage, params: Record<string, string> = {}): Finding {

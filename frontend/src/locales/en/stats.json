@@ -80,6 +80,10 @@
     "csvHint": "For a spreadsheet",
     "xml": "XML",
     "xmlHint": "For an accounting system",
-    "failed": "The export could not be downloaded"
+    "failed": "The export could not be downloaded",
+    "skipped_one": "{{count}} invoice was left out: it cannot be written to the {{format}} file. Check it in the inbox.",
+    "skipped_few": "{{count}} invoices were left out: they cannot be written to the {{format}} file. Check them in the inbox.",
+    "skipped_many": "{{count}} invoices were left out: they cannot be written to the {{format}} file. Check them in the inbox.",
+    "skipped_other": "{{count}} invoices were left out: they cannot be written to the {{format}} file. Check them in the inbox."
   }
 }

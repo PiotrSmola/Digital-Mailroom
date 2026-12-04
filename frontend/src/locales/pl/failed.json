@@ -48,15 +48,15 @@
     "llm_provider_not_configured": "Ponów, gdy administrator włączy odczyt automatyczny.",
     "llm_provider_unavailable": "Ponów, gdy usługa znów działa.",
     "llm_request_rejected": "Ponowienie zwykle nie pomaga (np. dokument jest za długi dla modelu). Odrzuć dokument albo zgłoś problem administratorowi.",
-    "export_invalid_data": "Popraw dane faktury i zatwierdź ją ponownie, a potem ponów eksport.",
-    "no_exporter_for_type": "Ten typ dokumentu nie trafia do systemu księgowego. Odrzuć dokument albo zmień jego typ.",
+    "export_invalid_data": "Ponowienie zwykle nie pomaga: odrzuć dokument albo zgłoś problem administratorowi.",
+    "no_exporter_for_type": "Ten typ dokumentu nie trafia do systemu księgowego. Odrzuć dokument albo zgłoś problem administratorowi.",
     "webhook_timeout": "Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.",
     "webhook_unreachable": "Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.",
     "webhook_busy": "Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.",
     "webhook_server_error": "Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.",
-    "webhook_rejected": "Popraw dane i zatwierdź ponownie.",
-    "webhook_unexpected_status": "Sprawdź adres i konfigurację systemu księgowego, potem ponów.",
-    "webhook_unexpected_response": "Sprawdź adres systemu księgowego (WEBHOOK_URL) i ponów.",
+    "webhook_rejected": "Jeśli przy dokumencie jest „Popraw i zatwierdź”, popraw dane i zatwierdź ponownie. W przeciwnym razie odrzuć dokument albo zgłoś problem administratorowi.",
+    "webhook_unexpected_status": "Zgłoś problem administratorowi: system księgowy odpowiada inaczej, niż oczekiwano. Po naprawie ponów.",
+    "webhook_unexpected_response": "Zgłoś problem administratorowi: system księgowy odpowiada inaczej, niż oczekiwano. Po naprawie ponów.",
     "invalid_stage_input": "Ponów. Jeśli błąd wraca, odrzuć dokument."
   }
 }

@@ -361,7 +361,7 @@ describe('finding params', () => {
     expect(flat(formatFindingParams({ code: 'due_date', params: { due_date: '2026-06-10', issue_date: '2026-10-06' } }, 'pl').issue_date ?? '')).toBe('6 paź 2026');
   });
 
-  it('a param that is not a date or amount is passed on untouched, even if it looks like one', () => {
-    expect(formatFindingParams({ code: 'duplicate', params: { number: '2026-11-23', seller_nip: '5260250995' } }, 'pl')).toEqual({ number: '2026-11-23', seller_nip: '5260250995' });
+  it('a param that is not a date or amount is passed on untouched, even if it looks like one; a NIP is grouped', () => {
+    expect(formatFindingParams({ code: 'duplicate', params: { number: '2026-11-23', seller_nip: '5260250995' } }, 'pl')).toEqual({ number: '2026-11-23', seller_nip: '526-025-09-95' });
   });
 });

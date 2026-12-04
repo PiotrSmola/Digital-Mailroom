@@ -75,6 +75,8 @@
       "bank_account": "Bank account",
       "bank_account_changed": "Changed supplier account",
       "new_supplier_account": "First supplier account",
+      "bank_account_other_seller": "Another supplier's account",
+      "seller_name_other_nip": "Supplier name under another NIP",
       "exemption_basis": "VAT exemption basis",
       "buyer_organization": "Buyer",
       "seller_not_buyer": "Seller tax ID",
@@ -282,10 +284,16 @@
       "checksum": "Bank account {{bank_account}} has wrong check digits."
     },
     "bank_account_changed": {
-      "default": "Bank account {{account}} is not one this supplier used before. Previously confirmed: {{known_accounts}}. Confirm the change with the supplier before approving."
+      "default": "Bank account {{account}} differs from the accounts on this supplier's earlier approved invoices: {{known_accounts}}. Confirm the change with the supplier before approving."
     },
     "new_supplier_account": {
-      "default": "This is the first bank account of this supplier: {{account}}. Approving the invoice confirms it for their next invoices."
+      "default": "No invoice of this supplier has been approved yet, so bank account {{account}} has nothing to compare with. Their next invoices will be compared with it."
+    },
+    "bank_account_other_seller": {
+      "default": "Bank account {{account}} appears on earlier approved invoices of another supplier (NIP {{known_nips}}). Make sure the invoice is genuine before approving."
+    },
+    "seller_name_other_nip": {
+      "default": "The seller “{{name}}” appears on earlier approved invoices under another NIP ({{known_nips}}). Make sure it is the same company before approving."
     },
     "exemption_basis": {
       "missing": "The invoice has VAT-exempt lines but no exemption basis.",

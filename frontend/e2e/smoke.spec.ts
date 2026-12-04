@@ -2,7 +2,7 @@
 // shell, and axe finds no WCAG 2.2 A/AA violations in either theme.
 import { expect, test } from '@playwright/test';
 
-import { expectNoAxeViolations, openWithTheme, signIn, type Theme } from './helpers';
+import { expectNoAxeViolations, mockCounts, openWithTheme, signIn, type Theme } from './helpers';
 
 for (const theme of ['light', 'dark'] satisfies Theme[]) {
   test(`sign in, inbox, no axe violations (${theme})`, async ({ page }) => {
@@ -38,7 +38,8 @@ test('returns to the requested page after signing in', async ({ page }) => {
 test('live updates: a change on the server reaches the navigation counts without a reload', async ({ page }) => {
   await page.goto('/');
   await signIn(page);
-  await expect(page.getByRole('link', { name: 'Skrzynka (6 do sprawdzenia)' })).toBeVisible();
+  const { needsReview } = await mockCounts(page);
+  await expect(page.getByRole('link', { name: `Skrzynka (${String(needsReview)} do sprawdzenia)` })).toBeVisible();
 
   // Someone else rejects a document waiting for review (the mock's in-page server).
   await page.evaluate(() => {
@@ -48,5 +49,5 @@ test('live updates: a change on the server reaches the navigation counts without
     db.reject(db.currentUser(), waiting.id, { version: waiting.version, reason: 'illegible' });
   });
 
-  await expect(page.getByRole('link', { name: 'Skrzynka (5 do sprawdzenia)' })).toBeVisible();
+  await expect(page.getByRole('link', { name: `Skrzynka (${String(needsReview - 1)} do sprawdzenia)` })).toBeVisible();
 });

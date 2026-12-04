@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { RECORD_CODES } from '../api/enums';
 import { ApiError } from '../api/errors';
-import { enumLabel, errorMessage, fieldErrorMessage, findingMessage, formatFindingParams, recordCodeLabel, vatRateLabel } from './codes';
+import { enumLabel, errorMessage, fieldErrorMessage, findingMessage, formatFindingParams, groupedNip, recordCodeLabel, vatRateLabel } from './codes';
 import i18n, { changeLanguage, LANGUAGES } from './i18n';
 
 const normalise = (text: string) => text.replace(/\s/g, ' ');
@@ -46,16 +46,43 @@ describe('errorMessage', () => {
 });
 
 describe('finding sentences', () => {
-  it('tells a supplier\'s first account from a changed one, with the accounts confirmed before', () => {
+  it('tells a supplier without approved invoices from a changed account, with the accounts approved earlier', () => {
     const account = '61109010140000071219812874';
     const previous = '62248980712084818733301700';
-    expect(findingMessage({ code: 'new_supplier_account', kind: null, params: { account } }, 'pl'))
-      .toBe('To pierwszy rachunek tego kontrahenta: 61 1090 1014 0000 0712 1981 2874. Zatwierdzenie faktury potwierdzi go dla kolejnych faktur.');
+    expect(findingMessage({ code: 'new_supplier_account', kind: null, params: { account } }, 'pl')).toBe(
+      'Ten kontrahent nie ma jeszcze zatwierdzonych faktur, więc rachunku 61 1090 1014 0000 0712 1981 2874 nie ma z czym porównać. Jego kolejne faktury będą porównywane z tym rachunkiem.',
+    );
     const changed = findingMessage({ code: 'bank_account_changed', kind: null, params: { account, known_accounts: `${previous},${previous.replace('6', '7')}` } }, 'pl');
-    expect(changed).toContain('61 1090 1014 0000 0712 1981 2874');
-    expect(changed).toContain('62 2489 8071 2084 8187 3330 1700, 72 2489 8071 2084 8187 3330 1700');
+    expect(changed).toBe(
+      'Rachunek 61 1090 1014 0000 0712 1981 2874 różni się od rachunków z zatwierdzonych wcześniej faktur tego kontrahenta: 62 2489 8071 2084 8187 3330 1700, 72 2489 8071 2084 8187 3330 1700. Przed zatwierdzeniem potwierdź zmianę u kontrahenta.',
+    );
     expect(findingMessage({ code: 'bank_account_changed', kind: null, params: { account, known_accounts: previous } }, 'en'))
-      .toContain('Confirm the change with the supplier');
+      .toContain("this supplier's earlier approved invoices");
+  });
+
+  it('says whose account or name it is, with the NIPs grouped', () => {
+    const account = '61109010140000071219812874';
+    expect(findingMessage({ code: 'bank_account_other_seller', kind: null, params: { account, known_nips: '3779358054,1596970473' } }, 'pl')).toBe(
+      'Rachunek 61 1090 1014 0000 0712 1981 2874 widnieje na zatwierdzonych wcześniej fakturach innego kontrahenta (NIP 377-935-80-54, 159-697-04-73). Upewnij się, że faktura jest prawdziwa, zanim ją zatwierdzisz.',
+    );
+    expect(findingMessage({ code: 'seller_name_other_nip', kind: null, params: { name: 'Ubezpieczenia Budzyń S.A.', known_nips: '3779358054' } }, 'pl')).toBe(
+      'Kontrahent „Ubezpieczenia Budzyń S.A.” występuje na zatwierdzonych wcześniej fakturach z innym NIP (377-935-80-54). Upewnij się, że to ta sama firma, zanim zatwierdzisz fakturę.',
+    );
+    expect(findingMessage({ code: 'seller_name_other_nip', kind: null, params: { name: 'Budzyń', known_nips: '3779358054' } }, 'en')).toBe(
+      'The seller “Budzyń” appears on earlier approved invoices under another NIP (377-935-80-54). Make sure it is the same company before approving.',
+    );
+    // A NIP elsewhere is grouped too; anything that is not 10 digits stays as written.
+    expect(findingMessage({ code: 'seller_nip', kind: 'checksum', params: { nip: '1234567890' } }, 'pl')).toContain('123-456-78-90');
+    expect(groupedNip('PL123')).toBe('PL123');
+  });
+
+  it('never says an earlier approval was made by a person', () => {
+    for (const language of LANGUAGES) {
+      for (const code of ['bank_account_changed', 'new_supplier_account', 'bank_account_other_seller', 'seller_name_other_nip'] as const) {
+        const sentence = findingMessage({ code, kind: null, params: { account: '61109010140000071219812874', known_accounts: '62248980712084818733301700', known_nips: '3779358054', name: 'X' } }, language);
+        expect(sentence).not.toMatch(/przez osob|osobę|człowie|by a person|human|confirmed by/i);
+      }
+    }
   });
 
   it('names the allowed request kinds, categories and urgencies by their labels, in quotes', () => {

@@ -7,6 +7,7 @@ import { RouteErrorPage } from '../features/errors/RouteErrorPage';
 import { changeLanguage } from '../lib/i18n';
 import { ACCOUNTING_REVIEWER, findPageHeading, renderApp, type RenderAppResult } from '../test/render';
 import { mockDb } from '../test/server';
+import { FIXTURE_NEEDS_REVIEW } from '../test/fixtureCounts';
 import { AppShell } from './AppShell';
 import { PageHeading } from './PageHeading';
 
@@ -81,8 +82,8 @@ describe('main navigation', () => {
     renderApp();
     const nav = screen.getByRole('navigation', { name: 'Nawigacja główna' });
 
-    // Admin fixtures: six documents in NEEDS_REVIEW (04, 06, 10, 14, 15, 16), two FAILED.
-    expect(await within(nav).findByRole('link', { name: 'Skrzynka (6 do sprawdzenia)' })).toBeInTheDocument();
+    // Admin: every fixture in NEEDS_REVIEW, and two FAILED.
+    expect(await within(nav).findByRole('link', { name: `Skrzynka (${String(FIXTURE_NEEDS_REVIEW)} do sprawdzenia)` })).toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Błędy (2 z błędem)' })).toBeInTheDocument();
   });
 

@@ -61,7 +61,7 @@ describe('review assignment: reviewer', () => {
     const bodies = captureBodies('assignment');
     const { user } = renderApp(`/documents/${RULE_FAILED_PDF}`, { user: ACCOUNTING_REVIEWER });
     await findPageHeading('invoice-pdf-0002.pdf');
-    expect(within(region()).getByText('Nieprzypisana')).toBeInTheDocument();
+    expect(within(region()).getByText('Brak')).toBeInTheDocument();
     // No select with a single option: one click does it.
     expect(within(region()).queryByRole('combobox')).not.toBeInTheDocument();
 
@@ -75,11 +75,11 @@ describe('review assignment: reviewer', () => {
 
     await user.click(within(region()).getByRole('button', { name: 'Zwolnij sprawę' }));
     expect(await findToast('Zwolniono sprawę')).toBeInTheDocument();
-    expect(await within(region()).findByText('Nieprzypisana')).toBeInTheDocument();
+    expect(await within(region()).findByText('Brak')).toBeInTheDocument();
     expect(record(RULE_FAILED_PDF).reviewAssignment?.assignee).toBeNull();
   });
 
-  it('closes the editor with Escape and gives the focus back', async () => {
+  it('closes the editor with Escape and gives the focus back to the button that opened it', async () => {
     const { user } = renderApp(`/documents/${RULE_FAILED_PDF}`, { user: ACCOUNTING_REVIEWER });
     await findPageHeading('invoice-pdf-0002.pdf');
     await user.click(within(region()).getByRole('button', { name: 'Przypisz z terminem' }));
@@ -90,7 +90,7 @@ describe('review assignment: reviewer', () => {
     await user.keyboard('{Escape}');
     expect(within(region()).queryByLabelText('Termin weryfikacji (opcjonalny)')).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(within(region()).getByRole('button', { name: 'Przypisz do mnie' })).toHaveFocus();
+      expect(within(region()).getByRole('button', { name: 'Przypisz z terminem' })).toHaveFocus();
     });
     expect(record(RULE_FAILED_PDF).assignmentVersion).toBe(1);
   });
@@ -113,7 +113,7 @@ describe('review assignment: admin', () => {
     await waitFor(() => {
       expect(select).toHaveFocus();
     });
-    expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(['Nieprzypisana', 'Anna Nowak', 'Tomasz Lewandowski']);
+    expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(['Bez osoby prowadzącej', 'Anna Nowak', 'Tomasz Lewandowski']);
     // Nothing changed yet: nothing to save.
     expect(within(region()).getByRole('button', { name: 'Zapisz' })).toBeDisabled();
     await user.selectOptions(select, ACCOUNTING_REVIEWER.id);
@@ -127,8 +127,8 @@ describe('review assignment: admin', () => {
     const journal = screen.getByRole('region', { name: 'Dziennik zmian' });
     expect(await within(journal).findByText('Zmieniono przypisanie')).toBeInTheDocument();
     const rows = within(journal).getAllByRole('definition').map((cell) => cell.textContent);
-    expect(rows).toContain('Nieprzypisanazmieniono naAnna Nowak');
-    expect(rows).toContain('Brak terminuzmieniono na31 gru 2026');
+    expect(rows).toContain('brakzmieniono naAnna Nowak');
+    expect(rows).toContain('brak terminuzmieniono na31 gru 2026');
   });
 
   it('keeps corrections typed in the form when someone else changes only the assignment (D3)', async () => {
@@ -214,5 +214,71 @@ describe('review assignment: another reviewer holds the review (D4)', () => {
     });
     expect(await screen.findByText('Sprawę prowadzi teraz ktoś inny')).toBeInTheDocument();
     expect(screen.queryByText('Dokumentu nie można już poprawiać')).not.toBeInTheDocument();
+  });
+});
+
+describe('review assignment: focus and notices', () => {
+  it('Cancel gives the focus back to the button that opened the editor', async () => {
+    mockDb.assignReview(ADMIN, RULE_FAILED_PDF, { assignmentVersion: 1, assigneeId: ACCOUNTING_REVIEWER.id, dueOn: null });
+    const { user } = renderApp(`/documents/${RULE_FAILED_PDF}`, { user: ACCOUNTING_REVIEWER });
+    await findPageHeading('invoice-pdf-0002.pdf');
+    // Their own review: "set a due date" is the first button, "release" the second.
+    await user.click(within(region()).getByRole('button', { name: 'Ustaw termin' }));
+    await user.click(within(region()).getByRole('button', { name: 'Anuluj' }));
+    await waitFor(() => {
+      expect(within(region()).getByRole('button', { name: 'Ustaw termin' })).toHaveFocus();
+    });
+  });
+
+  it('says the assignment changed under the editor until the next change, and can be dismissed', async () => {
+    const { user } = renderApp(`/documents/${RULE_FAILED_PDF}`, { user: ACCOUNTING_REVIEWER });
+    await findPageHeading('invoice-pdf-0002.pdf');
+    await user.click(within(region()).getByRole('button', { name: 'Przypisz z terminem' }));
+    // The admin takes the review: this reviewer can no longer edit it.
+    act(() => {
+      mockDb.assignReview(ADMIN, RULE_FAILED_PDF, { assignmentVersion: 1, assigneeId: ADMIN.id, dueOn: null });
+    });
+    const notice = await within(region()).findByText('Przypisanie zmieniło się w trakcie edycji.');
+    expect(notice).toBeInTheDocument();
+    // The admin releases it again: a newer assignment, the old notice is gone.
+    act(() => {
+      mockDb.assignReview(ADMIN, RULE_FAILED_PDF, { assignmentVersion: 2, assigneeId: null, dueOn: null });
+    });
+    await waitFor(() => {
+      expect(within(region()).queryByText('Przypisanie zmieniło się w trakcie edycji.')).not.toBeInTheDocument();
+    });
+
+    // Dismissed by hand.
+    await user.click(within(region()).getByRole('button', { name: 'Przypisz z terminem' }));
+    act(() => {
+      mockDb.assignReview(ADMIN, RULE_FAILED_PDF, { assignmentVersion: 3, assigneeId: ADMIN.id, dueOn: null });
+    });
+    await within(region()).findByText('Przypisanie zmieniło się w trakcie edycji.');
+    await user.click(within(region()).getByRole('button', { name: 'Ukryj' }));
+    expect(within(region()).queryByText('Przypisanie zmieniło się w trakcie edycji.')).not.toBeInTheDocument();
+  });
+});
+
+describe('review assignment: a decided review (M1)', () => {
+  it('another reviewer sees no "held by" and no assignment section once it is approved', async () => {
+    mockDb.assignReview(ADMIN, RULE_FAILED_PDF, { assignmentVersion: 1, assigneeId: ADMIN.id, dueOn: '2020-01-02' });
+    mockDb.approve(ADMIN, RULE_FAILED_PDF, { version: 5 });
+    renderApp(`/documents/${RULE_FAILED_PDF}`, { user: ACCOUNTING_REVIEWER });
+    await findPageHeading('invoice-pdf-0002.pdf');
+    await screen.findByText('Zatwierdzony', { selector: 'p' });
+    expect(screen.queryByRole('region', { name: 'Przypisanie sprawy' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sprawę prowadzi/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Po terminie')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sprawę prowadzi teraz ktoś inny')).not.toBeInTheDocument();
+  });
+
+  it('a failed document that is not a pending review shows no assignment line in the inbox', async () => {
+    const failed = record('7b929e10-06ee-5210-a735-6bea687998e3'); // 09, failed at extraction
+    failed.reviewAssignment = { pending: false, assignee: { id: ADMIN.id, displayName: ADMIN.displayName }, dueOn: '2020-01-02', overdue: false };
+    renderApp('/');
+    const link = await screen.findByRole('link', { name: 'invoice-image-0002-scan.jpg' });
+    const card = link.closest('li') as HTMLElement;
+    expect(card).not.toHaveTextContent('Prowadzi');
+    expect(card).not.toHaveTextContent('Termin');
   });
 });

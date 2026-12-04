@@ -38,7 +38,7 @@ describe('inbox rows by document type', () => {
     wideScreen();
     renderApp('/');
     const table = await screen.findByRole('table');
-    expect(within(table).getByRole('columnheader', { name: 'Od / kontrahent' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Nadawca / kontrahent' })).toBeInTheDocument();
 
     const email = within(table).getByRole('row', { name: /customer_email-eml-0002\.eml/ });
     const emailCells = within(email).getAllByRole('cell');
