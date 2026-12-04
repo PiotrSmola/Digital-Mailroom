@@ -1,0 +1,45 @@
+# Evaluate against a real model: Ollama in Docker (NVIDIA GPU), on top of compose.yaml and
+# compose.eval.yaml. See backend/src/digital_mailroom/tools/eval/README.md for the commands.
+#
+# The evaluation project starts its own `ollama` service (profile `ollama`), which mounts an
+# existing model volume READ-ONLY, so nothing is downloaded again and the volume is never
+# changed: by default the one of the main `digital-mailroom` project, into which the model
+# was pulled (`docker compose --profile ollama exec ollama ollama pull <tag>`). The volume
+# is external, so `down --volumes` of the evaluation project leaves it alone.
+#
+# Only one 12B model fits in 16 GB of GPU memory: make sure no other Ollama has a model
+# loaded while the evaluation runs (`ollama ps` in the other container shows none).
+#
+#   EVAL_MODEL            the Ollama tag, e.g. gemma4:12b-it-qat (required)
+#   OLLAMA_MODELS_VOLUME  the volume holding it (default: digital-mailroom_ollama_models)
+#   EVAL_LLM_PROVIDER     the pipeline's provider (default: ollama); `fake` keeps the
+#                         extraction at the manifest values, while `--compare-ocr
+#                         --transcription-provider ollama` still transcribes with the model
+services:
+  ollama:
+    environment:
+      # Never delete blobs of the shared volume (it is mounted read-only anyway).
+      OLLAMA_NOPRUNE: "1"
+    volumes:
+      - ollama_models:/root/.ollama:ro
+
+  worker-io:
+    environment: &eval-model
+      LLM_PROVIDER: ${EVAL_LLM_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: http://ollama:11434/v1
+      LLM_TEXT_MODEL: ${EVAL_MODEL:?EVAL_MODEL must name the Ollama model tag}
+      LLM_VISION_MODEL: ${EVAL_MODEL:?EVAL_MODEL must name the Ollama model tag}
+
+  worker-llm:
+    environment: *eval-model
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  tools:
+    environment: *eval-model
+
+volumes:
+  ollama_models:
+    external: true
+    name: ${OLLAMA_MODELS_VOLUME:-digital-mailroom_ollama_models}
