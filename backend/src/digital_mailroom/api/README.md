@@ -111,6 +111,21 @@ ETag, and `304` on `If-None-Match`.
 - `FAILED -> REJECTED` is in `domain/status.py` `TRANSITIONS`.
 - `documents.version` already existed; every guarded update bumps it.
 - `login_failures` (rate limit).
+- 0003 is idempotent: a database migrated along the earlier linear history (0002 ->
+  0003 -> 0003_trainees -> 0004) is stamped `0004` and runs 0003 again on its way to
+  the merge 0005 (`tests/integration/test_migrations.py`).
+
+## Review assignments and journal (migration 0009)
+
+- `documents.assignment_version`: the assignment's own counter (`review.actions.assign_review`);
+  an assignment keeps `version` and `updated_at`.
+- `review_changes` is keyed by `(document_id, sequence)`; `version` (the document's
+  version after the action) can repeat, because assignments keep it.
+- Downgrading to 0008 is lossy: its key `(document_id, version)` holds one entry per
+  version. Entries that share a version are merged into the decision of that version
+  (or the newest entry); it keeps its actor, action and time and gets every merged
+  entry's `changes` in journal order. Changes survive, the separate assignment entries
+  (their actors and times) do not.
 
 ## Tests
 

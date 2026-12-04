@@ -11,6 +11,14 @@
   journal writes now: `assignee.display_name` and, where an id was given,
   `assignee.id`.
 
+The downgrade is lossy by nature: 0008 keys the journal by `(document_id, version)`, which
+cannot hold several entries of one version (assignments keep the version). Entries that
+share a version are merged into one: the decision of that version if there is one (an
+action other than `assign`; a decision bumps the version, so there is at most one), else
+the newest entry, keeps its actor, action and time, and gets the `changes` of every merged
+entry concatenated in journal order. No change is lost; who made each assignment and when
+is. Upgrading again numbers the merged entries 1, 2, ... by version.
+
 Revision ID: 0009
 Revises: 0008
 """
@@ -48,6 +56,51 @@ def _assignee_changes(change: dict[str, Any]) -> list[dict[str, Any]]:
     if before_name != after_name:
         result.append({"path": "assignee.display_name", "before": before_name, "after": after_name})
     return result
+
+
+def _merge_entries_sharing_a_version() -> None:
+    """One entry per `(document_id, version)` for the 0008 key (module docstring)."""
+    bind = op.get_bind()
+    rows = bind.execute(
+        sa.text(
+            """
+            SELECT document_id, version, sequence, action, changes FROM review_changes
+            WHERE (document_id, version) IN (
+                SELECT document_id, version FROM review_changes
+                GROUP BY document_id, version HAVING count(*) > 1
+            )
+            ORDER BY document_id, version, sequence
+            """
+        )
+    ).all()
+    groups: dict[tuple[Any, int], list[Any]] = {}
+    for row in rows:
+        groups.setdefault((row.document_id, row.version), []).append(row)
+    for (document_id, _version), entries in groups.items():
+        decisions = [entry for entry in entries if entry.action != "assign"]
+        keeper = decisions[0] if decisions else entries[-1]
+        changes = [change for entry in entries for change in entry.changes]
+        bind.execute(
+            sa.text(
+                "UPDATE review_changes SET changes = CAST(:changes AS jsonb) "
+                "WHERE document_id = :document_id AND sequence = :sequence"
+            ),
+            {
+                "changes": json.dumps(changes),
+                "document_id": document_id,
+                "sequence": keeper.sequence,
+            },
+        )
+        bind.execute(
+            sa.text(
+                "DELETE FROM review_changes WHERE document_id = :document_id "
+                "AND sequence = ANY(:others)"
+            ),
+            {
+                "document_id": document_id,
+                "others": [entry.sequence for entry in entries if entry is not keeper],
+            },
+        )
 
 
 def upgrade() -> None:
@@ -105,16 +158,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Several entries may share a version now: keep the newest per version.
-    op.execute(
-        """
-        DELETE FROM review_changes AS entry
-        USING review_changes AS newer
-        WHERE entry.document_id = newer.document_id
-          AND entry.version = newer.version
-          AND entry.sequence < newer.sequence
-        """
-    )
+    _merge_entries_sharing_a_version()
     op.drop_constraint(op.f("pk_review_changes"), "review_changes", type_="primary")
     op.create_primary_key("review_changes_pkey", "review_changes", ["document_id", "version"])
     op.drop_column("review_changes", "sequence")
