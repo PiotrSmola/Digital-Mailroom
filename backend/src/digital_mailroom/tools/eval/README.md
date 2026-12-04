@@ -35,12 +35,12 @@ Projects running side by side need their own `ACCOUNTING_PORT` and
 
 The overlay mounts `datasets/generated` for the `fake` provider, so write the corpus there
 (or set `EVAL_DATASET_DIR` to another directory under `datasets/` and change the manifest
-path below). About 150 files: 40 invoice records in three forms, 15 trainee requests and
+path below). About 270 files: 80 invoice records in three forms, 15 trainee requests and
 15 e-mails; images rotate through all three degradation profiles.
 
 ```bash
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth \
-  --out datasets/generated --clean --count 40 --trainee-requests 15 --emails 15 \
+  --out datasets/generated --clean --count 80 --trainee-requests 15 --emails 15 \
   --vary-invoice-layouts --invoice-defects --image-profiles scan,phone,phone_hard
 ```
 

@@ -46,7 +46,9 @@ async def compare_image_evidence(
         async with AsyncOpenAI(
             api_key=config.api_key,
             base_url=config.base_url,
-            max_retries=0,
+            # The SDK retries 5xx, 408, 429 and dropped connections: one sporadic Ollama 500
+            # in the middle of a long answer must not end a whole evaluation run.
+            max_retries=2,
             timeout=config.request_timeout,
         ) as client:
             answer = await client.chat.completions.create(
