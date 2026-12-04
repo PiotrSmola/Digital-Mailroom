@@ -1,0 +1,199 @@
+{
+  "id": "64676837-4fd5-53d5-be9b-029f43e1ef7c",
+  "version": 5,
+  "assignmentVersion": 1,
+  "status": "NEEDS_REVIEW",
+  "docType": "customer_email",
+  "department": "customer_service",
+  "contentKind": "email",
+  "file": {
+    "filename": "customer_email-eml-0002.eml",
+    "contentType": "message/rfc822",
+    "sizeBytes": 926,
+    "sha256": "ed6d9b333693f12c282a39d68cb0e110ebe7a1d40a7347303a927389c2f1ad03",
+    "url": "/api/documents/64676837-4fd5-53d5-be9b-029f43e1ef7c/file",
+    "downloadUrl": "/api/documents/64676837-4fd5-53d5-be9b-029f43e1ef7c/file?download=1"
+  },
+  "pages": [],
+  "receivedAt": "2026-11-23T09:02:45.000Z",
+  "updatedAt": "2026-11-23T09:02:50.691Z",
+  "referenceDate": "2026-11-23",
+  "reviewAssignment": {
+    "assignee": null,
+    "dueOn": null,
+    "overdue": false,
+    "assigneeOptions": [
+      {
+        "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+        "displayName": "Tomasz Lewandowski"
+      }
+    ]
+  },
+  "uploadedBy": null,
+  "summary": {
+    "reference": "Podwójne obciążenie karty",
+    "counterpartyName": "joanna.jankowska@mail",
+    "counterpartyNip": null,
+    "totalGross": null,
+    "currency": null,
+    "issueDate": null
+  },
+  "extracted": {
+    "__typename": "CustomerEmail",
+    "sender": "joanna.jankowska@mail",
+    "subject": "Podwójne obciążenie karty",
+    "category": "payments",
+    "urgency": "high",
+    "summary": "Kursant zgłasza podwójne obciążenie karty kwotą 690,00 zł za kurs Pierwsza pomoc przedmedyczna i prosi o pilny zwrot jednej płatności."
+  },
+  "final": null,
+  "findings": [
+    {
+      "code": "sender_address",
+      "kind": "invalid_address",
+      "field": "sender",
+      "passed": false,
+      "params": {
+        "sender": "joanna.jankowska@mail"
+      },
+      "stage": "validate"
+    },
+    {
+      "code": "email_category",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "email_urgency",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    }
+  ],
+  "fieldStates": [
+    {
+      "path": "sender",
+      "state": "rule_failed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "sender_address",
+      "findings": [
+        {
+          "code": "sender_address",
+          "kind": "invalid_address",
+          "field": "sender",
+          "passed": false,
+          "params": {
+            "sender": "joanna.jankowska@mail"
+          },
+          "stage": "validate"
+        }
+      ]
+    },
+    {
+      "path": "subject",
+      "state": "confirmed",
+      "basis": "source_text",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "category",
+      "state": "model_judgement",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "urgency",
+      "state": "model_judgement",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "summary",
+      "state": "model_judgement",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    }
+  ],
+  "finalFindings": [],
+  "finalFieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4150",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T09:02:45.015Z",
+      "finishedAt": "2026-11-23T09:02:45.027Z",
+      "durationMs": 12,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "854fcef2-249a-54ae-9aeb-2c0f1d77e9b6"
+    },
+    {
+      "id": "4151",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T09:02:45.042Z",
+      "finishedAt": "2026-11-23T09:02:46.932Z",
+      "durationMs": 1890,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "854fcef2-249a-54ae-9aeb-2c0f1d77e9b6"
+    },
+    {
+      "id": "4152",
+      "stage": "extract",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T09:02:46.947Z",
+      "finishedAt": "2026-11-23T09:02:50.667Z",
+      "durationMs": 3720,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "854fcef2-249a-54ae-9aeb-2c0f1d77e9b6"
+    },
+    {
+      "id": "4153",
+      "stage": "validate",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T09:02:50.682Z",
+      "finishedAt": "2026-11-23T09:02:50.691Z",
+      "durationMs": 9,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "854fcef2-249a-54ae-9aeb-2c0f1d77e9b6"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": [
+    "approve",
+    "reject",
+    "reclassify"
+  ]
+}

@@ -1,6 +1,7 @@
 {
   "id": "cbdc1b1f-e0b3-51e6-b9fd-138fb7a1176a",
   "version": 6,
+  "assignmentVersion": 1,
   "status": "EXPORTED",
   "docType": "invoice",
   "department": "accounting",

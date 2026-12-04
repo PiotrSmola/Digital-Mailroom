@@ -1,6 +1,7 @@
 {
   "id": "bfeb2176-de27-5eb3-bef3-dfc9f02c68aa",
   "version": 4,
+  "assignmentVersion": 1,
   "status": "NEEDS_REVIEW",
   "docType": "invoice",
   "department": "accounting",
