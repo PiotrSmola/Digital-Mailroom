@@ -11,8 +11,12 @@ the interfaces between its parts.
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --count 30 --clean
 docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --examples
-docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth --vary-invoice-layouts --out datasets/generated/evaluation --clean
+docker compose --profile tools run --rm tools python -m digital_mailroom.tools.synth   --out datasets/generated --clean --count 40 --trainee-requests 15 --emails 15   --vary-invoice-layouts --invoice-defects --image-profiles scan,phone,phone_hard
 ```
+
+The last command is the evaluation corpus (about 150 files). It writes to
+`datasets/generated`, the directory `compose.eval.yaml` mounts for the `fake` provider, so
+the evaluator reads `datasets/generated/manifest.jsonl` (see `tools/eval/README.md`).
 
 Add `--build` to `run` after changing the code (the `tools` image contains the sources).
 
@@ -22,13 +26,13 @@ Add `--build` to `run` after changing the code (the `tools` image contains the s
 | `--count N` | 30 (3 with `--examples`) | number of records; each gives one file per form |
 | `--out DIR` | `datasets/generated` (`datasets/examples` with `--examples`) | output directory, relative to `/app`, where `./datasets` of the repository is mounted |
 | `--forms LIST` | `ksef_xml,pdf,image,eml` | comma-separated subset of the forms; each type renders the forms it has (invoices `ksef_xml,pdf,image`, trainee requests `pdf,image`, e-mails `eml`) |
-| `--image-profiles LIST` | `scan,phone` | image profiles used in turn by record index, from `scan`, `phone`, `phone_hard` (e.g. `phone_hard` for the stage-7 set); a repeated name weights it; an unknown name is a usage error (exit 2) |
+| `--image-profiles LIST` | `scan,phone` | image profiles used in turn by record index, from `scan`, `phone`, `phone_hard` (the evaluation corpus uses all three); a repeated name weights it; an unknown name is a usage error (exit 2) |
 | `--vary-invoice-layouts` | off | use separate PDF and image layout pools for the dev and test splits; incompatible with `--examples` |
 | `--reference-date YYYY-MM-DD` | `2026-11-15` (`REFERENCE_DATE`) | issue dates fall within 60 days before it; with `ksef_xml` in `--forms` it must lie in 2025-10-31..2049-12-02 (FA(3) dates an invoice's creation, derived from the issue date, from 2025-09-01 and accepts no date after 2050-01-01), otherwise a usage error (exit 2) |
 | `--clean` | off | delete the output directory first; refused outside `datasets/` and for `datasets/` itself |
 | `--trainee-requests N` | 20 (3 with `--examples`) | trainee requests: one file each, PDF and scanned image in turn (of `--forms`); 0 for none |
 | `--emails N` | 20 (3 with `--examples`) | customer e-mails, one `.eml` each (needs `eml` in `--forms`); 0 for none |
-| `--invoice-defects` | off | marks one invoice in five with an incorrect gross total, invalid seller NIP checksum or a different buyer; the same defect is rendered in all forms of that invoice |
+| `--invoice-defects` | off | labels about one invoice record in five of each split with one defect and lets about one test record in five come from a returning dev seller (see "Defects and returning sellers"); the same record is rendered in all forms |
 | `--examples` | off | the small committed preset: 3 invoice records, 3 trainee requests and 3 e-mails of their own seed (`EXAMPLES_SEED`) into `datasets/examples/`, cleaned first; the trainee requests and e-mails follow a fixed defect plan (`EXAMPLES_TRAINEE_DEFECTS`, `EXAMPLES_EMAIL_DEFECTS`, `EXAMPLES_EMAIL_HTML` in `cli.py`) |
 
 Without `--clean`, files of an earlier, larger run stay next to the new ones (only the
@@ -44,7 +48,7 @@ file where a directory should be). On Linux set `TOOLS_UID` and
 <out>/
   manifest.jsonl                  one JSON object per file, in record order
   invoice/ksef_xml/0000.xml       FA(3) XML, schema-valid
-  invoice/pdf/0000.pdf            PDF, layout "basic", real text layer
+  invoice/pdf/0000.pdf            PDF, real text layer (layout "basic", or by split, below)
   invoice/image/0000-scan.jpg     degraded JPEG (profile in the name: scan, phone, phone_hard)
   invoice/ksef_xml/0001.xml ...   file name = record index, 4 digits
 ```
@@ -65,10 +69,50 @@ For record `i` (all derived from `(seed, i)`, independent of `--count` and `--fo
 - **Invoice layout.** With `--vary-invoice-layouts`, records within each split rotate in
   manifest order through their layout pool. Dev uses `basic`, `ledger` (stacked parties
   and a compact table) and `service` (party cards and a full-width VAT summary). Test
-  uses `date_grid` (date headings and values on separate rows) and `party_columns`
-  (party cards with explicit name and address labels). The PDF and image of a record
-  share a layout, while KSeF XML uses `fa3`. Regular runs and `--examples` use `basic`
-  for rendered invoices.
+  uses `date_grid` (date headings and values on separate rows), `party_columns` (party
+  cards with explicit name and address labels) and `itemized` (a seller letterhead, the
+  buyer in one framed row, every line item as a labelled block instead of a table row and
+  a transposed VAT summary with a column per rate). The PDF and image of a record share a
+  layout, while KSeF XML uses `fa3`. Regular runs and `--examples` use `basic` for
+  rendered invoices.
+
+  How "held out" each test layout is (`render_pdf.HELD_OUT_PDF_LAYOUTS`,
+  `UNSEEN_PDF_LAYOUTS`):
+
+  | Layout | Model | Grounding rules and OCR |
+  |---|---|---|
+  | `date_grid`, `party_columns` | never shown (no prompt or example uses them) | seen: the grounding of stacked date labels and labelled party columns was developed on them |
+  | `itemized` | never shown | never seen: added for the evaluation only, never used to develop or tune anything |
+
+  So `date_grid` and `party_columns` measure how the model generalises; only `itemized`
+  measures how the whole pipeline handles an unknown layout. Keep it that way: do not tune
+  grounding or OCR on `itemized`. A layout used for tuning moves to the first row, and a
+  new never-seen layout replaces it.
+
+### Defects and returning sellers (`--invoice-defects`)
+
+`cli.invoice_plan` decides per record, from its position within its split: one record in
+five of each split carries one defect, cycling through the split's list; another one test
+record in five comes from a returning seller. The anchor of a returning seller is the
+latest clean dev record before it; the evaluator loads the dev split's clean invoices of
+the evaluated sellers as invoices a person approved (`tools/eval/README.md`).
+
+| Defect | Split | What the record does | Rule it breaks (`DEFECT_RULES`) |
+|---|---|---|---|
+| `bank_account_changed` | test | the anchor's seller with another valid account | `bank_account_changed` |
+| `duplicate_number` | test | the anchor's seller, number (per form), dates and payment terms, other lines | `duplicate` |
+| `totals` | both | gross 1.00 above net + VAT | `totals` |
+| `future_issue_date` | both | issue date 1-14 days after the reference date (sale and due dates and the number's month follow) | `issue_date` |
+| `seller_nip` | both | last NIP digit changed (checksum fails) | `seller_nip` |
+| `due_date` | both | due date 1-10 days before the issue date | `due_date` |
+| `foreign_buyer_nip` | both | a valid NIP that is not the organisation's | `buyer_organization` |
+
+The test split starts its cycle with the two defects that need an anchor (and uses
+`totals` while there is none yet); a returning seller without a defect keeps the anchor's
+account, so its invoice should pass. Every defect breaks exactly its own rule
+(`tests/unit/test_synth_defect_plan.py`). With 40 records the test split holds about 12
+per form, so only the first two or three defects of the cycle appear there; a larger
+`--count` covers more.
 
 ### Determinism
 
@@ -132,7 +176,7 @@ them as `Any` (`pyproject.toml`). Keep their calls behind small typed functions.
 
 | Module | Owner | Status |
 |---|---|---|
-| `records.py` | foundation | done: `InvoiceRecord`, `Defect`, `generate_invoice_records`, `with_number`, `sibling_numbers` |
+| `records.py` | foundation | done: `InvoiceRecord`, `Defect`, `DEFECT_RULES`, `generate_invoice_records`, `with_number`, `with_defect`, `with_seller_of`, `sibling_numbers` |
 | `domain/types/invoice.py` | foundation | done: lenient `Invoice` (shared target schema) and its parts |
 | `domain/rules/amounts.py`, `domain/rules/consistency.py` | foundation | done: arithmetic, `consistency_problems` |
 | `catalogue.py` | foundation | done: seller kinds, items, legal forms, number styles (data only) |
@@ -184,7 +228,8 @@ records every field below is present. Field by field (FA(3) element in brackets)
   outside the `Defect` enum are rejected. Listing a `ConsistencyCheck` code allows exactly
   that check to fail, and the record must really fail it, so `defects` always describes
   the record. `duplicate_number`, `foreign_buyer_nip` (verified: the buyer is not the
-  organisation) and `future_issue_date` are defects no self-check can see.
+  organisation), `future_issue_date` and `bank_account_changed` are defects no
+  self-check can see. `DEFECT_RULES` names the validation finding each defect breaks.
 
 Canonical values, so `str(value)` is already the right text for XML:
 amounts are `Decimal` with exactly 2 places (`"1950.00"`), unit prices at least 2 places
@@ -339,7 +384,11 @@ def validate_fa3(xml: bytes) -> list[str]: ...  # parse_fa3(xml)[1]
 ## `render_pdf.py` (PDF agent)
 
 ```python
-PDF_LAYOUTS: tuple[str, ...] = ("basic",)
+DEV_PDF_LAYOUTS = ("basic", "ledger", "service")
+HELD_OUT_PDF_LAYOUTS = ("date_grid", "party_columns")
+UNSEEN_PDF_LAYOUTS = ("itemized",)
+TEST_PDF_LAYOUTS = HELD_OUT_PDF_LAYOUTS + UNSEEN_PDF_LAYOUTS
+PDF_LAYOUTS = DEV_PDF_LAYOUTS + TEST_PDF_LAYOUTS
 
 
 def render_invoice_pdf(record: Invoice, layout: str = "basic") -> bytes: ...

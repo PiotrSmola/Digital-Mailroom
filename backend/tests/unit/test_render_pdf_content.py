@@ -252,15 +252,28 @@ def expected_fragments(record: InvoiceRecord, *, layout: str) -> tuple[list[str]
     (so a wrong digit grouping fails). Free ones contain record text that may wrap onto
     the next line anywhere, so they are compared with all whitespace removed.
     """
+    itemized = layout == "itemized"
     strict = [
         f"Faktura VAT nr {record.number}",
         f"Termin płatności: {date_text(record.payment.due_date)}",
         f"NIP: {nip_text(record.seller.nip)}",
         f"NIP: {nip_text(record.buyer.nip)}",
         f"Forma płatności: {PAYMENT_NAMES[record.payment.form.value]}",
-        f"Razem {money(record.total_net)} {money(record.total_vat)} {money(record.total_gross)}",
         f"Razem do zapłaty: {money(record.total_gross)} PLN",
     ]
+    if itemized:
+        # The VAT summary is transposed: a column per rate, then the totals.
+        rates = record.rate_totals
+        strict += [
+            " ".join(["Stawka VAT", *(rate_text(t.rate.value) for t in rates), "Razem"]),
+            " ".join(["Netto", *(money(t.net) for t in rates), money(record.total_net)]),
+            " ".join(["VAT", *(money(t.vat) for t in rates), money(record.total_vat)]),
+            " ".join(["Brutto", *(money(t.net + t.vat) for t in rates), money(record.total_gross)]),
+        ]
+    else:
+        strict.append(
+            f"Razem {money(record.total_net)} {money(record.total_vat)} {money(record.total_gross)}"
+        )
     if layout == "date_grid":
         strict.append(
             f"Data wystawienia: Data sprzedaży: "
@@ -284,11 +297,18 @@ def expected_fragments(record: InvoiceRecord, *, layout: str) -> tuple[list[str]
     for line in record.lines:
         code = line.vat_rate.value
         strict += [money(line.unit_net_price), money(line.net_value), quantity(line.quantity)]
+        if itemized:
+            free.append(
+                f"{line.position}{line.name}Ilość:{quantity(line.quantity)}{line.unit}"
+                f"Cenajedn.netto:{money(line.unit_net_price)}"
+                f"Wartośćnetto:{money(line.net_value)}VAT:{rate_text(code)}"
+            )
+            continue
         free.append(
             f"{line.position}{line.name}{line.unit}{quantity(line.quantity)}"
             f"{money(line.unit_net_price)}{money(line.net_value)}{rate_text(code)}"
         )
-    for total in record.rate_totals:
+    for total in record.rate_totals if not itemized else ():
         gross = total.net + total.vat
         strict.append(
             f"{rate_text(total.rate.value)} {money(total.net)} {money(total.vat)} {money(gross)}"
