@@ -16,7 +16,10 @@ The output depends only on the arguments: records, numbers, image seeds, profile
 dev/test split all derive from `(seed, record index)`; the image seed does not depend on
 the profile, so `phone` and `phone_hard` sets of one seed show the same scenes. With
 `--vary-invoice-layouts`, PDF and image records rotate through different layout pools
-for the two splits.
+for the two splits. With `--invoice-defects`, about one record in five of each split
+carries one labelled defect (`invoice_plan`), and some test records come from the seller
+of an earlier clean dev record: with its bank account (a returning supplier), with
+another account (`bank_account_changed`) or with its number (`duplicate_number`).
 
 Trainee requests (`--trainee-requests`) and customer e-mails (`--emails`) follow the
 invoices in the manifest. Each trainee request is one file, PDF and scanned image in turn
@@ -68,14 +71,17 @@ from digital_mailroom.tools.synth.manifest import (
 )
 from digital_mailroom.tools.synth.records import (
     DEFAULT_SEED,
+    HISTORY_DEFECTS,
     ISSUE_WINDOW_DAYS,
     MAX_DUE_DAYS,
     REFERENCE_DATE,
+    Defect,
     InvoiceRecord,
     generate_invoice_records,
     sibling_numbers,
-    with_evaluation_defect,
+    with_defect,
     with_number,
+    with_seller_of,
 )
 from digital_mailroom.tools.synth.render_pdf import (
     DEV_PDF_LAYOUTS,
@@ -124,6 +130,26 @@ _INVOICE_LAYOUTS: Final[dict[Split, tuple[str, ...]]] = {
     Split.TEST: TEST_PDF_LAYOUTS,
 }
 DEV_SHARE_PERCENT: Final = 70
+# `--invoice-defects`: one record in this many of each split carries a defect (about
+# 20 %), from these cycles. The test split leads with the defects that need an approved
+# earlier invoice of the same seller, which the evaluator preloads from the dev split.
+DEFECT_EVERY: Final = 5
+TEST_DEFECTS: Final = (
+    Defect.BANK_ACCOUNT_CHANGED,
+    Defect.DUPLICATE_NUMBER,
+    Defect.TOTALS,
+    Defect.FUTURE_ISSUE_DATE,
+    Defect.SELLER_NIP,
+    Defect.DUE_DATE,
+    Defect.FOREIGN_BUYER_NIP,
+)
+DEV_DEFECTS: Final = (
+    Defect.TOTALS,
+    Defect.SELLER_NIP,
+    Defect.FOREIGN_BUYER_NIP,
+    Defect.FUTURE_ISSUE_DATE,
+    Defect.DUE_DATE,
+)
 # Default image profiles (the stage-1 data set), used in turn; `--image-profiles` picks
 # others, e.g. `phone_hard` for the stage-7 evaluation set.
 GENERATOR_PROFILES: Final = ("scan", "phone")
@@ -250,6 +276,37 @@ def split_for(seed: int, index: int, doc_type: DocType = DocType.INVOICE) -> Spl
     return Split.DEV if bucket < DEV_SHARE_PERCENT else Split.TEST
 
 
+@dataclass(frozen=True, slots=True)
+class InvoicePlan:
+    """What `--invoice-defects` does to one record: a defect, or a returning seller."""
+
+    defect: Defect | None = None
+    # The seller and bank account of the latest clean dev record (a known supplier).
+    returning: bool = False
+
+
+def invoice_plan(seed: int, split: Split, ordinal: int, *, has_anchor: bool) -> InvoicePlan:
+    """The plan of the `ordinal`-th record of `split` (0-based, in record order).
+
+    One record in five of each split carries a defect, cycling through the split's
+    defects; the test split starts with the defects that need an earlier invoice of the
+    same seller (the anchor: the latest clean dev record), and falls back to `totals`
+    while there is no anchor yet. Another one test record in five comes from the anchor's
+    seller with the anchor's bank account. Depends only on its arguments, so record `i`
+    does not depend on `--count`.
+    """
+    phase = ordinal % DEFECT_EVERY
+    if phase == seed % DEFECT_EVERY:
+        cycle = TEST_DEFECTS if split is Split.TEST else DEV_DEFECTS
+        defect = cycle[(ordinal // DEFECT_EVERY) % len(cycle)]
+        if defect in HISTORY_DEFECTS and not has_anchor:
+            defect = Defect.TOTALS
+        return InvoicePlan(defect=defect)
+    if split is Split.TEST and has_anchor and phase == (seed + 2) % DEFECT_EVERY:
+        return InvoicePlan(returning=True)
+    return InvoicePlan()
+
+
 def image_seed_for(seed: int, index: int, doc_type: DocType = DocType.INVOICE) -> int:
     return int.from_bytes(_digest("image", *_type_tag(doc_type), seed, index)[:8], "big")
 
@@ -325,15 +382,39 @@ def _invoices(options: Options) -> list[ManifestEntry]:
     entries: list[ManifestEntry] = []
     split_counts: Counter[Split] = Counter()
     used_numbers: set[str] = set()
+    # Index of the latest clean dev record (the anchor of a returning seller), and the
+    # final records and numbers of the clean dev records.
+    anchor: int | None = None
+    clean_dev: dict[int, tuple[InvoiceRecord, tuple[str, ...]]] = {}
     for index, record in enumerate(records):
-        if options.invoice_defects:
-            record = with_evaluation_defect(record, options.seed, index)
-        # Reserve all forms so selecting a subset gives each file the same number.
-        numbers = sibling_numbers(record, len(_NUMBER_SLOT), used=used_numbers)
-        used_numbers.update(numbers)
         split = split_for(options.seed, index)
+        ordinal = split_counts[split]
+        numbers: tuple[str, ...] | None = None
+        if options.invoice_defects:
+            planned = invoice_plan(options.seed, split, ordinal, has_anchor=anchor is not None)
+            anchor_record, anchor_numbers = clean_dev[anchor] if anchor is not None else (None, ())
+            if planned.defect is not None:
+                record = with_defect(
+                    record,
+                    planned.defect,
+                    seed=options.seed,
+                    index=index,
+                    reference_date=options.reference_date,
+                    anchor=anchor_record if planned.defect in HISTORY_DEFECTS else None,
+                )
+                if planned.defect is Defect.DUPLICATE_NUMBER:
+                    numbers = anchor_numbers  # every form repeats the anchor's form's number
+            elif planned.returning and anchor_record is not None:
+                record = with_seller_of(record, anchor_record)
+        if numbers is None:
+            # Reserve all forms so selecting a subset gives each file the same number.
+            numbers = sibling_numbers(record, len(_NUMBER_SLOT), used=used_numbers)
+            used_numbers.update(numbers)
+        if split is Split.DEV and not record.defects:
+            anchor = index
+            clean_dev[index] = (record, numbers)
         pool = _INVOICE_LAYOUTS[split] if options.vary_invoice_layouts else (PDF_LAYOUT,)
-        layout = pool[split_counts[split] % len(pool)]
+        layout = pool[ordinal % len(pool)]
         split_counts[split] += 1
         for form in forms:
             profile = profile_for(index, options.image_profiles) if form is DocForm.IMAGE else None
@@ -622,7 +703,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--invoice-defects",
         action="store_true",
-        help="introduce a marked defect in roughly 20%% of the invoice records",
+        help="introduce a labelled defect in about 20%% of the invoice records of each "
+        "split, and let about 20%% of the test records come from a returning dev seller",
     )
     parser.add_argument(
         "--reference-date",
