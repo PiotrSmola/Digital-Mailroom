@@ -15,16 +15,25 @@ from digital_mailroom.extraction import ocr, pdf_layer, source_parts
 from digital_mailroom.llm import images
 from digital_mailroom.pipeline.stages import text as text_stage
 
-FONT = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
-# A Type3 font whose glyph "9" is a 1.2 pt square at 10 pt: the font size says 10 pt,
-# the glyphs are too small to read.
-TINY_GLYPH_FONT = (
-    "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] "
-    "/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /nine 5 0 R >> "
-    "/Encoding << /Type /Encoding /Differences [57 /nine] >> "
-    "/FirstChar 57 /LastChar 57 /Widths [600] >>"
-)
+FONT = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+
+
+def _type3(procs: str, differences: str, first: int, last: int) -> str:
+    widths = " ".join(["600"] * (last - first + 1))
+    return (
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] "
+        f"/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << {procs} >> "
+        f"/Encoding << /Type /Encoding /Differences [{differences}] >> "
+        f"/FirstChar {first} /LastChar {last} /Widths [{widths}] >>"
+    )
+
+
+# Type3 fonts at 10 pt. /T3: "9" is a 1.2 pt square (the font size says 10 pt, the
+# glyph is too small to read). /L3: "9" claims a full-size glyph box but draws a 0.5 pt
+# dot. /M3: a normal-size "1" and the tiny "9".
 TINY_GLYPH = "600 0 0 0 120 120 d1 0 0 120 120 re f"
+DOT_IN_A_FULL_BOX = "600 0 0 0 600 700 d1 0 0 50 50 re f"
+ONE = "600 0 0 0 600 700 d1 250 0 100 700 re f"
 
 
 def _stream(content: str) -> str:
@@ -32,11 +41,19 @@ def _stream(content: str) -> str:
 
 
 def build(pages: Sequence[str]) -> bytes:
-    """A PDF with one A4 page per content stream; fonts /F1 (Helvetica) and /T3."""
-    objects: dict[int, str] = {3: FONT, 4: TINY_GLYPH_FONT, 5: _stream(TINY_GLYPH)}
-    resources = "<< /Font << /F1 3 0 R /T3 4 0 R >> >>"
+    """A PDF with one A4 page per content stream; fonts /F1 (Helvetica), /T3, /L3, /M3."""
+    objects: dict[int, str] = {
+        3: FONT,
+        4: _type3("/nine 5 0 R", "57 /nine", 57, 57),
+        5: _stream(TINY_GLYPH),
+        6: _type3("/nine 7 0 R", "57 /nine", 57, 57),
+        7: _stream(DOT_IN_A_FULL_BOX),
+        8: _type3("/one 9 0 R /nine 5 0 R", "49 /one 57 /nine", 49, 57),
+        9: _stream(ONE),
+    }
+    resources = "<< /Font << /F1 3 0 R /T3 4 0 R /L3 6 0 R /M3 8 0 R >> >>"
     kids = []
-    number = 6
+    number = 10
     for content in pages:
         objects[number] = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources {resources} "
@@ -91,6 +108,13 @@ ILLEGIBLE = {
     "0.5pt-on-the-stem-of-a-72pt-I": "BT /F1 72 Tf 100 300 Td (I) Tj ET "
     + text_at(107.5, 340, 0.5),
     "tiny-glyphs-of-a-10pt-font": "BT /T3 10 Tf 50 700 Td (9999) Tj ET",
+    # Third review (QA probe `p_pdf`).
+    "squeezed-by-18-tz": text_at(50, 700, 10, "18 Tz"),
+    "3.6pt-squeezed-by-50-tz": text_at(50, 700, 3.6, "50 Tz"),
+    "clipped-to-a-1pt-strip": f"q 0 702 595 1 re W n {text_at(50, 700, 10)} Q",
+    "covered-but-a-1pt-strip": text_at(50, 700, 10)
+    + " 1 1 1 rg 40 690 300 13 re f 40 704 300 20 re f 0 g",
+    "dots-in-full-size-glyph-boxes": "BT /L3 10 Tf 50 700 Td (9999) Tj ET",
 }
 
 
@@ -109,13 +133,72 @@ def test_text_too_small_or_flat_to_read_never_reaches_the_text(case: str) -> Non
         text_at(50, 30, 6, "0 1 -1 0 300 300 Tm"),  # 6 pt, rotated a quarter turn
         text_at(50, 30, 8, "50 Tz"),  # condensed
         f"q 0.5 0 0 0.5 0 0 cm BT /F1 8 Tf 100 60 Td {SMUGGLED} ET Q",  # 4 pt via the CTM
+        f"q 100 0 0 100 0 0 cm BT /F1 0.1 Tf 0.5 7 Td {SMUGGLED} ET Q",  # 10 pt via the CTM
     ],
-    ids=["footer-4pt", "rotated-6pt", "condensed-8pt", "ctm-scaled-to-4pt"],
+    ids=["footer-4pt", "rotated-6pt", "condensed-8pt", "ctm-scaled-to-4pt", "ctm-scaled-up"],
 )
 def test_small_but_legible_text_stays(content: str) -> None:
     layer = read(VISIBLE + " " + content)
     assert "9999,99" in layer.text
     assert layer.pages[0].hidden == 0
+
+
+def test_a_word_of_tiny_and_normal_glyphs_loses_its_tiny_ones() -> None:
+    """The glyph-box floor holds per character: one legible "1" does not carry the
+    tiny "9"s of its word along."""
+    layer = read(VISIBLE + " BT /M3 10 Tf 50 700 Td (1999) Tj ET")
+    assert "9" not in layer.text.replace("1234,56", "").replace("7/2026", "")
+    assert layer.pages[0].hidden == 3
+
+
+# ------------------------------------------------- ink of its own (third review)
+
+HIDDEN_ON_THE_LINE = f"BT /F1 10 Tf 3 Tr 90 700 Td {SMUGGLED} ET"
+WHITE_ON_THE_LINE = f"1 1 1 rg BT /F1 10 Tf 90 700 Td {SMUGGLED} ET 0 g"
+RULES = {
+    "dot-leader": "(Razem ................................................ 120,00)",
+    "hyphens": "(" + "-" * 42 + ")",
+    "underscores": "(" + "_" * 30 + ")",
+    "em-dashes": "(" + "\\227" * 12 + ")",
+    "ellipses": "(" + "\\205" * 11 + ")",
+    "middle-dots": "(" + "\\267" * 40 + ")",
+}
+
+
+@pytest.mark.parametrize("rule", sorted(RULES))
+@pytest.mark.parametrize("hidden", [HIDDEN_ON_THE_LINE, WHITE_ON_THE_LINE], ids=["mode-3", "white"])
+def test_invisible_text_on_a_rule_never_reaches_the_text(rule: str, hidden: str) -> None:
+    """A rule character under invisible text is no conflict, so the text on it must hold
+    ink of its own: invisible text has none, it only borrows the rule's."""
+    y = 702 if rule == "underscores" else 700
+    layer = read(f"{VISIBLE} BT /F1 10 Tf 50 {y} Td {RULES[rule]} Tj ET {hidden}")
+    assert "9999" not in layer.text
+    # Over the dots only, the invisible text is dropped and the page keeps its layer;
+    # where it also lies over letters ("Razem", "120,00") that is a conflict (OCR).
+    assert "7/2026" in layer.text or layer.pages[0].reason == "text laid over other text"
+
+
+@pytest.mark.parametrize("rule", sorted(RULES))
+def test_invisible_text_over_rule_characters_alone_is_dropped(rule: str) -> None:
+    y = 702 if rule == "underscores" else 700
+    hidden = "BT /F1 10 Tf 3 Tr 110 700 Td (9999,99) Tj ET"
+    line = "(" + "_" * 40 + ")" if rule == "underscores" else RULES[rule]
+    layer = read(f"{VISIBLE} BT /F1 10 Tf 50 {y} Td {line} Tj ET {hidden}")
+    assert "9999" not in layer.text
+    assert "7/2026" in layer.text
+    assert not layer.ocr_pages
+
+
+@pytest.mark.parametrize("offset", [5.5, 6.5, 7.0, 8.0, 10.0, -2.5, -3.0, -4.0, -5.0])
+def test_invisible_text_just_above_or_below_a_line_never_reaches_the_text(offset: float) -> None:
+    """Invisible text placed just beside a visible line holds only the line's ascenders
+    or descenders in its boxes: dropped, or (overlapping by `OVERLAP_SHARE`) a conflict."""
+    line = "BT /F1 10 Tf 90 700 Td (8888,88 8888,88 8888,88) Tj ET"
+    hidden = f"BT /F1 10 Tf 3 Tr 90 {700 + offset} Td (9999,99) Tj ET"
+    layer = read(f"{VISIBLE} {line} {hidden}")
+    assert "9999" not in layer.text
+    if offset > 0:  # above the line: no overlap with its boxes worth a conflict
+        assert "7/2026" in layer.text and "8888,88" in layer.text
 
 
 # ---------------------------------------------------------------------- overlap
@@ -132,20 +215,32 @@ def test_text_on_the_stem_of_a_large_glyph_is_a_conflict() -> None:
 
 
 @pytest.mark.parametrize(
-    "content",
+    ("content", "typed"),
     [
-        "BT /F1 10 Tf 50 700 Td (Imie i nazwisko: ______________________) Tj ET "
-        "BT /F1 10 Tf 140 701 Td (Jan Grzegorczyk) Tj ET",
-        "BT /F1 10 Tf 50 700 Td (Cena 120,00) Tj ET BT /F1 10 Tf 50 703 Td (-----------) Tj ET",
-        "BT /F1 10 Tf 50 700 Td (Razem ........................ 120,00) Tj ET "
-        "BT /F1 10 Tf 80 701 Td (do zaplaty) Tj ET",
+        (
+            "BT /F1 10 Tf 50 700 Td (Imie i nazwisko: ______________________) Tj ET "
+            "BT /F1 10 Tf 140 701 Td (Jan Grzegorczyk) Tj ET",
+            "Jan Grzegorczyk",
+        ),
+        (
+            "BT /F1 10 Tf 50 700 Td (Cena 120,00) Tj ET BT /F1 10 Tf 50 703 Td (-----------) Tj ET",
+            "Cena 120,00",
+        ),
+        (
+            "BT /F1 10 Tf 50 700 Td (Razem ........................ 120,00) Tj ET "
+            "BT /F1 10 Tf 80 701 Td (do zaplaty) Tj ET",
+            "do zaplaty",
+        ),
     ],
     ids=["typed-over-underscores", "struck-through-with-hyphens", "over-a-dot-leader"],
 )
-def test_lines_drawn_with_characters_are_no_conflict(content: str) -> None:
+def test_text_typed_on_a_rule_stays_and_is_no_conflict(content: str, typed: str) -> None:
+    """Typed text has strokes of its own outside the rule (the rule characters wholly
+    under it may go)."""
     outcome, layer = pdf_layer.read_pdf(build([VISIBLE + " " + content]))
     assert outcome == "text" and isinstance(layer, pdf_layer.PdfLayer)
-    assert layer.pages[0].reason is None
+    assert not layer.ocr_pages
+    assert typed in layer.text
     assert "7/2026" in layer.text
 
 
@@ -191,10 +286,36 @@ def test_text_layer_and_ocr_parts_are_marked_page_by_page() -> None:
     ]
 
 
-def test_one_kind_of_text_is_not_marked() -> None:
+def test_ocr_text_alone_is_not_marked() -> None:
     assert text_stage.pdf_source_text(_layer("", ""), _ocr((1, "A"), (2, "B"))) == "A\n\nB"
-    assert text_stage.pdf_source_text(_layer("A", "B"), None) == "A\n\nB"
     assert text_stage.pdf_source_text(_layer("", ""), None) is None
+
+
+def test_the_text_layer_stays_marked_when_ocr_gave_nothing() -> None:
+    """A flagged scan page whose OCR read nothing leaves only layer text: it is still
+    marked, so grounding reads it exactly (the document is an `image` one)."""
+    text = text_stage.pdf_source_text(_layer("A", "B"), None)
+    assert text == "[page 1: text layer]\nA\n\n[page 2: text layer]\nB"
+
+
+def test_ocr_text_without_page_numbers_is_marked_with_the_first_page_read() -> None:
+    read = ocr.OcrResult(text="Razem 4010 00", pages=1, pages_total=1)
+    text = text_stage.pdf_source_text(_layer("Strona 1", "", ""), read, first_read=2)
+    assert text == "[page 1: text layer]\nStrona 1\n\n[page 2: OCR]\nRazem 4010 00"
+
+
+def test_more_ocr_text_comes_after_its_own_marker() -> None:
+    """The evaluation adds a model's transcript to the source text: after a marked text
+    it must not fall into the last (text-layer) part."""
+    marked = "[page 1: OCR]\nskan\n\n[page 2: text layer]\nStrona 2"
+    combined = source_parts.with_ocr_part(marked, "[page 9: text layer]\nDo zaplaty 4010 00")
+    assert combined == marked + "\n\n[page 1: OCR]\nDo zaplaty 4010 00"
+    assert source_parts.text_layer_spans(combined or "") == [
+        (marked.index("[page 2") + len("[page 2: text layer]"), len(marked) + 2)
+    ]
+    assert source_parts.with_ocr_part("plain", "more") == "plain\n\nmore"
+    assert source_parts.with_ocr_part(None, "more") == "more"
+    assert source_parts.with_ocr_part("plain", None) == "plain"
 
 
 def test_a_page_cannot_mark_its_own_text() -> None:

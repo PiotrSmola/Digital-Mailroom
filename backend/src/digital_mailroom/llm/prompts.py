@@ -74,7 +74,9 @@ SCHEMA_IN_PROMPT: Final = "The answer must follow this JSON Schema:\n{schema}"
 TEXT_INTRO: Final = "The document's text:"
 OCR_INTRO: Final = (
     "The text below was read from the page images by OCR and may contain errors; where "
-    "it disagrees with the images, the images are right."
+    "it disagrees with the images, the images are right. In a partly scanned PDF, the "
+    "lines [page N: OCR] and [page N: text layer] say how each part was read: by OCR, or "
+    "from the PDF's own text."
 )
 IMAGES_INTRO: Final = "The document's pages are attached as images ({count})."
 PDF_IMAGES_INTRO: Final = (

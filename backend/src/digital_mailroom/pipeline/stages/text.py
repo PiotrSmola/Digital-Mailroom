@@ -14,8 +14,9 @@ for consistency, and a file that does not match its stored type is `corrupt_file
   visible layer text. Otherwise it is `image`: OCR (`extraction.ocr`) reads the flagged
   pages, or with too little text and none flagged the first pages (at most
   `OCR_MAX_PDF_PAGES` either way), and the source text is, page by page, the page's
-  visible layer text followed by its OCR text (`pdf_source_text`). When it holds both,
-  every part comes after a marker line (`[page 2: OCR]`, `extraction.source_parts`);
+  visible layer text followed by its OCR text (`pdf_source_text`). When it holds any
+  layer text, every part comes after a marker line (`[page 1: text layer]`,
+  `[page 2: OCR]`, `extraction.source_parts`), also when OCR gave nothing;
 - `image/jpeg`, `image/png` (with their signatures) -> `image`, the source text read by
   OCR (Tesseract, `OCR_LANGUAGE`, `pol` by default).
 
@@ -425,8 +426,11 @@ class TextStage:
         )
         if isinstance(read, Retry | Fail):
             return read
+        first_read = pages[0] + 1 if pages else 1
         return _text_ready(
-            ContentKind.IMAGE, pdf_source_text(layer, read), page_count=layer.page_count
+            ContentKind.IMAGE,
+            pdf_source_text(layer, read, first_read=first_read),
+            page_count=layer.page_count,
         )
 
     async def _read_by_ocr(
@@ -526,15 +530,19 @@ def _part_text(text: str) -> str:
     return source_parts.without_markers(clean_text(text)).strip()
 
 
-def pdf_source_text(layer: PdfLayer, read: ocr.OcrResult | None) -> str | None:
+def pdf_source_text(
+    layer: PdfLayer, read: ocr.OcrResult | None, *, first_read: int = 1
+) -> str | None:
     """The source text of a PDF read partly by OCR: page by page, the page's visible
-    text-layer text, then its OCR text (`read`, None when OCR gave nothing). When it
-    holds both text-layer and OCR text, every part comes after its marker line
+    text-layer text, then its OCR text (`read`, None when OCR gave nothing; OCR text
+    without page numbers belongs to `first_read`, the first page OCR read, from 1). When
+    it holds text-layer text, every part comes after its marker line
     (`extraction.source_parts`), so grounding reads the text layer exactly and only the
-    OCR text with OCR tolerance; otherwise the parts are joined as they are."""
+    OCR text with OCR tolerance, also when OCR gave nothing; OCR text alone is joined as
+    it is."""
     texts = dict(read.page_texts) if read is not None else {}
     if read is not None and read.text.strip() and not texts:
-        texts = {1: read.text}
+        texts = {first_read: read.text}
     parts: list[tuple[int, source_parts.PartKind, str]] = []
     for number in range(1, max([len(layer.pages), *texts]) + 1):
         if number <= len(layer.pages):
@@ -543,7 +551,7 @@ def pdf_source_text(layer: PdfLayer, read: ocr.OcrResult | None) -> str | None:
             )
         parts.append((number, source_parts.OCR, _part_text(texts.get(number, ""))))
     parts = [part for part in parts if part[2]]
-    if len({kind for _, kind, _ in parts}) > 1:
+    if any(kind == source_parts.TEXT_LAYER for _, kind, _ in parts):
         return source_parts.join_parts(parts)
     return "\n\n".join(text for _, _, text in parts) or None
 
