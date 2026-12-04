@@ -38,9 +38,9 @@ The registry therefore binds values to their role:
   sections (`label_bound`; the place of issue likewise);
 - party: the seller's and the buyer's name, NIP and address lie in their own section of
   the text (`party`), when the text has one, and never in the other party's; with no
-  section of its own, a party's values lie in the block that ends at its NIP line (its
-  column when both NIPs share the line); and the two parties never share a name or a
-  street address (one of the two readings is wrong);
+  section of its own, a party's values lie in its block around its NIP line (its column
+  when both NIPs share the line); and the two parties never share a name (one of the two
+  readings is wrong);
 - number: the invoice number is not right after another document's label ("Nr
   zamówienia", "WZ", "KSeF", "Klient nr", "Proforma nr", "Faktura zaliczkowa nr",
   "Dotyczy faktury nr") and follows its own label (the title "Faktura VAT nr", "Nr
@@ -168,8 +168,9 @@ _DUE_DATE_LABELS: Final = (
     "przelewem do",
 )
 # "Data płatności" names the due date on an invoice to be paid later and the payment
-# date on one paid at once: it labels both fields, and `paid` (`_Grounder._paid`, which
-# counts it as a payment-date label only) tells the two readings apart.
+# date on one already paid: it is in both fields' labels, and the reading of `paid`
+# picks one (`_Grounder._role_labels`); `_Grounder._paid` counts it as a payment-date
+# label only.
 _PAYMENT_DAY_LABEL: Final = "data płatności"
 # A payment date's labels; with a cash, card or mobile payment, a date after them says
 # the invoice was paid.
@@ -190,8 +191,8 @@ _ACCOUNT_LABELS: Final = (
 # The invoice's own number labels: its title ("Faktura VAT nr", "Faktura VAT\nnr",
 # "Faktura VAT oryginał\n...", "Invoice No."), "Nr faktury", "Nr dokumentu". A bare
 # "nr" is no label of its own ("Klient nr", "Proforma nr"): it counts only right after
-# the title (`_OWN_NUMBER_GAP`), and in OCR text at the start of a line
-# (`_LINE_START_NUMBER`).
+# the title (`_OWN_NUMBER_GAP`), and in OCR text at the start of a line just after the
+# title (`_LINE_START_NUMBER`).
 _NUMBER_LABELS: Final = (
     "faktura",
     "faktura vat",
@@ -202,31 +203,51 @@ _NUMBER_LABELS: Final = (
     "nr dokumentu",
     "numer dokumentu",
 )
-# Between an own label and its number: punctuation, "VAT", a copy's name ("oryginał",
-# "kopia", "duplikat") and "nr" / "numer" / "no.", each optional, in this order.
-_OWN_NUMBER_GAP: Final = re.compile(
-    r"[\W_]*(?:vat(?!\w)[\W_]*)?(?:(?:orygina[lł]|kopia|duplikat)(?!\w)[\W_]*)*"
-    r"(?:(?:nr|numer|no|number)(?!\w)[\W_]*)?"
+# Words of an invoice's title between "Faktura" and its number: the kind ("VAT",
+# "końcowa", "marża", "RR", "UE", "uproszczona", "wewnętrzna", "MP") and a copy's name
+# ("oryginał", "kopia", "duplikat").
+_TITLE_WORDS: Final = (
+    r"vat|ko[nń]cow[ay]|mar[zż][aey]?|rr|ue|uproszczon[ay]|wewn[eę]trzn[ay]|mp"
+    r"|orygina[lł]|kopia|duplikat"
 )
+# Kinds that name another invoice when they stand elsewhere ("Rozliczenie: faktura
+# zaliczkowa nr ..."), and the invoice itself in its title ("Faktura zaliczkowa nr",
+# "Faktura korygująca nr" at the start of a line above the parties).
+_OWN_OR_FOREIGN_KINDS: Final = r"zaliczkow\w*|koryguj\w*"
+_NUMBER_WORD: Final = r"(?:(?:nr|numer|no|number)(?!\w)[\W_]*)?"
+# Between an own label and its number: punctuation and title words, then "nr" /
+# "numer" / "no."; in the title (`_TITLE_NUMBER_GAP`) the two kinds above too.
+_OWN_NUMBER_GAP: Final = re.compile(rf"[\W_]*(?:(?:{_TITLE_WORDS})(?!\w)[\W_]*)*{_NUMBER_WORD}")
+_TITLE_NUMBER_GAP: Final = re.compile(
+    rf"[\W_]*(?:(?:{_TITLE_WORDS}|{_OWN_OR_FOREIGN_KINDS})(?!\w)[\W_]*)*{_NUMBER_WORD}"
+)
+# A title "Faktura" starts its line: no word character before it on the line.
+_WORD_CHARACTER: Final = re.compile(r"\w")
 # OCR: Tesseract reads a two-column header line by line across both columns, so the
-# title's "nr X" line may come several lines after it ("Faktura VAT Data wystawienia:
+# title's "nr X" line may come a few lines after it ("Faktura VAT Data wystawienia:
 # ...\nnr X Data sprzedaży ..."). In OCR text a bare "nr" that starts its line (after at
-# most one stray character) is an own label too; "Klient nr", "Proforma nr",
-# "Dotyczy faktury nr" never start with it.
+# most one stray character) is an own label when it is the first such line within
+# `OCR_TITLE_LINES` lines after an open title (`_OCR_TITLE`, often misread: "aktu ra
+# vat"; open: its line holds no "nr <number>" of its own).
 _LINE_START_NUMBER: Final = re.compile(r"^(?:[^\w\n]*\w?[^\w\n]+)?(?:nr|numer)(?!\w)", re.MULTILINE)
-# Numbers of other documents: a value right after one of these (and the gap below) is
-# not the invoice's: an order, a delivery note, a contract, an account, the KSeF number,
-# a client's number, a pro forma, an advance or corrected invoice being settled, a
-# reference.
+_OCR_TITLE: Final = re.compile(r"(?<![^\W\d_])(?:f\s?)?aktu|(?<!\w)(?:fv|invoice)(?!\w)")
+_TITLE_WITH_NUMBER: Final = re.compile(r"(?<!\w)(?:nr|numer|no)(?!\w)[^\w\n]*[\w/-]*\d")
+OCR_TITLE_LINES: Final = 5
+# Numbers of other documents: a value right after one of these (and the gap below), or
+# a value that starts with one ("ZAM/2026/77"), is not the invoice's: an order, a
+# delivery note, a contract, an account, the KSeF number, a client's number, an offer,
+# a pro forma, an advance or corrected invoice being settled, a reference.
 _FOREIGN_NUMBER_LABEL: Final = re.compile(
-    r"(?<!\w)(?:zam[oó]wieni[ae]|zam\.|wz|umow[ay]|zleceni[ae]|kont[ao]|rachunku|ksef"
-    r"|klient[a]?|pro[\s-]?forma|zaliczkow\w*|korygowan\w*|dotyczy|ref\.?|referencj\w*)"
+    r"(?<!\w)(?:zam[oó]wieni[ae]|zam\.?|wz|umow[ay]|zleceni[ae]|kont[ao]|rachunku|ksef"
+    r"|klient[a]?|ofert\w*|pro[\s-]?forma|zaliczkow\w*|korygowan\w*|koryguj\w*|dotyczy"
+    r"|ref\.?|referencj\w*)"
     r"(?!\w)"
 )
 # Between a foreign label and its number: punctuation, the words naming the document
-# ("faktury", "dokumentu", "VAT") and "nr" / "numer" / "no.".
+# ("faktury", "dokumentu", the title words) and "nr" / "numer" / "no.".
 _FOREIGN_NUMBER_GAP: Final = re.compile(
-    r"[\W_]*(?:(?:faktur\w*|dokument\w*|fv|vat)(?!\w)[\W_]*)*(?:(?:nr|numer|no)(?!\w)[\W_]*)?"
+    rf"[\W_]*(?:(?:faktur\w*|dokument\w*|fv|{_TITLE_WORDS}|{_OWN_OR_FOREIGN_KINDS})(?!\w)"
+    r"[\W_]*)*(?:(?:nr|numer|no)(?!\w)[\W_]*)?"
 )
 _LINE = functools.partial(FieldSpec, anchor="name", row_bound=True)
 _DATE = functools.partial(FieldSpec, FieldKind.DATE, label_bound=True)
@@ -497,7 +518,8 @@ _PARTY_HEADERS: Final[Mapping[Party, tuple[str, ...]]] = MappingProxyType(
 )
 _OTHER_HEADERS: Final = ("odbiorca", "płatnik")
 # Party fields the seller and the buyer cannot share (`_Grounder._drop_shared_party_values`).
-_DISTINCT_PARTY_KEYS: Final = ("name", "address_line1")
+_DISTINCT_PARTY_KEYS: Final = ("name",)
+_ADDRESS_KEYS: Final = ("address_line1", "address_line2")
 _NIP_WORD: Final = re.compile(r"(?<!\w)nip(?!\w)")
 # A NIP with its number on the same line ("NIP: 377-935-80-54", "NIP PL 377...").
 _NIP_NUMBER_LINE: Final = re.compile(r"(?<!\w)nip(?!\w)[^\n\d]{0,8}\d")
@@ -700,7 +722,8 @@ class _Grounder:
         self._labels: dict[tuple[str, ...], tuple[Span, ...]] = {}
         self._roles: dict[FieldKind, dict[str, list[Span]]] = {}
         self._party_regions: dict[Party, list[_Region]] | None = None
-        self._party_blocks: dict[Party, list[_Region]] = {}
+        self._party_blocks: dict[Party, list[_Region]] | None = None
+        self._parties_from: int | None = None
         self._account_list: list[tuple[int, int, bool]] | None = None
         self._anchor_cache: dict[str, list[tuple[int, str]]] = {}
         self._anchor_paths: set[str] = set()
@@ -746,19 +769,28 @@ class _Grounder:
         return {path: self._result(field) for path, field in self.fields.items()}
 
     def _drop_shared_party_values(self) -> None:
-        """The seller and the buyer read with the same name or street address: one of
-        the two readings is wrong (an OCR reading order may put both names in one
-        party's block), so neither is grounded."""
-        for key in _DISTINCT_PARTY_KEYS:
+        """The seller and the buyer read with the same name: one of the two readings is
+        wrong (an OCR reading order may put both names in one party's block), so
+        neither is grounded. They stay uncertain, not contradicted: the source text does
+        not disagree with either. A shared street address is legitimate (two firms in
+        one business centre), unless the NIP is shared too: one party read twice, whose
+        blocks the NIP cannot tell apart."""
+
+        def same(key: str) -> bool:
             seller = self.fields.get(f"seller.{key}")
             buyer = self.fields.get(f"buyer.{key}")
             if seller is None or buyer is None:
-                continue
+                return False
             words = normalizers.ocr_words(str(seller.value))
-            if words and words == normalizers.ocr_words(str(buyer.value)):
-                for field in (seller, buyer):
-                    field.contradicted = field.contradicted or bool(field.spans)
-                    field.spans = ()
+            return bool(words) and words == normalizers.ocr_words(str(buyer.value))
+
+        keys: tuple[str, ...] = _DISTINCT_PARTY_KEYS
+        if same("nip"):
+            keys = (*keys, *_ADDRESS_KEYS)
+        for key in keys:
+            if same(key):
+                for party in ("seller", "buyer"):
+                    self.fields[f"{party}.{key}"].spans = ()
 
     def missing_payment(self) -> Iterator[str]:
         """Absent payment fields with labeled evidence in the source."""
@@ -1003,34 +1035,92 @@ class _Grounder:
         """Tie an invoice number to its own label (`_NUMBER_LABELS`, the title among
         them) or prefix, excluding other documents' numbers (`_FOREIGN_NUMBER_LABEL`).
         With an own label printed anywhere, the number must follow one; without any, a
-        long number may stand anywhere but after a foreign label. In OCR text a line
-        starting with "nr" is an own label too (`_LINE_START_NUMBER`)."""
+        long number may stand anywhere but after a foreign label. A label followed by a
+        foreign word ("Numer rachunku") is none of its own, and a value that starts
+        with one ("ZAM/2026/77") is another document's. The title ("Faktura" at the
+        start of a line above the parties) may name its kind ("zaliczkowa",
+        "korygująca"), which elsewhere names another invoice. In OCR text a line
+        starting with "nr" just after the title is an own label too
+        (`_LINE_START_NUMBER`)."""
         source = self._source
         text = source.text
+        limit = self._parties_start()
+        own: set[int] = set()
+        kind_titles: list[Span] = []  # titles naming their kind: (label end, gap end)
+        for start, end in self._label_spans(field.spec.labels):
+            gap = _OWN_NUMBER_GAP.match(text, end, end + LABEL_WINDOW)
+            if gap is not None:
+                own.add(gap.end())
+            line_start = text.rfind("\n", 0, start) + 1
+            if (
+                start < limit
+                and text.startswith("faktura", start)
+                and not _WORD_CHARACTER.search(text, line_start, start)
+                and (titled := _TITLE_NUMBER_GAP.match(text, end, end + LABEL_WINDOW))
+                and (gap is None or titled.end() > gap.end())
+            ):
+                kind_titles.append((end, titled.end()))
+        if source.ocr:
+            for end in self._ocr_number_lines():
+                gap = _OWN_NUMBER_GAP.match(text, end, end + LABEL_WINDOW)
+                if gap is not None:
+                    own.add(gap.end())
+        own = {end for end in own if _FOREIGN_NUMBER_LABEL.match(text, end) is None}
+        # "Faktura zaliczkowa nr X" is the invoice's own title only when no other own
+        # label is printed; next to one it names the invoice being settled or corrected.
+        title_gaps: list[Span] = []
+        if not own:
+            title_gaps = kind_titles
+            own = {high for _, high in kind_titles}
         foreign = {
             gap.end()
             for label in _FOREIGN_NUMBER_LABEL.finditer(text)
-            if (gap := _FOREIGN_NUMBER_GAP.match(text, label.end(), label.end() + LABEL_WINDOW))
-        }
-        ends = [end for _, end in self._label_spans(field.spec.labels)]
-        if source.ocr:
-            ends += [
-                match.end()
-                for match in _LINE_START_NUMBER.finditer(text)
-                if not source.in_text_layer(match.start())
-            ]
-        own = {
-            gap.end()
-            for end in ends
-            if (gap := _OWN_NUMBER_GAP.match(text, end, end + LABEL_WINDOW)) is not None
+            if not _inside(label.span(), title_gaps)
+            and (gap := _FOREIGN_NUMBER_GAP.match(text, label.end(), label.end() + LABEL_WINDOW))
         }
         unlabelled = not own and not field.short
         return tuple(
             span
             for span in spans
             if span[0] not in foreign
+            and _FOREIGN_NUMBER_LABEL.match(text, span[0]) is None
             and (span[0] in own or unlabelled or _NUMBER_PREFIX.match(text, span[0]) is not None)
         )
+
+    def _parties_start(self) -> int:
+        """Where the parties begin: the first party header or NIP (the end of the text
+        without either). A title stands above them."""
+        if self._parties_from is None:
+            source = self._source
+            words = (*_PARTY_HEADERS["seller"], *_PARTY_HEADERS["buyer"], "nip")
+            pattern = normalizers.words_pattern(words, folded=source.ocr)
+            found = source.find(pattern) if pattern is not None else ()
+            self._parties_from = found[0][0] if found else len(source.text)
+        return self._parties_from
+
+    def _ocr_number_lines(self) -> list[int]:
+        """OCR text: the ends of the bare "nr" that start a line (outside the text-layer
+        parts) as the first such line within `OCR_TITLE_LINES` lines after an open
+        title line (`_OCR_TITLE`: one with no "nr <number>" of its own)."""
+        source = self._source
+        text = source.text
+        lines = text.split("\n")
+        starts = list(itertools.accumulate((len(line) + 1 for line in lines[:-1]), initial=0))
+        ends: list[int] = []
+        for match in _LINE_START_NUMBER.finditer(text):
+            if source.in_text_layer(match.start()):
+                continue
+            number = bisect.bisect_right(starts, match.start()) - 1
+            for above in range(number - 1, max(-1, number - OCR_TITLE_LINES - 1), -1):
+                line = lines[above]
+                if _LINE_START_NUMBER.match(line):
+                    break  # another "nr" line came first
+                title = _OCR_TITLE.search(line)
+                if title is not None:
+                    if not _TITLE_WITH_NUMBER.search(line, title.end()):
+                        ends.append(match.end())
+                    break
+        return ends
 
     def _other_date_labels(self) -> list[Span]:
         """Spans of the generic date labels that are none of the registry's ("Data
@@ -1195,6 +1285,19 @@ class _Grounder:
                 pairs.update(zip(cells, values, strict=True))
         return pairs
 
+    def _role_labels(self, path: str, spec: FieldSpec) -> tuple[str, ...]:
+        """A field's labels for its role windows. "Data płatności" (`_PAYMENT_DAY_LABEL`)
+        is the payment date's label on an invoice read as paid and the due date's on
+        one read as unpaid, never both: the reading of `paid` (confirmed or not on its
+        own evidence) says which date it is."""
+        if _PAYMENT_DAY_LABEL not in spec.labels:
+            return spec.labels
+        paid = self.fields.get("payment.paid")
+        read_as_paid = paid is not None and paid.value is True
+        if (path == "payment.payment_date") == read_as_paid:
+            return spec.labels
+        return tuple(label for label in spec.labels if label != _PAYMENT_DAY_LABEL)
+
     def _role_windows(self, kind: FieldKind) -> dict[str, list[Span]]:
         """Per generic path of a `label_bound` field of `kind`: the windows after its
         printed labels, each ending at the next date label (dates) or the next such
@@ -1202,7 +1305,7 @@ class _Grounder:
         windows = self._roles.get(kind)
         if windows is None:
             labels = {
-                path: self._label_spans(spec.labels)
+                path: self._label_spans(self._role_labels(path, spec))
                 for path, spec in self.registry.items()
                 if spec.label_bound and spec.kind is kind
             }
@@ -1290,8 +1393,17 @@ class _Grounder:
             nip = _NIP_WORD.search(text, max(end, offset(line_of(start) + 1)), high)
             if nip is not None:
                 nip_line = line_of(nip.start())
+                limit = high
                 high = min(high, offset(nip_line + 1))
-                tail = min(tail, offset(nip_line + 1 + PARTY_TAIL_LINES))
+                if not _POLISH_POSTAL_CODE.search(text, end, offset(nip_line)):
+                    # The NIP right after the name: the address follows it.
+                    for line in range(nip_line + 1, nip_line + 1 + PARTY_TAIL_LINES):
+                        if _POLISH_POSTAL_CODE.search(
+                            text, offset(line), min(offset(line + 1), limit)
+                        ):
+                            high = min(limit, offset(line + 1))
+                            break
+                tail = min(tail, max(high, offset(nip_line + 1 + PARTY_TAIL_LINES)))
             empty = _CONTENT.search(text, end, high) is None
             line = line_of(start)
             stop = min(line + 1 + PARTY_COLUMN_LINES, len(lines))
@@ -1373,16 +1485,22 @@ class _Grounder:
 
     def _nip_blocks(self, party: Party) -> list[_Region]:
         """A party's blocks, told apart by its NIP (the value extracted for it, which
-        the rules tie to the right party) where no section header does: each from the
-        line after the previous line with another NIP number on it (at most
-        `PARTY_SECTION_LENGTH` before) to the end of a line with the party's NIP. A
-        party's name and address come before its NIP, so the other party's block, which
-        ends at the other NIP, is not its own. A line with both NIPs ends two columns
-        side by side: the party whose NIP comes first owns the left one. [] when the
-        NIP is not printed."""
-        blocks = self._party_blocks.get(party)
-        if blocks is not None:
-            return blocks
+        the rules tie to the right party) where no section header does. [] when the
+        NIP is not printed. See `_all_nip_blocks`."""
+        if self._party_blocks is None:
+            self._party_blocks = self._all_nip_blocks()
+        return self._party_blocks[party]
+
+    def _all_nip_blocks(self) -> dict[Party, list[_Region]]:
+        """Both parties' blocks, line by line through the lines with either party's NIP.
+        A block starts after the previous block and the previous line with any NIP
+        number on it (at most `PARTY_SECTION_LENGTH` before its NIP line). With the
+        address before the NIP (a postal code in the block), the block ends at the NIP
+        line; with the NIP right after the name, it goes on to the address's postal code
+        (at most `PARTY_TAIL_LINES` lines on, before the next NIP line), and the next
+        party's block starts after it. So the other party's name and address, on the far
+        side of its own NIP, are never in a party's block. A line with both NIPs ends two
+        columns side by side: the party whose NIP comes first owns the left one."""
         source = self._source
         text = source.text
 
@@ -1391,27 +1509,47 @@ class _Grounder:
             pattern = normalizers.nip_pattern(str(field.value)) if field is not None else None
             return source.find(pattern) if pattern is not None else ()
 
+        def line_start(position: int) -> int:
+            return text.rfind("\n", 0, position) + 1
+
         def line_end(position: int) -> int:
             end = text.find("\n", position)
             return len(text) if end < 0 else end
 
-        others = occurrences(_other_party(party))
-        boundaries = sorted(
-            {line_end(match.start()) for match in _NIP_NUMBER_LINE.finditer(text)}
-            | {line_end(start) for start, _ in others}
+        lines: dict[int, dict[Party, int]] = {}  # NIP line start -> party -> first NIP
+        parties: tuple[Party, ...] = ("seller", "buyer")
+        for party in parties:
+            for start, _ in occurrences(party):
+                lines.setdefault(line_start(start), {}).setdefault(party, start)
+        nip_lines = sorted(
+            {line_start(match.start()) for match in _NIP_NUMBER_LINE.finditer(text)} | set(lines)
         )
-        blocks = []
-        for start, end in occurrences(party):
-            line_start = text.rfind("\n", 0, start) + 1
-            high = line_end(end)
-            index = bisect.bisect_left(boundaries, line_start) - 1
-            low = max(boundaries[index] + 1 if index >= 0 else 0, line_start - PARTY_SECTION_LENGTH)
-            beside = [other for other, _ in others if line_start <= other < high]
-            column: Literal["left", "right"] | None = None
-            if beside:
-                column = "left" if start < beside[0] else "right"
-            blocks.append(_Region(low, high, column))
-        self._party_blocks[party] = blocks
+        blocks: dict[Party, list[_Region]] = {"seller": [], "buyer": []}
+        boundary = 0
+        for first in sorted(lines):
+            nips = lines[first]
+            index = bisect.bisect_left(nip_lines, first) - 1
+            previous = line_end(nip_lines[index]) + 1 if index >= 0 else 0
+            low = max(boundary, previous, first - PARTY_SECTION_LENGTH)
+            high = line_end(first)
+            if not _POLISH_POSTAL_CODE.search(text, low, first):
+                following = bisect.bisect_right(nip_lines, first)
+                stop = nip_lines[following] if following < len(nip_lines) else len(text)
+                tail = high
+                for _ in range(PARTY_TAIL_LINES):
+                    if tail >= stop or tail >= len(text):
+                        break
+                    tail = line_end(tail + 1)
+                    if _POLISH_POSTAL_CODE.search(text, high, min(tail, stop)):
+                        high = min(tail, stop)
+                        break
+            for party, start in nips.items():
+                column: Literal["left", "right"] | None = None
+                other = nips.get(_other_party(party))
+                if other is not None:
+                    column = "left" if start < other else "right"
+                blocks[party].append(_Region(low, high, column))
+            boundary = high + 1
         return blocks
 
     def _accounts(self) -> list[tuple[int, int, bool]]:

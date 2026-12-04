@@ -715,3 +715,213 @@ def test_the_text_layer_of_a_mixed_pdf_is_read_exactly() -> None:
 def test_ocr_tolerance_applies_only_where_ocr_read_the_text(text: str, grounded: bool) -> None:
     result = ground_fields({"total_gross": "4010.00"}, text, ocr=True)
     assert result["total_gross"].grounded is grounded
+
+
+def in_each_part(line: str) -> tuple[str, str]:
+    """`line` in a text-layer part, and the same line in an OCR part."""
+    return mixed(line, "Strona 2"), mixed("Strona 1", line)
+
+
+def grounded_in_each_part(extracted: dict[str, Any], line: str, path: str) -> tuple[bool, bool]:
+    layer, scanned = in_each_part(line)
+    return (
+        ground_fields(extracted, layer, ocr=True)[path].grounded,
+        ground_fields(extracted, scanned, ocr=True)[path].grounded,
+    )
+
+
+def test_a_short_amount_with_a_space_for_its_separator_counts_only_where_ocr_read_it() -> None:
+    assert grounded_in_each_part({"total_net": "20.26"}, "Razem netto 20 26", "total_net") == (
+        False,
+        True,
+    )
+
+
+def test_payment_of_the_gross_without_its_separator_counts_only_where_ocr_read_it() -> None:
+    extracted = {"total_gross": "4010.00", "payment": {"paid": True}}
+    line = "Zapłacono: 401000 PLN"
+    assert grounded_in_each_part(extracted, line, "payment.paid") == (False, True)
+
+
+def test_an_amount_due_other_than_the_gross_in_the_text_layer_is_against_paid() -> None:
+    extracted = {"total_gross": "4010.00", "payment": {"paid": True}}
+    # "401000" is the gross only with OCR tolerance; in the text layer it is another
+    # amount still due.
+    text = mixed("Do zapłaty: 401000 PLN", "Zapłacono: 4 010,00 PLN")
+    result = ground_fields(extracted, text, ocr=True)["payment.paid"]
+    assert not result.grounded and result.contradicted
+    text = mixed("Strona 1", "Do zapłaty: 401000 PLN\nZapłacono: 4 010,00 PLN")
+    assert ground_fields(extracted, text, ocr=True)["payment.paid"].grounded
+
+
+def test_a_currency_sign_counts_only_in_the_text_layer() -> None:
+    # Tesseract makes "€" and "$" out of table noise; a text layer means them.
+    line = "Razem 4 010,00 PLN | 100 €"
+    assert grounded_in_each_part({"currency": "PLN"}, line, "currency") == (False, True)
+
+
+# ============================================== final stage-3 review (2026-12-04, QA)
+
+# ------------------------------------------------------------- invoice titles
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Faktura VAT końcowa nr 013/09/26\n",
+        "Faktura VAT końcowa\nnr 013/09/26\n",
+        "Faktura korygująca nr 013/09/26\n",
+        "Faktura VAT marża nr 013/09/26\n",
+        "Faktura VAT RR nr 013/09/26\n",
+        "Faktura VAT UE nr 013/09/26\n",
+        "Faktura uproszczona nr 013/09/26\n",
+        "Faktura wewnętrzna nr 013/09/26\n",
+        "Faktura VAT MP nr 013/09/26\n",
+        "FAKTURA VAT (ORYGINAŁ) Nr 013/09/26\n",
+        "Faktura VAT oryginał/kopia\nNr 013/09/26\n",
+        "Faktura zaliczkowa nr 013/09/26\n",
+    ],
+)
+@pytest.mark.parametrize("ocr", [False, True], ids=["text", "ocr"])
+def test_the_number_under_a_title_of_any_kind_is_confirmed(title: str, ocr: bool) -> None:
+    assert "number" not in review(data(), edited((TITLE, title)), ocr=ocr)
+
+
+def test_an_advance_invoice_named_next_to_the_title_is_another_invoice() -> None:
+    text = edited((TITLE, "Faktura VAT nr 013/09/26\nFaktura zaliczkowa nr 007/09/26\n"))
+    assert review(data(), text) == {}
+    assert "number" in review(data(number="007/09/26"), text)
+
+
+def test_a_reference_to_an_advance_invoice_is_another_documents_number() -> None:
+    # No title printed at all: only the foreign label keeps the number off.
+    text = edited((TITLE, "Rozliczenie zaliczkowej nr 007/09/26\n"))
+    assert "number" in review(data(number="007/09/26"), text)
+
+
+# ----------------------------------------------------- OCR: "nr" starting a line
+
+
+def ocr_header() -> str:
+    """The base text as Tesseract reads a two-column header across both columns: the
+    title's "nr" line comes after a line of the other column."""
+    return edited(
+        (TITLE, "Faktura VAT Data wystawienia: 27.09.2026\n"),
+        (DATES, "nr 013/09/26 Data sprzedaży: 27.09.2026\n"),
+    )
+
+
+def test_ocr_a_line_starting_with_nr_just_after_the_title_is_its_number() -> None:
+    text = ocr_header()
+    assert "number" not in review(data(), text, ocr=True)
+    assert "number" in review(data(number="Żywiec"), text, ocr=True)
+
+
+def test_a_line_starting_with_nr_is_no_label_in_a_text_layer() -> None:
+    page = ocr_header()
+    layer = f"[page 1: text layer]\n{page}"
+    assert "number" in review(data(), layer, ocr=True)
+    assert "number" not in review(data(), f"[page 1: OCR]\n{page}", ocr=True)
+
+
+@pytest.mark.parametrize(
+    ("lines", "wrong"),
+    [
+        ("Zamówienie: Termin dostawy:\nNr ZAM/2026/77 05.10.2026\n", "ZAM/2026/77"),
+        ("Klient Termin płatności\nnr 2026/77 07.10.2026\n", "2026/77"),
+        ("Nabywca Oferta\n- nr OF/2026/77\n", "OF/2026/77"),
+    ],
+    ids=["order", "client", "offer"],
+)
+def test_ocr_another_documents_number_on_a_line_of_its_own_goes_to_review(
+    lines: str, wrong: str
+) -> None:
+    text = edited((TITLE, "Faktura VAT nr 013/09/26\n" + lines))
+    assert "number" in review(data(number=wrong), text, ocr=True)
+    assert "number" not in review(data(), text, ocr=True)
+
+
+def test_ocr_an_account_number_label_is_no_number_label() -> None:
+    # "Numer rachunku" starts a line; it must not make "Rachunek nr X" look unlabelled.
+    text = edited((TITLE, "Rachunek nr 013/09/26\n"))
+    assert "number" not in review(data(), text, ocr=True)
+
+
+# ---------------------------------------------------------------- party blocks
+
+NIP_AFTER_NAME = (
+    "Ubezpieczenia Budzyń S.A.\nNIP: 377-935-80-54\nplac Niepodległości 21\n17-340 Żywiec\n"
+    "Centrum Szkoleń Zawodowych Wektra\nNIP: 583-274-10-92\nul. Wektorowa 12\n90-361 Łódź\n"
+)
+
+
+@pytest.mark.parametrize(
+    "parties",
+    [
+        "Sprzedawca: Nabywca:\n" + NIP_AFTER_NAME,
+        NIP_AFTER_NAME,
+        NIP_AFTER_NAME.replace("Ubezp", "SPRZEDAWCA\nUbezp").replace("Centrum", "NABYWCA\nCentrum"),
+    ],
+    ids=["headers-on-one-line", "no-headers", "own-headers"],
+)
+@pytest.mark.parametrize("ocr", [False, True], ids=["text", "ocr"])
+def test_a_party_with_its_nip_right_after_its_name_keeps_its_address(
+    parties: str, ocr: bool
+) -> None:
+    text = edited((SELLER + BUYER, parties))
+    swapped = {"seller.name", "buyer.name", "seller.address_line1", "buyer.address_line1"}
+    assert not swapped & set(review(data(), text, ocr=ocr))
+    assert swapped <= set(review(swapped_parties(), text, ocr=ocr))
+
+
+TWO_COLUMNS = (
+    "Ubezpieczenia Budzyń S.A. Centrum Szkoleń Zawodowych Wektra\n"
+    "plac Niepodległości 21 ul. Wektorowa 12\n"
+    "17-340 Żywiec 90-361 Łódź\n"
+    "NIP: 377-935-80-54 NIP: 583-274-10-92\n"
+)
+
+
+@pytest.mark.parametrize("ocr", [False, True], ids=["text", "ocr"])
+def test_two_columns_without_headers_belong_to_the_nip_below_them(ocr: bool) -> None:
+    text = edited((SELLER + BUYER, TWO_COLUMNS))
+    assert review(data(), text, ocr=ocr) == {}
+    swapped = {"seller.name", "buyer.name", "seller.address_line1", "buyer.address_line1"}
+    assert swapped <= set(review(swapped_parties(), text, ocr=ocr))
+
+
+# The OCR of a two-column header read in a scrambled order: both names come before the
+# seller's NIP, in the seller's block.
+SCRAMBLED = (
+    "SPRZEDAWCA NABYWCA\nUbezpieczenia Budzyń S.A.\nCentrum Szkoleń Zawodowych Wektra\n"
+    "ul. Wektorowa 12\n90-361 Łódź\nplac Niepodległości 21\n17-340 Żywiec\n"
+    "NIP: 377-935-80-54\nNIP: 583-274-10-92\n"
+)
+
+
+def test_one_name_read_for_both_parties_is_uncertain_for_both() -> None:
+    extracted = data(seller={"name": EXPECTED["buyer"]["name"]})
+    text = edited((SELLER + BUYER, SCRAMBLED))
+    result = ground_fields(
+        Invoice.model_validate(extracted).model_dump(mode="json"), text, ocr=True
+    )
+    # The seller's name lies in the seller's block (the scrambled order put it there):
+    # dropped as shared, it stays uncertain, not contradicted.
+    assert not result["seller.name"].grounded
+    assert not result["seller.name"].contradicted
+    assert not result["buyer.name"].grounded
+    assert {"seller.name", "buyer.name"} <= set(review(extracted, text, ocr=True))
+    # Without the shared name the seller's reading would have been confirmed.
+    alone = ground_fields(
+        {"seller": {"name": EXPECTED["buyer"]["name"], "nip": EXPECTED["seller"]["nip"]}},
+        text,
+        ocr=True,
+    )
+    assert alone["seller.name"].grounded
+
+
+def test_two_firms_at_one_street_address_are_approved() -> None:
+    # A business centre: the same street for both, printed for each.
+    text = edited(("ul. Wektorowa 12", "plac Niepodległości 21"))
+    extracted = data(buyer={"address_line1": "plac Niepodległości 21"})
+    assert review(extracted, text) == {}
