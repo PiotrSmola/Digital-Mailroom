@@ -1,23 +1,33 @@
 """The text layer of a PDF as a reader sees it, and the pages OCR must read (pdfium).
 
-A text layer can hold text nobody sees: drawn invisibly (render mode 3, the OCR layer of
-a searchable scan), in white or fully transparent, in a 0.05 pt font, clipped away,
-covered by an image or a rectangle, in an optional-content layer that is off, outside
-the visible page. Such text must not reach the source text: grounding would then confirm
-values a person never sees on the page. So visibility is decided from pixels, per page
-and per character:
+A text layer can hold text nobody reads: drawn invisibly (render mode 3, the OCR layer
+of a searchable scan), in white or fully transparent, too small or squashed too flat to
+be read, clipped away, covered by an image or a rectangle, in an optional-content layer
+that is off, outside the visible page. Such text must not reach the source text:
+grounding would then confirm values a person never sees on the page. So visibility is
+decided from pixels and from the size of the text, per page and per character:
 
-1. The page is rendered twice at `RENDER_SCALE` (72 dpi): as it is, and from a second
-   copy of the document whose text objects (in forms too) are all set to render mode 3.
-   pdfium renders the effective page box (the CropBox within the MediaBox), honours
-   optional content, clipping, transparency and annotations, so the two renders differ
-   exactly where text paints visible pixels.
+1. The page is rendered twice at `RENDER_SCALE` (72 dpi, one pixel per point): as it
+   is, and from a second copy of the document whose text objects (in forms too) are all
+   set to render mode 3. pdfium renders the effective page box (the CropBox within the
+   MediaBox), honours optional content, clipping, transparency and annotations, so the
+   two renders differ exactly where text paints visible pixels.
 2. A character is visible when its box (`FPDFText_GetCharBox`, mapped to the render)
-   holds pixels that differ by more than `INK_DIFFERENCE`. Invisible characters are
-   dropped; whitespace and the line breaks pdfium adds are kept.
-3. Visible characters of different text that overlap (by `OVERLAP_SHARE` of the smaller
-   box) are a conflict: invisible text laid exactly over visible text would otherwise
-   pass as visible, because the visible text under it changes the same pixels.
+   holds pixels that differ by more than `INK_DIFFERENCE`, and it is legible: its font
+   size scaled by its matrix (text matrix, `Tz`, the CTM and form matrices, and the
+   render's own scale) is at least `MIN_TEXT_HEIGHT` across the baseline and
+   `MIN_TEXT_WIDTH` along it, and the word it belongs to has a letter or digit whose
+   glyph box reaches `MIN_GLYPH_BOX` (a font that draws its glyphs tiny). A 4 pt footer
+   is legible; 1-3 pt text, or 10 pt text squashed to a hairline (`1 0 0 0.03 Tm`),
+   paints pixels but cannot be read. Invisible characters are dropped; whitespace and
+   the line breaks pdfium adds are kept.
+3. Visible characters of different text whose boxes overlap (by `OVERLAP_SHARE` of the
+   smaller box) are a conflict: invisible text laid over visible text would otherwise
+   pass as visible, because the visible text under it changes the same pixels. Each box
+   is indexed in every grid cell it covers, so small text on the stem of a large glyph
+   is compared with that glyph. Underscores, hyphens, dashes and dots
+   (`RULE_CHARACTERS`) draw lines (a form's `____`, a strike-through `-----`, a dot
+   leader) and take no part: text typed on them is no conflict.
 4. A page needs OCR (`PdfPage.ocr`) when its non-text content holds ink (more than
    `CONTENT_INK_SHARE` of the render without text darker than `CONTENT_INK_LEVEL`: a
    scan) and it shows little text of its own (fewer than `MIN_PAGE_TEXT_CHARS` visible
@@ -31,6 +41,7 @@ The functions are blocking and meant for a child process
 import ctypes
 import dataclasses
 import functools
+import math
 from collections.abc import Callable, Iterator
 from typing import Final, Literal
 
@@ -40,9 +51,16 @@ from PIL import Image, ImageChops
 
 # Text is read from at most this many pages (an invoice has one or two).
 MAX_PDF_TEXT_PAGES: Final = 50
-# The render that decides visibility: 72 dpi (a 4 pt footer still paints pixels, a
-# 0.05 pt font does not).
+# The render that decides visibility: 72 dpi, one pixel per point.
 RENDER_SCALE: Final = 1.0
+# Legibility, in render pixels (points at 72 dpi): a character's font size scaled by its
+# matrix, across the baseline (a 4 pt footer is legible, 3 pt text is not) and along it
+# (`Tz` or a matrix squashing the glyphs into one another).
+MIN_TEXT_HEIGHT: Final = 3.5
+MIN_TEXT_WIDTH: Final = 1.75
+# A word whose letters and digits all have glyph boxes smaller than this (render pixels)
+# in both directions is not legible either, whatever its font size says.
+MIN_GLYPH_BOX: Final = 1.5
 # A pixel that differs by more than this (0-255) between the two renders is text ink.
 INK_DIFFERENCE: Final = 24
 # Content: pixels of the render without text darker than this, more than this share.
@@ -53,6 +71,13 @@ MIN_PAGE_TEXT_CHARS: Final = 50
 # Two visible characters of different text overlapping by this share of the smaller box
 # are a conflict.
 OVERLAP_SHARE: Final = 0.3
+# The grid cell of the overlap check (render pixels).
+OVERLAP_CELL: Final = 8.0
+# Characters that draw lines rather than text (a form's "____", a strike-through
+# "-----", a dot leader): they take no part in the overlap check.
+RULE_CHARACTERS: Final = frozenset(
+    "_-." + "".join(map(chr, (*range(0x2010, 0x2016), 0x2026, 0x00B7)))
+)
 # Nested forms (XObjects) entered when switching text to render mode 3.
 MAX_FORM_DEPTH: Final = 8
 # Render mode that paints nothing.
@@ -138,9 +163,25 @@ def _ink_share(image: Image.Image) -> float:
     return sum(histogram[:CONTENT_INK_LEVEL]) / max(1, image.width * image.height)
 
 
-def _to_device(
-    page: pypdfium2.PdfPage, size: tuple[int, int]
-) -> Callable[[float, float], tuple[float, float]]:
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Device:
+    """Page coordinates -> pixels of a render (an affine map), and how many pixels a
+    length of one page unit becomes."""
+
+    origin: tuple[float, float]
+    matrix: tuple[float, float, float, float]
+
+    def __call__(self, x: float, y: float) -> tuple[float, float]:
+        a, b, c, d = self.matrix
+        return self.origin[0] + a * x + c * y, self.origin[1] + b * x + d * y
+
+    @property
+    def scale(self) -> float:
+        a, b, c, d = self.matrix
+        return math.sqrt(abs(a * d - b * c))
+
+
+def _to_device(page: pypdfium2.PdfPage, size: tuple[int, int]) -> _Device:
     """Page coordinates -> pixels of a render of `size` (pdfium's own mapping, page
     rotation and box included), as an affine map from three mapped points."""
 
@@ -153,14 +194,27 @@ def _to_device(
 
     step = 1000.0
     (ox, oy), (xx, xy), (yx, yy) = point(0, 0), point(step, 0), point(0, step)
-    a, b = (xx - ox) / step, (xy - oy) / step
-    c, d = (yx - ox) / step, (yy - oy) / step
-    return lambda x, y: (ox + a * x + c * y, oy + b * x + d * y)
+    matrix = ((xx - ox) / step, (xy - oy) / step, (yx - ox) / step, (yy - oy) / step)
+    return _Device((ox, oy), matrix)
 
 
-def _char_box(
-    textpage: object, index: int, device: Callable[[float, float], tuple[float, float]]
-) -> _Box:
+def _legible_size(textpage: object, index: int, scale: float) -> bool:
+    """Whether a character's font size scaled by its matrix (and by `scale`, pixels per
+    page unit) reaches `MIN_TEXT_HEIGHT` across its baseline and `MIN_TEXT_WIDTH` along
+    it."""
+    size = abs(float(pdfium_c.FPDFText_GetFontSize(textpage, index))) * scale
+    matrix = pdfium_c.FS_MATRIX()
+    if not pdfium_c.FPDFText_GetMatrix(textpage, index, ctypes.byref(matrix)):
+        return size >= MIN_TEXT_HEIGHT
+    a, b, c, d = (float(value) for value in (matrix.a, matrix.b, matrix.c, matrix.d))
+    along = math.hypot(a, b)
+    if along == 0:
+        return False
+    across = abs(a * d - b * c) / along
+    return size * across >= MIN_TEXT_HEIGHT and size * along >= MIN_TEXT_WIDTH
+
+
+def _char_box(textpage: object, index: int, device: _Device) -> _Box:
     left, right, bottom, top = (ctypes.c_double() for _ in range(4))
     pdfium_c.FPDFText_GetCharBox(
         textpage, index, *(ctypes.byref(value) for value in (left, right, bottom, top))
@@ -195,21 +249,44 @@ def _overlap(first: _Box, second: _Box) -> float:
     return width * height / smaller if smaller > 0 else 0.0
 
 
-def _conflict(chars: list[tuple[_Box, str]]) -> bool:
-    """Whether two visible characters of different text overlap (`OVERLAP_SHARE`)."""
-    cell = 8.0
-    grid: dict[tuple[int, int], list[tuple[_Box, str]]] = {}
+def _conflict(chars: list[tuple[_Box, str]], size: tuple[int, int]) -> bool:
+    """Whether two visible characters of different text overlap (`OVERLAP_SHARE`), the
+    `RULE_CHARACTERS` left out. Each box (clipped to the render of `size`) is indexed in
+    every `OVERLAP_CELL` it covers, and compared once with each box already in those
+    cells: a large glyph meets the small text anywhere on it."""
+    cell = OVERLAP_CELL
+    grid: dict[tuple[int, int], list[int]] = {}
+    boxes: list[tuple[_Box, str]] = []
     for box, char in chars:
-        if box[2] - box[0] <= 0 or box[3] - box[1] <= 0:
+        if char in RULE_CHARACTERS:
             continue
-        cx, cy = int((box[0] + box[2]) / 2 // cell), int((box[1] + box[3]) / 2 // cell)
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for other, other_char in grid.get((cx + dx, cy + dy), ()):
-                    if other_char != char and _overlap(box, other) >= OVERLAP_SHARE:
+        left, top = max(0.0, box[0]), max(0.0, box[1])
+        right, bottom = min(float(size[0]), box[2]), min(float(size[1]), box[3])
+        if right <= left or bottom <= top:
+            continue
+        clipped = (left, top, right, bottom)
+        number = len(boxes)
+        seen: set[int] = set()
+        for column in range(int(left // cell), int(right // cell) + 1):
+            for row in range(int(top // cell), int(bottom // cell) + 1):
+                bucket = grid.setdefault((column, row), [])
+                for other in bucket:
+                    if other in seen:
+                        continue
+                    seen.add(other)
+                    other_box, other_char = boxes[other]
+                    if other_char != char and _overlap(clipped, other_box) >= OVERLAP_SHARE:
                         return True
-        grid.setdefault((cx, cy), []).append((box, char))
+                bucket.append(number)
+        boxes.append((clipped, char))
     return False
+
+
+def _tiny_word(word: list[tuple[int, _Box, str]]) -> bool:
+    """Whether every letter and digit of a word has a glyph box under `MIN_GLYPH_BOX`
+    in both directions (a word without any is never tiny)."""
+    sizes = [max(box[2] - box[0], box[3] - box[1]) for _, box, char in word if char.isalnum()]
+    return bool(sizes) and max(sizes) < MIN_GLYPH_BOX
 
 
 def read_page(page: pypdfium2.PdfPage, blind: pypdfium2.PdfPage) -> PdfPage:
@@ -231,22 +308,32 @@ def read_page(page: pypdfium2.PdfPage, blind: pypdfium2.PdfPage) -> PdfPage:
         device = _to_device(page, shown_image.size)
         raw = textpage.raw
         keep = [True] * count
-        visible: list[tuple[_Box, str]] = []
-        hidden = 0
+        # The painted, legible characters, word by word (split at whitespace and at the
+        # line breaks pdfium adds): `(index, box, character)`.
+        words: list[list[tuple[int, _Box, str]]] = [[]]
         for index in range(count):
             char = chr(pdfium_c.FPDFText_GetUnicode(raw, index) or 0x20)
             if char.isspace() or pdfium_c.FPDFText_IsGenerated(raw, index) == 1:
+                if words[-1]:
+                    words.append([])
                 continue
             box = _char_box(raw, index, device)
-            if _painted(diff, box):
-                visible.append((box, char))
+            if _painted(diff, box) and _legible_size(raw, index, device.scale):
+                words[-1].append((index, box, char))
             else:
                 keep[index] = False
-                hidden += 1
+        visible: list[tuple[_Box, str]] = []
+        for word in words:
+            if _tiny_word(word):
+                for index, _, _ in word:
+                    keep[index] = False
+            else:
+                visible.extend((box, char) for _, box, char in word)
         text = _kept_text(textpage, keep)
         shown = len(visible)
+        hidden = keep.count(False)
         content = _ink_share(blind_image) > CONTENT_INK_SHARE
-        if _conflict(visible):
+        if _conflict(visible, shown_image.size):
             return PdfPage("", shown, hidden, ocr=True, reason="text laid over other text")
         if content and shown < MIN_PAGE_TEXT_CHARS:
             return PdfPage(text, shown, hidden, ocr=True, reason="a scan: little visible text")
