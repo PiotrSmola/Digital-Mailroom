@@ -45,27 +45,34 @@ The event that triggered the check is not delivered on the old connection.
 |---|---|---|
 | `hello` | `protocol` (1), `heartbeatSeconds` (25), `at` | first message on every connection; the subscription is live from now on |
 | `ping` | `at` | every `heartbeatSeconds` |
-| `document.created` | `id`, `status` (`RECEIVED`), `department` (null), `at`, `version` (1) | a document was uploaded |
-| `document.status_changed` | `id`, `status`, `department`, `at`, `version` | any status change: a stage advanced or failed, a person approved, rejected, retried or reclassified |
-| `document.removed` | `id`, `at`, `version` | the document left this user's scope (classified or reclassified into another department) |
+| `document.created` | `id`, `status` (`RECEIVED`), `department` (null), `at`, `version` (1), `assignmentVersion` (1) | a document was uploaded |
+| `document.status_changed` | `id`, `status`, `department`, `at`, `version`, `assignmentVersion` | any status change: a stage advanced or failed, a person approved, rejected, retried or reclassified; also, with the status unchanged, an admin's retry of a stuck document and a change of the review assignment (below) |
+| `document.removed` | `id`, `at`, `version`, `assignmentVersion` | the document left this user's scope (classified or reclassified into another department) |
 
 ```json
 {"type": "document.status_changed", "id": "b8443dbf-8dfc-5252-ae74-b357d30d5f00",
  "status": "APPROVED", "department": "accounting", "at": "2026-11-23T09:41:07.172Z",
- "version": 5}
+ "version": 5, "assignmentVersion": 2}
 ```
 
 - `id`: the document id (UUID); `status`, `department`: the backend codes, as everywhere.
 - `at`: when the change was committed (RFC 3339, UTC, milliseconds).
-- `version`: the document's `version` after the change (the same number GraphQL returns
-  as `Document.version`). Events are delivered at least once and, across API instances
-  and reconnects, not strictly in order: an event whose `version` is not greater than
-  the version the panel already has for that document is stale and changes nothing.
+- `version`, `assignmentVersion`: the document's `version` and `assignmentVersion` after
+  the change (the numbers GraphQL returns as `Document.version` and
+  `Document.assignmentVersion`). Events are delivered at least once and, across API
+  instances and reconnects, not strictly in order. Compare the pair: an event is newer
+  when its `version` is greater than the cached one, or equal with a greater
+  `assignmentVersion`; any other event is stale and changes nothing.
 - A retry that only reschedules a stage (`stage_runs.outcome = retry`) is not a status
   change and sends no event; the stage history catches up on the next refetch.
 - Exception: an admin's `retry` of a document stuck in a processing status keeps the
   status but bumps the version and `updatedAt`; it sends `document.status_changed` with
   the unchanged status, so open views drop the `retry` button.
+- Exception: a change of the review assignment (`POST /assignment`: assignee or due
+  date) keeps the status, `version` and `updatedAt` and bumps `assignmentVersion`; it
+  sends `document.status_changed` with the unchanged status and version, so open lists
+  and the detail refresh the assignee, the "assigned to me" filter and the available
+  actions. A no-op assignment (the same assignee and due date) sends nothing.
 
 **Who gets what.** An event goes to every connection whose user may see the document
 after the change, by the same rule as `scope_documents`: admins see everything; a
@@ -121,7 +128,7 @@ The panel uses TanStack Query; events only invalidate, they never patch cached d
 |---|---|
 | `hello` (every one, the first included) | invalidate every document query (full refetch): changes made before the subscription was live (or while disconnected) were not announced. The session (`me`) only when the previous socket was closed with 1000 `user_changed` |
 | `document.created` | invalidate the document lists (`documents`), `failedDocuments` and `stats` |
-| `document.status_changed` | invalidate the lists, `failedDocuments` and `stats`; invalidate `document(id)` too unless the cached one has `version >= event.version` (then only the detail is skipped: the lists may still be older than the detail) |
+| `document.status_changed` | invalidate the lists, `failedDocuments` and `stats`; invalidate `document(id)` too unless the event is stale against the cached one (`version`, `assignmentVersion` as a pair, above; then only the detail is skipped: the lists may still be older than the detail). Invalidate `reviewHistory(id)` with the detail |
 | `document.removed` | remove `document(id)` from the cache and invalidate the lists; an open detail view of it shows "no longer available to you" |
 
 - Refetch after `hello`, not after `open`: the server is subscribed to the event stream
@@ -140,7 +147,8 @@ The panel uses TanStack Query; events only invalidate, they never patch cached d
 - Each API instance binds its own exclusive, auto-delete queue to the `events` exchange
   with `document.#` and fans messages out to its sockets.
 - The broker message (`messaging/messages.py` `DocumentEvent`, snake_case) gains
-  `version` (required by this contract), `previous_department` and `uploaded_by` (so the
+  `version` and `assignment_version` (required by this contract; an outbox row written
+  before either existed is not forwarded), `previous_department` and `uploaded_by` (so the
   instance can decide `status_changed` vs `removed` per connection without a database
   query). The WebSocket message is the camelCase projection: `document_id` -> `id`; the
   internal fields are not sent.

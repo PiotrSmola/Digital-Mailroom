@@ -4,5 +4,6 @@
   "status": "APPROVED",
   "department": "accounting",
   "at": "2026-11-23T09:41:07.172Z",
-  "version": 5
+  "version": 5,
+  "assignmentVersion": 1
 }

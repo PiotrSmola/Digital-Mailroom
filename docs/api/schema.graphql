@@ -183,7 +183,10 @@ enum FindingCode {
   seller_nip
   buyer_nip
   bank_account
-  new_bank_account
+  "Failed: the seller (by NIP) has other human-approved accounts and none is this one."
+  bank_account_changed
+  "Passed, informational: the seller has no human-approved account yet."
+  new_supplier_account
   exemption_basis
   # invoice rules (stage validate)
   buyer_organization
@@ -306,6 +309,8 @@ enum StageErrorCode {
   webhook_server_error
   webhook_rejected
   webhook_unexpected_status
+  "A 2xx answer whose `status` confirms no delivery (not retryable)."
+  webhook_unexpected_response
 }
 
 """
@@ -330,8 +335,10 @@ enum RejectionReason {
 
 """
 An action the current user may take on the document now (computed by the server from
-the status, the type, the data and the user's scope, so the panel does not repeat these
-rules). Each maps to a REST endpoint.
+the status, the type, the data, the user's scope and the review assignment, so the panel
+does not repeat these rules). Each maps to a REST endpoint. A pending review assigned to
+another reviewer offers no action to a reviewer (only to the assignee and admins; the
+endpoints answer `403 review_assigned_elsewhere`).
 """
 enum DocumentAction {
   "`POST /approve` without `data`: approve the extracted data as it is."
@@ -347,6 +354,24 @@ enum DocumentAction {
   """
   retry
   "`POST /reclassify`: pick the document type by hand; processing resumes at extraction."
+  reclassify
+}
+
+"""
+A human action recorded in the review journal (`ReviewHistoryEntry.action`). The
+`changes[].path` values of each action are listed in `docs/api/README.md` ("Review
+history").
+"""
+enum ReviewAction {
+  "`POST /assignment`: the assignee or the due date changed."
+  assign
+  "`POST /approve`, with or without corrected data."
+  approve
+  "`POST /reject`."
+  reject
+  "`POST /retry`."
+  retry
+  "`POST /reclassify`."
   reclassify
 }
 
@@ -389,8 +414,11 @@ type Query {
   """
   document(id: ID!): Document
 
-  "Human decisions and edits, newest first, in pages of 20."
-  reviewHistory(documentId: ID!, beforeVersion: Int): ReviewHistoryPage!
+  """
+  Human decisions and edits, newest first, in pages of 20. `beforeSequence` is the
+  `nextBeforeSequence` of the previous page.
+  """
+  reviewHistory(documentId: ID!, beforeSequence: Int): ReviewHistoryPage!
 
   """
   FAILED documents the user may see, most recent failure first (`failure.at`). The same
@@ -486,10 +514,16 @@ type StatusCount {
 type Document {
   id: ID!
   """
-  Increases with every change (status, data, review). Send it with REST actions; an
-  event with a version not above the cached one is stale.
+  Increases with every change of status, data or review decision (not with assignment
+  changes: see `assignmentVersion`). Send it with REST actions. An event is stale when
+  its (`version`, `assignmentVersion`) is not above the cached pair.
   """
   version: Int!
+  """
+  Increases with every change of the review assignment (assignee or due date). Send it
+  with `POST /assignment`; it never changes `version` or `updatedAt`.
+  """
+  assignmentVersion: Int!
   status: DocumentStatus!
   "Null until classified."
   docType: DocType
@@ -692,16 +726,20 @@ type ReviewFieldChange {
 }
 
 type ReviewHistoryEntry {
+  "Position in the document's journal: 1 for the first entry, then +1 per entry."
+  sequence: Int!
+  "The document's `version` after the action (an assignment keeps it unchanged)."
   version: Int!
   actorName: String!
-  action: String!
+  action: ReviewAction!
   at: DateTime!
   changes: [ReviewFieldChange!]!
 }
 
 type ReviewHistoryPage {
   entries: [ReviewHistoryEntry!]!
-  nextBeforeVersion: Int
+  "Pass as `beforeSequence` for older entries; null on the last page."
+  nextBeforeSequence: Int
 }
 
 type ReviewAssignee {
