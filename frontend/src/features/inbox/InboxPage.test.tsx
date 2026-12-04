@@ -67,8 +67,8 @@ describe('InboxPage', () => {
     await findPageHeading('Skrzynka');
 
     const table = await screen.findByRole('table');
-    // 14 fixtures for the admin, plus the header row.
-    expect(within(table).getAllByRole('row')).toHaveLength(15);
+    // 16 fixtures for the admin, plus the header row.
+    expect(within(table).getAllByRole('row')).toHaveLength(17);
     const row = within(table).getByRole('row', { name: /invoice-pdf-0002\.pdf/ });
     expect(within(row).getByRole('link', { name: 'invoice-pdf-0002.pdf' })).toHaveAttribute(
       'href',
@@ -84,14 +84,14 @@ describe('InboxPage', () => {
     const email = within(table).getByRole('row', { name: /zapytanie-o-termin-kursu\.eml/ });
     expect(email).toHaveTextContent('Przed rozpoznaniem typu');
     expect(email).toHaveTextContent('Bez działu');
-    expect(screen.getByText('1–14 z 14')).toBeInTheDocument();
+    expect(screen.getByText('1–16 z 16')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Przyjęto' })).toHaveAttribute('aria-sort', 'descending');
   });
 
   it('shows cards below 768 px', async () => {
     renderApp('/');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(14);
+      expect(cardLinks()).toHaveLength(16);
     });
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     // Newest first.
@@ -111,9 +111,9 @@ describe('InboxPage', () => {
   it('filters by status with counts on the tabs, and keeps the filter in the URL', async () => {
     const { router, user } = renderApp('/');
     await waitFor(() => {
-      expect(tab(/^Do sprawdzenia/)).toHaveAccessibleName('Do sprawdzenia (4)');
+      expect(tab(/^Do sprawdzenia/)).toHaveAccessibleName('Do sprawdzenia (6)');
     });
-    expect(tab(/^Wszystkie/)).toHaveAccessibleName('Wszystkie (14)');
+    expect(tab(/^Wszystkie/)).toHaveAccessibleName('Wszystkie (16)');
     expect(tab(/^W przetwarzaniu/)).toHaveAccessibleName('W przetwarzaniu (4)');
     expect(tab(/^Z błędem/)).toHaveAccessibleName('Z błędem (2)');
     expect(tab(/^Zatwierdzone/)).toHaveAccessibleName('Zatwierdzone (3)');
@@ -122,10 +122,17 @@ describe('InboxPage', () => {
     await user.click(tab(/^Do sprawdzenia/));
     expect(router.state.location.search).toBe('?status=needs_review');
     await waitFor(() => {
-      expect(cardLinks()).toEqual(['invoice-pdf-0002.pdf', 'zdjecie-dokumentu.jpg', 'korekta-FK-12-11-2026.xml', 'invoice-pdf-0000.pdf']);
+      expect(cardLinks()).toEqual([
+        'customer_email-eml-0002.eml',
+        'trainee_request-pdf-0002.pdf',
+        'invoice-pdf-0002.pdf',
+        'zdjecie-dokumentu.jpg',
+        'korekta-FK-12-11-2026.xml',
+        'invoice-pdf-0000.pdf',
+      ]);
     });
     expect(tab(/^Do sprawdzenia/)).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('1–4 z 4')).toBeInTheDocument();
+    expect(screen.getByText('1–6 z 6')).toBeInTheDocument();
   });
 
   it('applies the filters from the URL and narrows the counts with them', async () => {
@@ -141,7 +148,7 @@ describe('InboxPage', () => {
   it('searches by file name, number, seller or NIP after a pause in typing', async () => {
     const { router, user } = renderApp('/');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(14);
+      expect(cardLinks()).toHaveLength(16);
     });
     const search = screen.getByRole('searchbox', { name: 'Szukaj' });
     await user.type(search, '159-697-04-73');
@@ -168,7 +175,7 @@ describe('InboxPage', () => {
   it('says when the received dates are backwards and does not apply them', async () => {
     renderApp('/?from=2026-11-20&to=2026-11-01');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(14);
+      expect(cardLinks()).toHaveLength(16);
     });
     expect(screen.getByLabelText('Przyjęto do')).toHaveAccessibleDescription(/przed datą „od”/);
   });
@@ -176,7 +183,7 @@ describe('InboxPage', () => {
   it('filters by the received dates', async () => {
     renderApp('/?from=2026-11-23&to=2026-11-23');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(5);
+      expect(cardLinks()).toHaveLength(7);
     });
   });
 
@@ -200,7 +207,7 @@ describe('InboxPage', () => {
   });
 
   it('pages forwards and back with the cursors', async () => {
-    await someDocuments(12);
+    await someDocuments(10);
     const { user } = renderApp('/');
     await waitFor(() => {
       expect(screen.getByText('1–25 z 26')).toBeInTheDocument();
@@ -226,7 +233,7 @@ describe('InboxPage', () => {
   });
 
   it('goes back to the first page when the cursor is no longer valid', async () => {
-    await someDocuments(12);
+    await someDocuments(10);
     const { user } = renderApp('/');
     await waitFor(() => {
       expect(screen.getByText('1–25 z 26')).toBeInTheDocument();
@@ -254,7 +261,7 @@ describe('InboxPage', () => {
     await user.click(clear);
     expect(router.state.location.search).toBe('');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(14);
+      expect(cardLinks()).toHaveLength(16);
     });
     expect(screen.getByRole('searchbox', { name: 'Szukaj' })).toHaveValue('');
   });
@@ -282,14 +289,14 @@ describe('InboxPage', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Nie udało się wczytać dokumentów' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Spróbuj ponownie' }));
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(14);
+      expect(cardLinks()).toHaveLength(16);
     });
   });
 
   it('shows new and changed rows in place, marked and announced, without moving focus', async () => {
     const { user } = renderApp('/');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(14);
+      expect(cardLinks()).toHaveLength(16);
     });
     const search = screen.getByRole('searchbox', { name: 'Szukaj' });
     await user.click(search);
@@ -316,14 +323,14 @@ describe('InboxPage', () => {
     const changed = screen.getByRole('link', { name: 'invoice-pdf-0002.pdf' }).closest('li') as HTMLElement;
     expect(changed).toHaveAttribute('data-mark', 'changed');
     expect(changed).toHaveTextContent('Odrzucony');
-    expect(tab(/^Do sprawdzenia/)).toHaveAccessibleName('Do sprawdzenia (3)');
+    expect(tab(/^Do sprawdzenia/)).toHaveAccessibleName('Do sprawdzenia (5)');
     expect(search).toHaveFocus();
   });
 
   it('keeps the rows still while the pointer is over the list', async () => {
     const { user } = renderApp('/');
     await waitFor(() => {
-      expect(cardLinks()).toHaveLength(14);
+      expect(cardLinks()).toHaveLength(16);
     });
     const list = screen.getByRole('list', { name: 'Lista dokumentów' });
     await user.hover(list);
@@ -335,7 +342,7 @@ describe('InboxPage', () => {
       expect(screen.getByTestId('inbox-live')).toHaveTextContent('1 nowy dokument.');
     });
     // Announced, but not inserted under the pointer.
-    expect(cardLinks()).toHaveLength(14);
+    expect(cardLinks()).toHaveLength(16);
     expect(cardLinks()).not.toContain('pod-kursorem.pdf');
 
     await user.unhover(list);

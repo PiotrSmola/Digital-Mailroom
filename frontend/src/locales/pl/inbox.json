@@ -69,7 +69,7 @@
     "columns": {
       "document": "Dokument",
       "status": "Status",
-      "counterparty": "Sprzedawca",
+      "counterparty": "Od / kontrahent",
       "gross": "Kwota brutto",
       "received": "Przyjęto",
       "department": "Dział"
@@ -77,6 +77,13 @@
     "unclassified": "Przed rozpoznaniem typu",
     "noDepartment": "Bez działu",
     "number": "Nr {{number}}",
+    "traineeNumber": "Nr kursanta {{number}}",
+    "roles": {
+      "seller": "Sprzedawca",
+      "sender": "Nadawca",
+      "trainee": "Kursant",
+      "subject": "Temat"
+    },
     "none": "Brak danych",
     "new": "Nowy",
     "receivedAt": "Przyjęto {{date}}",

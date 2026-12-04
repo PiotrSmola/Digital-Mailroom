@@ -52,6 +52,7 @@ const event: DocumentEvent = {
   department: 'accounting',
   at: '2026-11-23T09:41:07.172Z',
   version: 5,
+  assignmentVersion: 1,
 };
 
 function setup({ createSocket }: { createSocket?: () => WebSocket } = {}) {
@@ -255,7 +256,7 @@ describe('heartbeat', () => {
     last().receive(hello);
     last().receive({ ...event, type: 'document.created', status: 'RECEIVED', department: null, version: 1 });
     last().receive(event);
-    last().receive({ type: 'document.removed', id: event.id, at: event.at, version: 6 });
+    last().receive({ type: 'document.removed', id: event.id, at: event.at, version: 6, assignmentVersion: 1 });
     last().receive({ type: 'pong' });
 
     expect(events.map((received) => received.type)).toEqual(['document.created', 'document.status_changed', 'document.removed']);

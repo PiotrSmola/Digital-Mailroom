@@ -71,6 +71,7 @@
   },
   "states": {
     "loading": "Loading…",
+    "loadingView": "Loading the view…",
     "loadFailed": "The data could not be loaded",
     "empty": "No data"
   },

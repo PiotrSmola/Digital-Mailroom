@@ -29,12 +29,12 @@ import { ApproveDialog, ReclassifyDialog, RejectDialog } from './ActionDialogs';
 import { DocumentPreview } from './DocumentPreview';
 import { DocumentFacts, DocumentStatusNotice, isStuckRetry } from './DocumentStatusParts';
 import { FindingsSummary } from './FindingsSummary';
-import { indexFindings, pathSegments, type DetailDocument } from './fieldStates';
+import { indexFindings, isInfoFinding, pathSegments, type DetailDocument } from './fieldStates';
 import { InvoiceForm } from './InvoiceForm';
 import { changedFields, invoiceData, invoiceSchema, toFormPath, toFormValues, toInvoiceInput, type FieldChange, type InvoiceFormValues } from './invoiceModel';
 import { InvoiceView } from './InvoiceView';
 import { OtherDocumentData } from './OtherDocumentData';
-import { ReviewAssignment } from './ReviewAssignment';
+import { heldElsewhere, ReviewAssignment } from './ReviewAssignment';
 import { ReviewJournal } from './ReviewJournal';
 import { SectionHeading } from './SectionHeading';
 import { StageHistory } from './StageHistory';
@@ -109,6 +109,8 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
   const isInvoice = document.docType === 'invoice';
   const editable = isInvoice && actions.includes('approve_with_corrections');
   const stale = editable && isDirty && document.version > snapshot.version;
+  // Another reviewer took the review: the decision is theirs (D4), whatever the form holds.
+  const takenOver = heldElsewhere(document, user);
   const lostEdits = !editable && isDirty && snapshot.availableActions.includes('approve_with_corrections');
   const liveIndex = indexFindings(document);
   // After an approval with corrections the rules were re-run on `final`: show those.
@@ -289,6 +291,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
         index={editable ? formIndex : viewIndex}
         target={(editable ? formHasFinalChecks : hasFinalChecks) ? 'final' : 'extracted'}
         onGoToField={editable ? goToField : undefined}
+        docType={document.docType ?? null}
       />
       {editable ? (
         <FormProvider {...form}>
@@ -319,7 +322,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
       ) : shownData && 'number' in shownData ? (
         <InvoiceView invoice={shownData} extracted={invoiceData(document.extracted)} correctedFields={document.review?.correctedFields ?? []} index={viewIndex} />
       ) : shownData ? (
-        <OtherDocumentData data={shownData} />
+        <OtherDocumentData data={shownData} index={viewIndex} />
       ) : (
         <p className="rounded-lg border border-border bg-surface px-4 py-6 text-fg-muted">{noDataText(document, t)}</p>
       )}
@@ -331,10 +334,9 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
     <div className="flex flex-col gap-6">
       <DocumentFacts document={document} />
       <DocumentStatusNotice document={document} />
-      <ReviewAssignment key={document.id} document={document} onSaved={(previousVersion, version) => {
-        // The accepted version proves that only our own assignment changed since the draft began.
-        setSnapshot((current) => current.version === previousVersion ? { ...current, version } : current);
-      }} />
+      {/* Its own counter (`assignmentVersion`): saving an assignment leaves `version`, and
+          so the form's snapshot and any corrections in it, untouched. */}
+      <ReviewAssignment key={document.id} document={document} />
 
       {stale ? (
         <Notice tone="warning" role="status" title={t('stale.title')}>
@@ -356,12 +358,12 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
         <Notice
           tone="warning"
           role="status"
-          title={t('stale.lostTitle')}
+          title={takenOver ? t('stale.takenOverTitle') : t('stale.lostTitle')}
           onDismiss={() => {
             form.reset(toFormValues(invoiceData(document.final ?? document.extracted)));
           }}
         >
-          {t('stale.lostBody')}
+          {takenOver ? t('stale.takenOverBody') : t('stale.lostBody')}
         </Notice>
       ) : null}
 
@@ -522,8 +524,13 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
                   ? dialog.validation.findings.filter((finding) => !finding.passed)
                   : formIndex.failed
             }
+            notes={
+              dialog.mode === 'corrections' && dialog.validation
+                ? dialog.validation.findings.filter(isInfoFinding)
+                : (dialog.mode === 'plain' ? liveIndex : formIndex).notes
+            }
             validated={dialog.mode === 'corrections' && dialog.validation !== null}
-            passedCount={dialog.mode === 'corrections' && dialog.validation ? dialog.validation.findings.filter((finding) => finding.passed).length : 0}
+            passedCount={dialog.mode === 'corrections' && dialog.validation ? dialog.validation.findings.filter((finding) => finding.passed && !isInfoFinding(finding)).length : 0}
             fieldStates={dialog.mode === 'corrections' && dialog.validation ? dialog.validation.fieldStates : []}
             uncertainLeft={dialog.mode === 'corrections' && dialog.validation ? 0 : uncertainLeft(dialog.mode === 'corrections' ? dialog.changes : [])}
             hasExtracted={Boolean(snapshot.extracted)}
@@ -563,7 +570,7 @@ export function DocumentDetail({ document }: { document: DetailDocument }) {
 function noDataText(document: DetailDocument, t: ReturnType<typeof useTranslation<'document'>>['t']): string {
   if (document.status === 'FAILED') return t('data.failed');
   if (document.docType === 'unknown') return t('data.unknownType');
-  if (document.docType && document.docType !== 'invoice') return t('data.noSchema');
+  if (document.docType && document.docType !== 'invoice') return t('data.notRead');
   if (document.status === 'REJECTED') return t('data.rejected');
   return t('data.notYet');
 }

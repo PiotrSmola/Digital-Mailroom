@@ -12,13 +12,19 @@ function escapeXml(value: string): string {
 
 /** An A4-proportioned page with the file name and grey text lines. */
 function pageSvg(document: DocumentRecord, page: number): string {
-  const data = (document.final ?? document.extracted) as Invoice | null;
+  const data = document.final ?? document.extracted;
   const lines = Array.from({ length: 14 }, (_, index) => {
     const y = 300 + index * 46;
     const width = index % 4 === 3 ? 520 : 900 - (index % 3) * 60;
     return `<rect x="150" y="${String(y)}" width="${String(width)}" height="14" rx="4" fill="#d9dde3"/>`;
   }).join('');
-  const title = data ? `Faktura ${data.number}` : document.file.filename;
+  // The heading of the stand-in page: what the document is, by its type.
+  const title =
+    data && 'number' in data
+      ? `Faktura ${data.number}`
+      : data && 'traineeNumber' in data
+        ? `Wniosek kursanta ${data.traineeNumber}`
+        : document.file.filename;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1754" viewBox="0 0 1240 1754">
 <rect width="1240" height="1754" fill="#ffffff"/>
 <text x="150" y="190" font-family="Arial, sans-serif" font-size="44" fill="#1a1e25">${escapeXml(title)}</text>

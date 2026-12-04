@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { RECORD_CODES } from '../api/enums';
 import { ApiError } from '../api/errors';
-import { enumLabel, errorMessage, fieldErrorMessage, findingMessage, formatFindingParams, vatRateLabel } from './codes';
-import { changeLanguage } from './i18n';
+import { enumLabel, errorMessage, fieldErrorMessage, findingMessage, formatFindingParams, recordCodeLabel, vatRateLabel } from './codes';
+import i18n, { changeLanguage, LANGUAGES } from './i18n';
 
 const normalise = (text: string) => text.replace(/\s/g, ' ');
 
@@ -45,14 +46,39 @@ describe('errorMessage', () => {
 });
 
 describe('finding sentences', () => {
-  it('distinguishes a first bank account from a change and shows the previous accounts', () => {
+  it('tells a supplier\'s first account from a changed one, with the accounts confirmed before', () => {
     const account = '61109010140000071219812874';
     const previous = '62248980712084818733301700';
-    expect(findingMessage({ code: 'new_bank_account', kind: null, params: { account, known_accounts: '' } }, 'pl'))
-      .toContain(`Sprawdź rachunek ${account}`);
-    const comparison = findingMessage({ code: 'new_bank_account', kind: null, params: { account, known_accounts: previous } }, 'pl');
-    expect(comparison).toContain(account);
-    expect(comparison).toContain(previous);
+    expect(findingMessage({ code: 'new_supplier_account', kind: null, params: { account } }, 'pl'))
+      .toBe('To pierwszy rachunek tego kontrahenta: 61 1090 1014 0000 0712 1981 2874. Zatwierdzenie faktury potwierdzi go dla kolejnych faktur.');
+    const changed = findingMessage({ code: 'bank_account_changed', kind: null, params: { account, known_accounts: `${previous},${previous.replace('6', '7')}` } }, 'pl');
+    expect(changed).toContain('61 1090 1014 0000 0712 1981 2874');
+    expect(changed).toContain('62 2489 8071 2084 8187 3330 1700, 72 2489 8071 2084 8187 3330 1700');
+    expect(findingMessage({ code: 'bank_account_changed', kind: null, params: { account, known_accounts: previous } }, 'en'))
+      .toContain('Confirm the change with the supplier');
+  });
+
+  it('names the allowed request kinds, categories and urgencies by their labels, in quotes', () => {
+    expect(findingMessage({ code: 'request_kind', kind: 'not_allowed', params: { request_kind: 'transfer', allowed: 'access_extension,date_change,other' } }, 'pl'))
+      .toBe('Rodzaj wniosku „transfer” nie jest obsługiwany. Dozwolone rodzaje: „Przedłużenie dostępu”, „Zmiana terminu”, „Inny wniosek”.');
+    expect(findingMessage({ code: 'email_category', kind: 'not_allowed', params: { category: 'spam', allowed: 'enrolment,payments' } }, 'en'))
+      .toBe('Email category “spam” is not supported. Allowed categories: “Enrolment”, “Payments”.');
+    expect(findingMessage({ code: 'email_urgency', kind: 'not_allowed', params: { urgency: 'asap', allowed: 'low,normal,high' } }, 'pl'))
+      .toBe('Poziom pilności „asap” nie jest obsługiwany. Dozwolone poziomy: „Niska”, „Zwykła”, „Wysoka”.');
+  });
+
+  it('labels the codes inside record data, keeping an unknown value as written', () => {
+    expect(recordCodeLabel('requestKind', 'date_change', 'pl')).toBe('Zmiana terminu');
+    expect(recordCodeLabel('emailCategory', 'enrolment', 'en')).toBe('Enrolment');
+    expect(recordCodeLabel('urgency', 'high', 'pl')).toBe('Wysoka');
+    expect(recordCodeLabel('urgency', 'whenever', 'pl')).toBe('whenever');
+  });
+
+  it.each(LANGUAGES)('has a label for every record code in %s', (language) => {
+    const missing = Object.entries(RECORD_CODES).flatMap(([family, values]) =>
+      values.filter((value) => !i18n.exists(`recordCodes.${family}.${value}`, { ns: 'contract', lng: language, fallbackLng: false })),
+    );
+    expect(missing).toEqual([]);
   });
   it('formats amounts and fills the sentence of (code, kind)', () => {
     const message = findingMessage({ code: 'totals', kind: 'gross_mismatch', params: { value: '3212.25', expected: '3221.25' } }, 'pl');

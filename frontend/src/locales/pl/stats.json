@@ -1,6 +1,4 @@
 {
-  "exportCsv": "Pobierz faktury jako CSV",
-  "exportXml": "Pobierz faktury jako XML",
   "title": "Statystyki",
   "description": "Przepustowość, czas do decyzji, czas etapów, odsetek błędów i ręcznych weryfikacji.",
   "loading": "Wczytywanie statystyk…",
@@ -74,5 +72,14 @@
     "title": "W tym okresie nie przyjęto dokumentów",
     "body": "Wybierz dłuższy okres albo inne dni.",
     "action": "Pokaż ostatnie 90 dni"
+  },
+  "export": {
+    "button": "Eksportuj zatwierdzone faktury",
+    "period": "Faktury przyjęte {{from}} – {{to}}",
+    "csv": "CSV",
+    "csvHint": "Do arkusza kalkulacyjnego",
+    "xml": "XML",
+    "xmlHint": "Do systemu księgowego",
+    "failed": "Nie udało się pobrać eksportu"
   }
 }

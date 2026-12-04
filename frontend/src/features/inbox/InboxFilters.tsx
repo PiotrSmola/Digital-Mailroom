@@ -1,7 +1,7 @@
 // The filters above the list: status tabs with counts, search, sort and the secondary
 // filters (type, department for admins, received dates). Their state is the URL.
-import { Search, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { Check, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DEPARTMENTS, DOC_TYPES, DOCUMENT_ORDERS, type DocumentStatus } from '../../api/enums';
@@ -17,6 +17,7 @@ import {
   groupCount,
   hasActiveFilters,
   SEARCH_MAX_LENGTH,
+  PENDING_GROUPS,
   STATUS_GROUP_KEYS,
   type InboxFilters,
   type StatusGroup,
@@ -32,6 +33,11 @@ interface StatusTabsProps {
   /** `statusCounts` of the current data; null while the first page loads. */
   counts: readonly { status: DocumentStatus; count: number }[] | null;
   onChange: (value: StatusGroup | null) => void;
+  /**
+   * Only pending reviews can match ("my reviews", "overdue" are on): the tabs of statuses
+   * that can never hold one are disabled (their counts are 0 anyway).
+   */
+  pendingOnly?: boolean;
 }
 
 /**
@@ -39,7 +45,7 @@ interface StatusTabsProps {
  * `statusCounts`, which ignore the status part of the filter, so every tab says how many
  * documents it would show. Waiting for a person and failures get their tone when non-zero.
  */
-export function StatusTabs({ value, counts, onChange }: StatusTabsProps) {
+export function StatusTabs({ value, counts, onChange, pendingOnly = false }: StatusTabsProps) {
   const { t } = useTranslation('inbox');
   const language = currentLanguage();
   const tabs: { key: StatusGroup | null; text: string }[] = [
@@ -51,10 +57,11 @@ export function StatusTabs({ value, counts, onChange }: StatusTabsProps) {
     <div
       role="group"
       aria-label={t('filters.statusLabel')}
-      className="-mx-4 flex gap-1 overflow-x-auto border-b border-border px-4 sm:mx-0 sm:px-0"
+      className="relative -mx-4 flex gap-1 overflow-x-auto border-b border-border px-4 sm:mx-0 sm:px-0"
     >
       {tabs.map(({ key, text }) => {
         const selected = key === value;
+        const disabled = pendingOnly && key !== null && !PENDING_GROUPS.includes(key);
         const count = counts ? groupCount(counts, key) : null;
         const tone =
           count && key === 'needs_review'
@@ -69,15 +76,19 @@ export function StatusTabs({ value, counts, onChange }: StatusTabsProps) {
             key={key ?? 'all'}
             type="button"
             aria-pressed={selected}
+            disabled={disabled}
             onClick={() => {
               if (!selected) onChange(key);
             }}
             className={cn(
-              '-mb-px inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-2.5 text-[0.9375rem] whitespace-nowrap',
+              // `relative`: the visually hidden count stays inside the scrolling strip
+              // (an absolutely positioned sr-only span would widen the page otherwise).
+              'relative -mb-px inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-2.5 text-[0.9375rem] whitespace-nowrap',
+              'disabled:cursor-not-allowed disabled:opacity-45',
               // Selected: accent text, a 2 px underline and bold weight (not colour alone).
               selected
                 ? 'border-accent font-semibold text-accent forced-colors:border-[Highlight]'
-                : 'border-transparent font-medium text-fg-muted hover:text-fg',
+                : 'border-transparent font-medium text-fg-muted enabled:hover:text-fg',
             )}
           >
             {text}
@@ -168,6 +179,35 @@ function SearchField({ value, update }: SearchFieldProps) {
       </span>
     </form>
   );
+}
+
+/**
+ * A quick filter that is either on or off: a rounded chip, quiet when off, accent with a
+ * check when on (`aria-pressed`, so the state is not colour alone).
+ */
+export function FilterChip({ pressed, onToggle, children }: { pressed: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onToggle}
+      className={cn(
+        'inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium whitespace-nowrap sm:min-h-9',
+        'transition-[background-color,border-color,color]',
+        pressed
+          ? 'border-accent bg-accent-subtle text-accent forced-colors:border-[Highlight]'
+          : 'border-border-strong bg-surface text-fg-muted hover:bg-surface-muted hover:text-fg',
+      )}
+    >
+      {pressed ? <Check aria-hidden="true" className="-ml-0.5 size-4 shrink-0" /> : null}
+      {children}
+    </button>
+  );
+}
+
+/** Turning a review filter on keeps a status tab only when it can hold pending reviews. */
+function pendingStatus(filters: InboxFilters): Partial<InboxFilters> {
+  return filters.status && !PENDING_GROUPS.includes(filters.status) ? { status: null } : {};
 }
 
 interface FilterBarProps {
@@ -275,20 +315,38 @@ export function FilterBar({ filters, update, showDepartment }: FilterBarProps) {
         />
       </div>
 
-      {active ? (
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div role="group" aria-label={t('filters.reviewLabel')} className="flex flex-wrap gap-2">
+          <FilterChip
+            pressed={filters.assignedToMe}
+            onToggle={() => {
+              update({ assignedToMe: !filters.assignedToMe, ...pendingStatus(filters) });
+            }}
+          >
+            {t('filters.mine')}
+          </FilterChip>
+          <FilterChip
+            pressed={filters.reviewOverdue}
+            onToggle={() => {
+              update({ reviewOverdue: !filters.reviewOverdue, ...pendingStatus(filters) });
+            }}
+          >
+            {t('filters.overdue')}
+          </FilterChip>
+        </div>
+        {active ? (
           <Button
             variant="ghost"
             icon={X}
-            className="-ml-2 px-2"
+            className="-mr-2 px-2"
             onClick={() => {
               update({ ...EMPTY_FILTERS, order: filters.order });
             }}
           >
             {t('filters.clear')}
           </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

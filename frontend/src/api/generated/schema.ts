@@ -101,6 +101,11 @@ export type DocType =
 
 export type Document = {
   __typename?: 'Document';
+  /**
+   * Increases with every change of the review assignment (assignee or due date). Send it
+   * with `POST /assignment`; it never changes `version` or `updatedAt`.
+   */
+  assignmentVersion: Scalars['Int']['output'];
   availableActions: Array<DocumentAction>;
   /** Null until the text stage ran. */
   contentKind?: Maybe<ContentKind>;
@@ -160,16 +165,19 @@ export type Document = {
   /** Who uploaded it; null for the seed and for integrations without a user. */
   uploadedBy?: Maybe<User>;
   /**
-   * Increases with every change (status, data, review). Send it with REST actions; an
-   * event with a version not above the cached one is stale.
+   * Increases with every change of status, data or review decision (not with assignment
+   * changes: see `assignmentVersion`). Send it with REST actions. An event is stale when
+   * its (`version`, `assignmentVersion`) is not above the cached pair.
    */
   version: Scalars['Int']['output'];
 };
 
 /**
  * An action the current user may take on the document now (computed by the server from
- * the status, the type, the data and the user's scope, so the panel does not repeat these
- * rules). Each maps to a REST endpoint.
+ * the status, the type, the data, the user's scope and the review assignment, so the panel
+ * does not repeat these rules). Each maps to a REST endpoint. A pending review assigned to
+ * another reviewer offers no action to a reviewer (only to the assignee and admins; the
+ * endpoints answer `403 review_assigned_elsewhere`).
  */
 export type DocumentAction =
   /** `POST /approve` without `data`: approve the extracted data as it is. */
@@ -390,6 +398,8 @@ export type Finding = {
  */
 export type FindingCode =
   | 'bank_account'
+  /** Failed: the seller (by NIP) has other human-approved accounts and none is this one. */
+  | 'bank_account_changed'
   | 'buyer_nip'
   | 'buyer_organization'
   | 'due_date'
@@ -404,7 +414,8 @@ export type FindingCode =
   | 'ksef_schema_invalid'
   | 'line_net_value'
   | 'line_positions'
-  | 'new_bank_account'
+  /** Passed, informational: the seller has no human-approved account yet. */
+  | 'new_supplier_account'
   | 'no_extractor_for_type'
   | 'payment'
   | 'rate_totals'
@@ -578,7 +589,10 @@ export type Query = {
   failedDocuments: DocumentConnection;
   /** The signed-in user. (Unauthenticated requests never reach GraphQL: HTTP 401.) */
   me: User;
-  /** Human decisions and edits, newest first, in pages of 20. */
+  /**
+   * Human decisions and edits, newest first, in pages of 20. `beforeSequence` is the
+   * `nextBeforeSequence` of the previous page.
+   */
   reviewHistory: ReviewHistoryPage;
   /**
    * Processing statistics over documents received in `range`, limited to what the user
@@ -606,7 +620,7 @@ export type QueryFailedDocumentsArgs = {
 
 
 export type QueryReviewHistoryArgs = {
-  beforeVersion?: InputMaybe<Scalars['Int']['input']>;
+  beforeSequence?: InputMaybe<Scalars['Int']['input']>;
   documentId: Scalars['ID']['input'];
 };
 
@@ -660,6 +674,23 @@ export type Review = {
   reviewer?: Maybe<User>;
 };
 
+/**
+ * A human action recorded in the review journal (`ReviewHistoryEntry.action`). The
+ * `changes[].path` values of each action are listed in `docs/api/README.md` ("Review
+ * history").
+ */
+export type ReviewAction =
+  /** `POST /approve`, with or without corrected data. */
+  | 'approve'
+  /** `POST /assignment`: the assignee or the due date changed. */
+  | 'assign'
+  /** `POST /reclassify`. */
+  | 'reclassify'
+  /** `POST /reject`. */
+  | 'reject'
+  /** `POST /retry`. */
+  | 'retry';
+
 export type ReviewAssignee = {
   __typename?: 'ReviewAssignee';
   displayName: Scalars['String']['output'];
@@ -690,17 +721,21 @@ export type ReviewFieldChange = {
 
 export type ReviewHistoryEntry = {
   __typename?: 'ReviewHistoryEntry';
-  action: Scalars['String']['output'];
+  action: ReviewAction;
   actorName: Scalars['String']['output'];
   at: Scalars['DateTime']['output'];
   changes: Array<ReviewFieldChange>;
+  /** Position in the document's journal: 1 for the first entry, then +1 per entry. */
+  sequence: Scalars['Int']['output'];
+  /** The document's `version` after the action (an assignment keeps it unchanged). */
   version: Scalars['Int']['output'];
 };
 
 export type ReviewHistoryPage = {
   __typename?: 'ReviewHistoryPage';
   entries: Array<ReviewHistoryEntry>;
-  nextBeforeVersion?: Maybe<Scalars['Int']['output']>;
+  /** Pass as `beforeSequence` for older entries; null on the last page. */
+  nextBeforeSequence?: Maybe<Scalars['Int']['output']>;
 };
 
 /** Pipeline stage (`domain/status.py` Stage), in processing order. */
@@ -752,6 +787,8 @@ export type StageErrorCode =
   | 'webhook_rejected'
   | 'webhook_server_error'
   | 'webhook_timeout'
+  /** A 2xx answer whose `status` confirms no delivery (not retryable). */
+  | 'webhook_unexpected_response'
   | 'webhook_unexpected_status'
   | 'webhook_unreachable';
 

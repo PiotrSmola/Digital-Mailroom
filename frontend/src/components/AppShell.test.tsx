@@ -81,8 +81,8 @@ describe('main navigation', () => {
     renderApp();
     const nav = screen.getByRole('navigation', { name: 'Nawigacja główna' });
 
-    // Admin fixtures: four documents in NEEDS_REVIEW (04, 06, 10, 14), two FAILED.
-    expect(await within(nav).findByRole('link', { name: 'Skrzynka (4 do sprawdzenia)' })).toBeInTheDocument();
+    // Admin fixtures: six documents in NEEDS_REVIEW (04, 06, 10, 14, 15, 16), two FAILED.
+    expect(await within(nav).findByRole('link', { name: 'Skrzynka (6 do sprawdzenia)' })).toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Błędy (2 z błędem)' })).toBeInTheDocument();
   });
 

@@ -84,12 +84,12 @@ function unknownNeedingReview() {
 }
 
 describe('lists', () => {
-  it('admins see all 14 fixtures, newest first, with counts per status', async () => {
+  it('admins see all 16 fixtures, newest first, with counts per status', async () => {
     mockDb.signInAs(ADMIN);
     const { documents } = await gqlRequest(LIST, {});
 
-    expect(documents.totalCount).toBe(14);
-    expect(documents.statusCounts.find((entry) => entry.status === 'NEEDS_REVIEW')?.count).toBe(4);
+    expect(documents.totalCount).toBe(16);
+    expect(documents.statusCounts.find((entry) => entry.status === 'NEEDS_REVIEW')?.count).toBe(6);
     expect(documents.nodes[0]?.file.filename).toBe('zapytanie-o-termin-kursu.eml');
   });
 
@@ -162,7 +162,7 @@ describe('actions', () => {
     mockDb.signInAs(ACCOUNTING_REVIEWER);
     const result = await approveDocument(INVOICE_NEEDS_REVIEW, { version: 5 });
 
-    expect(result).toEqual({ id: INVOICE_NEEDS_REVIEW, status: 'APPROVED', version: 6, department: 'accounting', resumedStage: null });
+    expect(result).toEqual({ id: INVOICE_NEEDS_REVIEW, status: 'APPROVED', version: 6, assignmentVersion: 1, department: 'accounting', resumedStage: null });
     const document = mockDb.find(INVOICE_NEEDS_REVIEW);
     expect(document?.final).toEqual(document?.extracted);
     expect(document?.review).toMatchObject({ decision: 'approved', reviewer: ACCOUNTING_REVIEWER, correctedFields: [] });
@@ -328,7 +328,10 @@ describe('contract 1.1: validate, final findings, stuck retry, duplicates, files
 
   it('the mock rules give the backend findings of every fixture', () => {
     for (const document of mockDb.all()) {
-      const rules = document.findings.filter((finding) => finding.stage === 'validate');
+      // The rules alone: the supplier-account finding comes from the account history, not the invoice.
+      const rules = document.findings.filter(
+        (finding) => finding.stage === 'validate' && finding.code !== 'new_supplier_account' && finding.code !== 'bank_account_changed',
+      );
       if (document.extracted && 'number' in document.extracted && rules.length) {
         const { findings } = validateInvoice(document.extracted, { referenceDate: document.referenceDate });
         expect(findings, document.file.filename).toEqual(rules.map((finding) => Object.fromEntries(Object.entries(finding).filter(([key]) => key !== '__typename'))));
@@ -359,9 +362,9 @@ describe('contract 1.1: validate, final findings, stuck retry, duplicates, files
 
     const document = mockDb.find(INVOICE_NEEDS_REVIEW);
     expect(document?.status).toBe('APPROVED');
-    expect(document?.finalFindings).toEqual(validateResponse.findings.filter((finding) => finding.code !== 'new_bank_account'));
-    expect(document?.finalFieldStates.filter((entry) => entry.path !== 'payment.bankAccount'))
-      .toEqual(validateResponse.fieldStates.filter((entry) => entry.path !== 'payment.bankAccount'));
+    // The same result as `POST /validate` (the supplier's first account included: passed, informational).
+    expect(document?.finalFindings).toEqual(validateResponse.findings);
+    expect(document?.finalFieldStates).toEqual(validateResponse.fieldStates);
     expect(document?.finalFieldStates.find((entry) => entry.path === 'payment.bankAccount'))
       .toMatchObject({ state: 'confirmed', rule: null, findings: [] });
     // The pipeline's findings about `extracted` stay as they were.

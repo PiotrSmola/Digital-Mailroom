@@ -29,14 +29,14 @@ const ID = '0b8c4aff-1755-571b-afbf-a413d22621a7';
 const OTHER = '7b929e10-06ee-5210-a735-6bea687998e3';
 const at = '2026-11-23T09:41:07.172Z';
 
-const changed = (id: string, version: number): DocumentEvent => ({ type: 'document.status_changed', id, status: 'APPROVED', department: 'accounting', at, version });
+const changed = (id: string, version: number): DocumentEvent => ({ type: 'document.status_changed', id, status: 'APPROVED', department: 'accounting', at, version, assignmentVersion: 1 });
 
 function setup() {
   const queryClient = new QueryClient();
-  const detailData = { document: { id: ID, version: 5 } };
+  const detailData = { document: { id: ID, version: 5, assignmentVersion: 1 } };
   queryClient.setQueryData(queryKeys.documents.list({ page: 1 }), { nodes: [] });
   queryClient.setQueryData(queryKeys.documents.detail(ID), detailData);
-  queryClient.setQueryData(queryKeys.documents.detail(OTHER), { document: { id: OTHER, version: 7 } });
+  queryClient.setQueryData(queryKeys.documents.detail(OTHER), { document: { id: OTHER, version: 7, assignmentVersion: 1 } });
   queryClient.setQueryData(queryKeys.failed.list({}), { nodes: [] });
   queryClient.setQueryData(queryKeys.stats.range({ from: '2026-11-01', to: '2026-11-23' }), {});
   queryClient.setQueryData(queryKeys.me, { id: 'u' });
@@ -97,7 +97,7 @@ describe('timing', () => {
     const start = Date.now();
     // An event every second for a minute.
     for (let second = 0; second < 60; second++) {
-      invalidator.handleEvent({ type: 'document.created', id: `n${String(second)}`, status: 'RECEIVED', department: null, at, version: 1 });
+      invalidator.handleEvent({ type: 'document.created', id: `n${String(second)}`, status: 'RECEIVED', department: null, at, version: 1, assignmentVersion: 1 });
       vi.advanceTimersByTime(1000);
       spyStats();
     }
@@ -190,14 +190,14 @@ describe('rules', () => {
   it('events never patch cached data (identity of the cached objects is unchanged)', () => {
     const { invalidator, queryClient, detailData } = setup();
     invalidator.handleEvent(changed(ID, 6));
-    invalidator.handleEvent({ type: 'document.created', id: 'n', status: 'RECEIVED', department: null, at, version: 1 });
+    invalidator.handleEvent({ type: 'document.created', id: 'n', status: 'RECEIVED', department: null, at, version: 1, assignmentVersion: 1 });
     vi.advanceTimersByTime(BATCH_MS);
     expect(queryClient.getQueryData(queryKeys.documents.detail(ID))).toBe(detailData);
   });
 
   it('document.removed also refreshes the errors view and the statistics', () => {
     const { invalidator, stale, statsCalls } = setup();
-    invalidator.handleEvent({ type: 'document.removed', id: ID, at, version: 6 });
+    invalidator.handleEvent({ type: 'document.removed', id: ID, at, version: 6, assignmentVersion: 1 });
     vi.advanceTimersByTime(BATCH_MS);
     expect(stale(queryKeys.failed.list({}))).toBe(true);
     expect(statsCalls()).toBe(1);
@@ -205,7 +205,7 @@ describe('rules', () => {
 
   it('document.removed marks the id at once (not after the batch window), other ids stay', () => {
     const { invalidator } = setup();
-    invalidator.handleEvent({ type: 'document.removed', id: ID, at, version: 6 });
+    invalidator.handleEvent({ type: 'document.removed', id: ID, at, version: 6, assignmentVersion: 1 });
     expect(isDocumentRemoved(ID)).toBe(true);
     expect(isDocumentRemoved(OTHER)).toBe(false);
   });
@@ -257,12 +257,12 @@ describe('live updates in the shell (mock WebSocket, real timers)', () => {
 
   it('an approval by someone else refreshes the counts in the navigation by itself', async () => {
     renderApp('/', { routes: shellRoutes });
-    expect(await within(nav()).findByRole('link', { name: 'Skrzynka (4 do sprawdzenia)' })).toBeInTheDocument();
+    expect(await within(nav()).findByRole('link', { name: 'Skrzynka (6 do sprawdzenia)' })).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 100)); // let the socket connect
 
     await approveDocument(ID, { version: 5 });
 
-    expect(await within(nav()).findByRole('link', { name: 'Skrzynka (3 do sprawdzenia)' })).toBeInTheDocument();
+    expect(await within(nav()).findByRole('link', { name: 'Skrzynka (5 do sprawdzenia)' })).toBeInTheDocument();
   });
 
   it('a document that leaves a reviewer scope is marked removed and counted out', async () => {

@@ -69,7 +69,7 @@
     "columns": {
       "document": "Document",
       "status": "Status",
-      "counterparty": "Seller",
+      "counterparty": "From / counterparty",
       "gross": "Gross amount",
       "received": "Received",
       "department": "Department"
@@ -77,6 +77,13 @@
     "unclassified": "Not classified yet",
     "noDepartment": "No department",
     "number": "No. {{number}}",
+    "traineeNumber": "Trainee no. {{number}}",
+    "roles": {
+      "seller": "Seller",
+      "sender": "Sender",
+      "trainee": "Trainee",
+      "subject": "Subject"
+    },
     "none": "No data",
     "new": "New",
     "receivedAt": "Received {{date}}",

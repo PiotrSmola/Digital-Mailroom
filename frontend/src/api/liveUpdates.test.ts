@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BATCH_MS, cachedDocumentVersion, createLiveInvalidator, isDocumentRemoved, STATS_INTERVAL_MS } from './liveUpdates';
+import { BATCH_MS, cachedDocumentVersions, createLiveInvalidator, isDocumentRemoved, isNewerThan, STATS_INTERVAL_MS } from './liveUpdates';
 import { queryKeys } from './queryKeys';
 import type { DocumentEvent } from './types';
 
@@ -12,7 +12,7 @@ function setup() {
   const queryClient = new QueryClient();
   queryClient.setQueryData(queryKeys.documents.list({ page: 1 }), { nodes: [] });
   queryClient.setQueryData(queryKeys.documents.navCounts, {});
-  queryClient.setQueryData(queryKeys.documents.detail(ID), { document: { id: ID, version: 5 } });
+  queryClient.setQueryData(queryKeys.documents.detail(ID), { document: { id: ID, version: 5, assignmentVersion: 2 } });
   queryClient.setQueryData(queryKeys.documents.reviewHistory(ID), { pages: [] });
   queryClient.setQueryData(queryKeys.failed.list({}), { nodes: [] });
   queryClient.setQueryData(queryKeys.stats.range({ from: '2026-11-01', to: '2026-11-23' }), {});
@@ -22,13 +22,14 @@ function setup() {
   return { queryClient, invalidator, stale };
 }
 
-const changed = (version: number): DocumentEvent => ({
+const changed = (version: number, assignmentVersion = 1): DocumentEvent => ({
   type: 'document.status_changed',
   id: ID,
   status: 'APPROVED',
   department: 'accounting',
   at,
   version,
+  assignmentVersion,
 });
 
 beforeEach(() => {
@@ -42,7 +43,7 @@ afterEach(() => {
 describe('live invalidation', () => {
   it('document.created invalidates the lists and failedDocuments after the batch window', () => {
     const { invalidator, stale } = setup();
-    invalidator.handleEvent({ type: 'document.created', id: 'new', status: 'RECEIVED', department: null, at, version: 1 });
+    invalidator.handleEvent({ type: 'document.created', id: 'new', status: 'RECEIVED', department: null, at, version: 1, assignmentVersion: 1 });
 
     expect(stale(queryKeys.documents.list({ page: 1 }))).toBe(false);
     vi.advanceTimersByTime(BATCH_MS);
@@ -80,7 +81,7 @@ describe('live invalidation', () => {
     const { queryClient, invalidator } = setup();
     const spy = vi.spyOn(queryClient, 'invalidateQueries');
     for (let i = 0; i < 10; i++) {
-      invalidator.handleEvent({ type: 'document.created', id: `n${String(i)}`, status: 'RECEIVED', department: null, at, version: 1 });
+      invalidator.handleEvent({ type: 'document.created', id: `n${String(i)}`, status: 'RECEIVED', department: null, at, version: 1, assignmentVersion: 1 });
     }
     vi.advanceTimersByTime(BATCH_MS);
 
@@ -107,7 +108,7 @@ describe('live invalidation', () => {
 
   it('document.removed drops the cached document, marks it removed and refreshes the lists', () => {
     const { queryClient, invalidator, stale } = setup();
-    invalidator.handleEvent({ type: 'document.removed', id: ID, at, version: 6 });
+    invalidator.handleEvent({ type: 'document.removed', id: ID, at, version: 6, assignmentVersion: 1 });
     vi.advanceTimersByTime(BATCH_MS);
 
     expect(queryClient.getQueryData(queryKeys.documents.detail(ID))).toBeUndefined();
@@ -130,11 +131,36 @@ describe('live invalidation', () => {
     expect(stale(queryKeys.me)).toBe(true);
   });
 
-  it('reads the cached version from the GraphQL result shape', () => {
+  it('reads the cached versions from the GraphQL result shape', () => {
     const { queryClient } = setup();
-    expect(cachedDocumentVersion(queryClient, ID)).toBe(5);
+    expect(cachedDocumentVersions(queryClient, ID)).toEqual({ version: 5, assignmentVersion: 2 });
+    queryClient.setQueryData(queryKeys.documents.detail(ID), { document: { id: ID, version: 4 } });
+    expect(cachedDocumentVersions(queryClient, ID)).toEqual({ version: 4, assignmentVersion: 0 });
     queryClient.setQueryData(queryKeys.documents.detail(ID), { document: null });
-    expect(cachedDocumentVersion(queryClient, ID)).toBeUndefined();
-    expect(cachedDocumentVersion(queryClient, 'other')).toBeUndefined();
+    expect(cachedDocumentVersions(queryClient, ID)).toBeUndefined();
+    expect(cachedDocumentVersions(queryClient, 'other')).toBeUndefined();
+  });
+
+  it('compares (version, assignmentVersion) as a pair (events.md)', () => {
+    const cached = { version: 5, assignmentVersion: 2 };
+    expect(isNewerThan({ version: 6, assignmentVersion: 1 }, cached)).toBe(true);
+    expect(isNewerThan({ version: 5, assignmentVersion: 3 }, cached)).toBe(true);
+    expect(isNewerThan({ version: 5, assignmentVersion: 2 }, cached)).toBe(false);
+    expect(isNewerThan({ version: 4, assignmentVersion: 9 }, cached)).toBe(false);
+  });
+
+  it('refetches the detail and its journal on an assignment-only change (same version, newer assignment)', () => {
+    const { invalidator, stale } = setup();
+    invalidator.handleEvent(changed(5, 3));
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(stale(queryKeys.documents.detail(ID))).toBe(true);
+    expect(stale(queryKeys.documents.reviewHistory(ID))).toBe(true);
+  });
+
+  it('skips the detail for an event with the same pair it already shows', () => {
+    const { invalidator, stale } = setup();
+    invalidator.handleEvent(changed(5, 2));
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(stale(queryKeys.documents.detail(ID))).toBe(false);
   });
 });

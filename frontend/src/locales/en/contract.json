@@ -73,7 +73,8 @@
       "seller_nip": "Seller NIP",
       "buyer_nip": "Buyer NIP",
       "bank_account": "Bank account",
-      "new_bank_account": "New supplier bank account",
+      "bank_account_changed": "Changed supplier account",
+      "new_supplier_account": "First supplier account",
       "exemption_basis": "VAT exemption basis",
       "buyer_organization": "Buyer",
       "seller_not_buyer": "Seller tax ID",
@@ -151,6 +152,7 @@
       "webhook_server_error": "Receiver server error",
       "webhook_rejected": "Delivery rejected by the receiver",
       "webhook_unexpected_status": "Unexpected receiver response",
+      "webhook_unexpected_response": "Unexpected receiver response body",
       "unexpected_error": "Unexpected stage error",
       "stage_timeout": "The stage took too long",
       "invalid_stage_result": "The stage returned an invalid result",
@@ -176,6 +178,13 @@
       "reject": "Reject",
       "retry": "Retry",
       "reclassify": "Change type"
+    },
+    "ReviewAction": {
+      "assign": "Changed the assignment",
+      "approve": "Approved the document",
+      "reject": "Rejected the document",
+      "retry": "Retried processing",
+      "reclassify": "Changed the document type"
     },
     "ReviewDecision": {
       "approved": "Approved",
@@ -214,6 +223,28 @@
     "6": "Bank transfer",
     "7": "Mobile payment"
   },
+  "recordCodes": {
+    "requestKind": {
+      "access_extension": "Access extension",
+      "certificate_duplicate": "Certificate duplicate",
+      "fee_refund": "Fee refund",
+      "date_change": "Date change",
+      "other": "Other request"
+    },
+    "emailCategory": {
+      "enrolment": "Enrolment",
+      "payments": "Payments",
+      "platform": "E-learning platform",
+      "certificates": "Certificates",
+      "complaint": "Complaint",
+      "other": "Other matter"
+    },
+    "urgency": {
+      "low": "Low",
+      "normal": "Normal",
+      "high": "High"
+    }
+  },
   "findings": {
     "line_positions": {
       "not_sequential": "The invoice lines are not numbered in order: {{positions}}."
@@ -250,9 +281,11 @@
       "missing": "No bank account for the transfer.",
       "checksum": "Bank account {{bank_account}} has wrong check digits."
     },
-    "new_bank_account": {
-      "default": "The invoice uses a new bank account {{account}}. Previously confirmed accounts are {{known_accounts}}.",
-      "first": "Check bank account {{account}}. This supplier has no previously confirmed accounts."
+    "bank_account_changed": {
+      "default": "Bank account {{account}} is not one this supplier used before. Previously confirmed: {{known_accounts}}. Confirm the change with the supplier before approving."
+    },
+    "new_supplier_account": {
+      "default": "This is the first bank account of this supplier: {{account}}. Approving the invoice confirms it for their next invoices."
     },
     "exemption_basis": {
       "missing": "The invoice has VAT-exempt lines but no exemption basis.",
@@ -275,7 +308,7 @@
       "invalid_format": "Trainee number {{trainee_number}} must start with K followed by six digits."
     },
     "request_kind": {
-      "not_allowed": "Request kind {{request_kind}} is not supported. Allowed kinds are {{allowed}}."
+      "not_allowed": "Request kind {{request_kind}} is not supported. Allowed kinds: {{allowed}}."
     },
     "trainee_registry": {
       "unknown_trainee": "Trainee number {{trainee_number}} was not found in the registry.",
@@ -290,10 +323,10 @@
       "invalid_address": "{{sender}} is not a valid sender email address."
     },
     "email_category": {
-      "not_allowed": "Email category {{category}} is not supported. Allowed categories are {{allowed}}."
+      "not_allowed": "Email category {{category}} is not supported. Allowed categories: {{allowed}}."
     },
     "email_urgency": {
-      "not_allowed": "Urgency level {{urgency}} is not supported. Allowed levels are {{allowed}}."
+      "not_allowed": "Urgency level {{urgency}} is not supported. Allowed levels: {{allowed}}."
     },
     "unknown_doc_type": {
       "default": "The document type could not be recognised automatically. Choose the type by hand."
@@ -356,6 +389,8 @@
       "document_data_not_supported": "Data cannot be saved for this document type yet.",
       "note_required": "With “Other reason”, add an explanation.",
       "invalid_review_assignee": "This user cannot take the review. Choose another user.",
+      "assignment_version_conflict": "The assignment changed in the meantime. The view now shows the current one: check it and try again.",
+      "review_assigned_elsewhere": "Someone else is handling this review now, so you cannot decide on it. The view now shows the current state.",
       "invalid_cursor": "The list changed in the meantime. Go back to the first page.",
       "invalid_date_range": "Invalid date range: the start cannot be after the end, and the range cannot exceed 366 days.",
       "network_error": "No connection to the server. Check the network and try again.",

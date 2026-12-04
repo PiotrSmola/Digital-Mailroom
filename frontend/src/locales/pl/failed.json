@@ -48,14 +48,15 @@
     "llm_provider_not_configured": "Ponów, gdy administrator włączy odczyt automatyczny.",
     "llm_provider_unavailable": "Ponów, gdy usługa znów działa.",
     "llm_request_rejected": "Ponowienie zwykle nie pomaga (np. dokument jest za długi dla modelu). Odrzuć dokument albo zgłoś problem administratorowi.",
-    "export_invalid_data": "Brak poprawnych danych faktury",
-    "no_exporter_for_type": "Brak eksportera dla typu dokumentu",
-    "webhook_timeout": "Przekroczono czas dostawy",
-    "webhook_unreachable": "Odbiorca jest niedostępny",
-    "webhook_busy": "Odbiorca jest zajęty",
-    "webhook_server_error": "Błąd serwera odbiorcy",
-    "webhook_rejected": "Odbiorca odrzucił dostawę",
-    "webhook_unexpected_status": "Nieoczekiwana odpowiedź odbiorcy",
+    "export_invalid_data": "Popraw dane faktury i zatwierdź ją ponownie, a potem ponów eksport.",
+    "no_exporter_for_type": "Ten typ dokumentu nie trafia do systemu księgowego. Odrzuć dokument albo zmień jego typ.",
+    "webhook_timeout": "Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.",
+    "webhook_unreachable": "Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.",
+    "webhook_busy": "Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.",
+    "webhook_server_error": "Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.",
+    "webhook_rejected": "Popraw dane i zatwierdź ponownie.",
+    "webhook_unexpected_status": "Sprawdź adres i konfigurację systemu księgowego, potem ponów.",
+    "webhook_unexpected_response": "Sprawdź adres systemu księgowego (WEBHOOK_URL) i ponów.",
     "invalid_stage_input": "Ponów. Jeśli błąd wraca, odrzuć dokument."
   }
 }

@@ -878,7 +878,9 @@ describe('WebSocket events', () => {
     mockDb.settle();
     await reviewer.settleEvents();
 
-    expect(reviewer.events()).toEqual([{ type: 'document.removed', id: target.id, at: expect.any(String) as string, version: target.version + 1 }]);
+    expect(reviewer.events()).toEqual([
+      { type: 'document.removed', id: target.id, at: expect.any(String) as string, version: target.version + 1, assignmentVersion: 1 },
+    ]);
     expect(validateAgainst('WsServerMessage', reviewer.events()[0])).toEqual([]);
   });
 

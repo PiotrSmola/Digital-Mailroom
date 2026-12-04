@@ -71,6 +71,7 @@
   },
   "states": {
     "loading": "Wczytywanie…",
+    "loadingView": "Wczytywanie widoku…",
     "loadFailed": "Nie udało się wczytać danych",
     "empty": "Brak danych"
   },

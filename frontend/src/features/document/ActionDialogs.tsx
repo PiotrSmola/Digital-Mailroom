@@ -42,6 +42,8 @@ interface ApproveDialogProps {
    * (`validated`), or else those of the automatic reading; for a plain approval, the latter.
    */
   findings: readonly DetailFindingFragment[];
+  /** Informational findings of the same check (`new_supplier_account`): said, never blocking. */
+  notes?: readonly DetailFindingFragment[];
   /** The findings come from checking the corrected data. */
   validated: boolean;
   /** Rules that hold for the corrected data (when `validated`). */
@@ -70,6 +72,7 @@ export function ApproveDialog({
   mode,
   changes,
   findings,
+  notes = [],
   validated,
   passedCount,
   fieldStates = [],
@@ -89,7 +92,7 @@ export function ApproveDialog({
   const show = (path: string, value: unknown) => formatFieldValue(kindOfPath(path), value, language, labels) ?? t('form.empty');
   const message = dialogError(error);
   const corrections = mode === 'corrections';
-  const confirmsAccount = findings.some((finding) => finding.code === 'new_bank_account');
+  const confirmsAccount = findings.some((finding) => finding.code === 'bank_account_changed');
   // A plain approval with no failed rule asks only because fields are still unconfirmed.
   const onlyUncertain = !corrections && findings.length === 0;
   const stateOf = new Map(fieldStates.map((entry) => [entry.path, entry.state]));
@@ -170,6 +173,12 @@ export function ApproveDialog({
             </ul>
           </section>
         ) : null}
+
+        {notes.map((note) => (
+          <Notice key={`${note.code}-${note.field ?? ''}`} tone="info">
+            {findingMessage(note, language)}
+          </Notice>
+        ))}
 
         {uncertainLeft > 0 ? (
           onlyUncertain ? (

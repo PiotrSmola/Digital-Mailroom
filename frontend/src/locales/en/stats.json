@@ -1,6 +1,4 @@
 {
-  "exportCsv": "Download invoices as CSV",
-  "exportXml": "Download invoices as XML",
   "title": "Statistics",
   "description": "Throughput, time to a decision, stage durations, failure and manual review rates.",
   "loading": "Loading statistics…",
@@ -74,5 +72,14 @@
     "title": "No documents were received in this period",
     "body": "Pick a longer period or other days.",
     "action": "Show the last 90 days"
+  },
+  "export": {
+    "button": "Export approved invoices",
+    "period": "Invoices received {{from}} – {{to}}",
+    "csv": "CSV",
+    "csvHint": "For a spreadsheet",
+    "xml": "XML",
+    "xmlHint": "For an accounting system",
+    "failed": "The export could not be downloaded"
   }
 }

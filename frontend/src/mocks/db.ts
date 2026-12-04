@@ -4,7 +4,7 @@
 // uploaded, retried and reclassified documents on with timed status changes. Every change
 // is announced to subscribers, which is what the mocked WebSocket sends on.
 import { DEPARTMENT_OF_TYPE, type Stage } from '../api/enums';
-import type { DocumentData, Finding, Invoice, ReviewHistoryEntry, ReviewHistoryPage, StageRun } from '../api/generated/schema';
+import type { DocumentData, Finding, Invoice, ReviewAction, ReviewHistoryEntry, ReviewHistoryPage, StageRun } from '../api/generated/schema';
 import type {
   ActionResult,
   ApproveRequest,
@@ -24,7 +24,7 @@ import type {
 import { computeActions, isProcessing, isStuck, STAGE_OF_PROCESSING_STATUS } from './actions';
 import { fixtureDocuments, MOCK_PASSWORD, MOCK_USERS, type DocumentRecord } from './fixtures';
 import { isValidNip, isValidNrb, validateInvoice } from './rules';
-import { assigneeOptions, canSee, reviewPending } from './scope';
+import { assignedElsewhere, assigneeOptions, canSee, reviewPending, visibleAssignee } from './scope';
 import { validateInvoiceInput } from './validate';
 
 export { computeActions } from './actions';
@@ -110,8 +110,15 @@ export function warsawDate(date: Date): string {
   }).format(date);
 }
 
-function summaryOf(data: DocumentData | null | undefined): DocumentRecord['summary'] {
-  if (!data || !('number' in data)) return null;
+/** `Document.summary` as the backend builds it per type (`api/graphql/types.py`). */
+export function summaryOf(data: DocumentData | null | undefined): DocumentRecord['summary'] {
+  if (!data) return null;
+  if ('fullName' in data) {
+    return { reference: data.traineeNumber, counterpartyName: data.fullName, counterpartyNip: null, totalGross: null, currency: null, issueDate: data.requestDate ?? null };
+  }
+  if ('sender' in data) {
+    return { reference: data.subject ?? null, counterpartyName: data.sender, counterpartyNip: null, totalGross: null, currency: null, issueDate: null };
+  }
   return {
     reference: data.number,
     counterpartyName: data.seller.name,
@@ -370,6 +377,18 @@ export class MockDb {
     return document;
   }
 
+  /**
+   * Applies an assignment change (contract D3): only `assignmentVersion` moves; `version`
+   * and `updatedAt` stay, and the event carries the unchanged status and version.
+   */
+  private updateAssignment(document: DocumentRecord, mutate: (document: DocumentRecord) => void): DocumentRecord {
+    const before = { department: document.department, uploadedBy: document.uploadedBy };
+    mutate(document);
+    document.assignmentVersion += 1;
+    this.emit({ kind: 'changed', before, after: document, at: iso(this.now()) });
+    return document;
+  }
+
   private stageRun(stage: Stage, startedAt: Date, durationMs: number, model: string | null = null): StageRun {
     this.nextStageRunId += 1;
     return {
@@ -405,6 +424,7 @@ export class MockDb {
       id: document.id,
       status: document.status,
       version: document.version,
+      assignmentVersion: document.assignmentVersion,
       department: document.department ?? null,
       resumedStage,
     };
@@ -432,6 +452,7 @@ export class MockDb {
     const document: DocumentRecord = {
       id,
       version: 1,
+      assignmentVersion: 1,
       status: 'RECEIVED',
       docType: null,
       department: null,
@@ -469,30 +490,57 @@ export class MockDb {
 
   // ----------------------------------------------------------------- actions
 
+  /** `reviewHistory(documentId, beforeSequence)`: newest first, pages of 20 by `sequence`. */
   reviewHistory(user: User, id: string, before?: number | null): ReviewHistoryPage {
     const document = this.find(id);
     const history = document && canSee(user, document) ? this.history.get(id) ?? [] : [];
-    const entries = history.filter((entry) => before == null || entry.version < before).slice(0, 21);
-    return { entries: entries.slice(0, 20), nextBeforeVersion: entries.length > 20 ? entries[19]?.version ?? null : null };
+    const entries = history.filter((entry) => before == null || entry.sequence < before).slice(0, 21);
+    return { entries: entries.slice(0, 20), nextBeforeSequence: entries.length > 20 ? entries[19]?.sequence ?? null : null };
   }
 
-  private reviewUpdate(document: DocumentRecord, user: User, action: string, mutate: (doc: DocumentRecord) => void, stage?: Stage): void {
-    const view = (doc: DocumentRecord) => ({
+  /** What the journal compares before and after an action (README, "Review history"). */
+  private journalView(doc: DocumentRecord, action: ReviewAction) {
+    return {
       status: doc.status, docType: doc.docType, department: doc.department,
-      dueOn: doc.reviewAssignment?.dueOn, assignee: doc.reviewAssignment?.assignee?.displayName,
+      assignee: { id: doc.reviewAssignment?.assignee?.id, displayName: doc.reviewAssignment?.assignee?.displayName },
+      dueOn: doc.reviewAssignment?.dueOn,
       reason: doc.review?.rejectionReason, note: doc.review?.note,
       invoice: action === 'approve' && doc.docType === 'invoice' ? doc.final ?? doc.extracted : null,
-    });
-    const before = leaves(view(document));
-    this.update(document, mutate);
-    const after = leaves({ ...view(document), stage });
+    };
+  }
+
+  /** Writes a journal entry with the leaves that differ between two views. */
+  private journal(document: DocumentRecord, user: User, action: ReviewAction, before: Map<string, unknown>, after: Map<string, unknown>, at: string): void {
     const value = (item: unknown) => typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean' ? String(item) : null;
     const changes = [...new Set([...before.keys(), ...after.keys()])]
       .filter((path) => (before.get(path) ?? null) !== (after.get(path) ?? null))
       .map((path) => ({ path, before: value(before.get(path)), after: value(after.get(path)) }));
     const entries = this.history.get(document.id) ?? [];
-    entries.unshift({ version: document.version, actorName: user.displayName, action, at: document.updatedAt, changes });
+    const sequence = (entries[0]?.sequence ?? 0) + 1;
+    entries.unshift({ sequence, version: document.version, actorName: user.displayName, action, at, changes });
     this.history.set(document.id, entries);
+  }
+
+  private reviewUpdate(document: DocumentRecord, user: User, action: ReviewAction, mutate: (doc: DocumentRecord) => void, stage?: Stage): void {
+    const assignment = { assignee: document.reviewAssignment?.assignee ?? null, dueOn: document.reviewAssignment?.dueOn ?? null };
+    const before = leaves(this.journalView(document, action));
+    this.update(document, (doc) => {
+      mutate(doc);
+      // A move to another department cleared the assignment (D5): its own counter moves too.
+      if ((doc.reviewAssignment?.assignee ?? null) !== assignment.assignee || (doc.reviewAssignment?.dueOn ?? null) !== assignment.dueOn) {
+        doc.assignmentVersion += 1;
+      }
+    });
+    const after = leaves({ ...this.journalView(document, action), stage });
+    this.journal(document, user, action, before, after, document.updatedAt);
+  }
+
+  /**
+   * The decision endpoints refuse a reviewer while another reviewer holds the pending
+   * review (`403 review_assigned_elsewhere`, contract D4); admins and the assignee act.
+   */
+  private requireNotAssignedElsewhere(user: User, document: DocumentRecord): void {
+    if (assignedElsewhere(user, document)) throw new MockApiError(403, 'review_assigned_elsewhere');
   }
 
   /** NEEDS_REVIEW and a known type, or the 409 the contract gives (approve, validate). */
@@ -545,14 +593,20 @@ export class MockDb {
       const previous = final.payment.bankAccount;
       if (previous && isValidNrb(previous)) known.add(previous);
     }
-    return known.has(account) ? null : {
-      code: 'new_bank_account', stage: 'validate', kind: null, passed: false,
+    if (known.has(account)) return null;
+    // No human-approved account yet: an informational, passed finding that never blocks.
+    if (known.size === 0) {
+      return { code: 'new_supplier_account', stage: 'validate', kind: null, passed: true, field: 'payment.bankAccount', params: { account } };
+    }
+    return {
+      code: 'bank_account_changed', stage: 'validate', kind: null, passed: false,
       field: 'payment.bankAccount', params: { account, known_accounts: [...known].sort().join(',') },
     };
   }
 
   approve(user: User, id: string, request: ApproveRequest): ActionResult {
     const document = this.findVisible(user, id);
+    this.requireNotAssignedElsewhere(user, document);
     this.checkVersion(document, request.version);
     this.requireReviewable(document);
     let final: Invoice | null;
@@ -567,8 +621,10 @@ export class MockDb {
       }
     } else {
       final = this.correctedInvoice(document, request.data);
-      // The rules run again on what the person approved; failures do not block.
-      rules = this.rulesFor(document, final);
+      // The rules run again on what the person approved, with the supplier-account check:
+      // the same result `POST /validate` gave. Failures do not block.
+      const account = this.accountWarning(document, final);
+      rules = this.rulesFor(document, final, account ? [account] : []);
     }
     this.reviewUpdate(document, user, 'approve', (doc) => {
       doc.status = 'APPROVED';
@@ -589,6 +645,7 @@ export class MockDb {
 
   reject(user: User, id: string, request: RejectRequest): ActionResult {
     const document = this.findVisible(user, id);
+    this.requireNotAssignedElsewhere(user, document);
     this.checkVersion(document, request.version);
     if (document.status !== 'NEEDS_REVIEW' && document.status !== 'FAILED') {
       throw new MockApiError(409, 'document_not_rejectable', { status: document.status });
@@ -617,6 +674,7 @@ export class MockDb {
    */
   retry(user: User, id: string, request: RetryRequest): ActionResult {
     const document = this.findVisible(user, id);
+    this.requireNotAssignedElsewhere(user, document);
     this.checkVersion(document, request.version);
     if (isProcessing(document.status)) {
       if (user.role !== 'admin' || !isStuck(document, this.now())) {
@@ -639,34 +697,54 @@ export class MockDb {
     return this.result(document, stage);
   }
 
+  /**
+   * `POST /assignment` (contract D3): its own counter, `assignmentVersion`
+   * (`409 assignment_version_conflict`); a change moves only that counter, a no-op writes
+   * and announces nothing. A reviewer takes an unassigned review, changes the due date of
+   * their own or releases it; an admin assigns anyone who can see the document.
+   */
   assignReview(user: User, id: string, request: ReviewAssignmentRequest): ActionResult {
     const document = this.findVisible(user, id);
-    this.checkVersion(document, request.version);
     if (!reviewPending(document)) {
       throw new MockApiError(409, 'document_not_reviewable', { status: document.status });
     }
-    const options = assigneeOptions(user, document);
-    if (!options || (user.role !== 'admin' && !document.reviewAssignment?.assignee && !request.assigneeId)) {
+    if (request.assignmentVersion !== document.assignmentVersion) {
+      throw new MockApiError(409, 'assignment_version_conflict', { assignmentVersion: document.assignmentVersion });
+    }
+    const owner = visibleAssignee(document);
+    if (user.role !== 'admin' && ((owner && owner.id !== user.id) || (!owner && !request.assigneeId))) {
       throw new MockApiError(403, 'forbidden');
     }
+    if (user.role !== 'admin' && request.assigneeId && request.assigneeId !== user.id) {
+      throw new MockApiError(422, 'invalid_review_assignee');
+    }
+    const options = assigneeOptions(user, document) ?? [];
     const assignee = options.find((option) => option.id === request.assigneeId) ?? null;
     if (request.assigneeId && !assignee) throw new MockApiError(422, 'invalid_review_assignee');
-    this.reviewUpdate(document, user, 'assign', (doc) => {
+    if ((owner?.id ?? null) === (assignee?.id ?? null) && (document.reviewAssignment?.dueOn ?? null) === request.dueOn) {
+      return this.result(document, null);
+    }
+    const before = leaves(this.journalView(document, 'assign'));
+    this.updateAssignment(document, (doc) => {
       doc.reviewAssignment = { assignee, dueOn: request.dueOn, overdue: false };
     });
+    const after = leaves(this.journalView(document, 'assign'));
+    this.journal(document, user, 'assign', before, after, iso(this.now()));
     return this.result(document, null);
   }
 
   reclassify(user: User, id: string, request: ReclassifyRequest): ActionResult {
     const document = this.findVisible(user, id);
+    this.requireNotAssignedElsewhere(user, document);
     this.checkVersion(document, request.version);
     if (document.status !== 'NEEDS_REVIEW') {
       throw new MockApiError(409, 'document_not_reclassifiable', { status: document.status });
     }
     this.reviewUpdate(document, user, 'reclassify', (doc) => {
       doc.docType = request.docType;
+      // Into another department: the assignee and the due date go (D5).
       if (doc.reviewAssignment && doc.department !== DEPARTMENT_OF_TYPE[request.docType]) {
-        doc.reviewAssignment.assignee = null;
+        doc.reviewAssignment = { ...doc.reviewAssignment, assignee: null, dueOn: null };
       }
       doc.department = DEPARTMENT_OF_TYPE[request.docType];
       doc.status = 'CLASSIFIED';
@@ -734,7 +812,7 @@ export class MockDb {
             doc.status = 'NEEDS_REVIEW';
             if (doc.extracted && 'number' in doc.extracted) {
               const warning = this.accountWarning(doc, doc.extracted);
-              doc.findings = doc.findings.filter((finding) => finding.code !== 'new_bank_account');
+              doc.findings = doc.findings.filter((finding) => finding.code !== 'bank_account_changed' && finding.code !== 'new_supplier_account');
               if (warning) doc.findings.push(warning);
             }
             doc.stageRuns.push(this.stageRun('validate', startedAt, 30));

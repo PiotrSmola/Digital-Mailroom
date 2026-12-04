@@ -35,6 +35,18 @@ export const STATUS_GROUPS = {
 export type StatusGroup = keyof typeof STATUS_GROUPS;
 export const STATUS_GROUP_KEYS = Object.keys(STATUS_GROUPS) as StatusGroup[];
 
+/**
+ * The tabs that can hold a pending review (README, "Review assignments": NEEDS_REVIEW, and
+ * an invoice whose export the receiver refused, which is FAILED). "My reviews" and
+ * "overdue" match pending reviews only, so the other tabs are empty with them.
+ */
+export const PENDING_GROUPS: readonly StatusGroup[] = ['needs_review', 'failed'];
+
+/** Whether a filter on pending reviews is on ("my reviews", "overdue"). */
+export function reviewFilterOn(filters: Pick<InboxFilters, 'assignedToMe' | 'reviewOverdue'>): boolean {
+  return filters.assignedToMe || filters.reviewOverdue;
+}
+
 export interface InboxFilters {
   status: StatusGroup | null;
   docType: DocType | null;

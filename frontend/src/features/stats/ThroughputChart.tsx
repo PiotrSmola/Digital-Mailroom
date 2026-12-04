@@ -31,6 +31,10 @@ function useWidth<T extends HTMLElement>(fallback: number) {
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
+    // Measured before the first paint: the guess would otherwise widen a narrow page for a
+    // frame (the observer reports only after layout).
+    const measured = Math.floor(element.clientWidth);
+    if (measured > 0) setWidth(measured);
     const observer = new ResizeObserver(([entry]) => {
       if (entry) setWidth(Math.floor(entry.contentRect.width));
     });

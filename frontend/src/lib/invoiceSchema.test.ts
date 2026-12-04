@@ -45,7 +45,8 @@ function line<T>(invoice: { lines: T[] }): T {
 
 const fixtureInvoices = fixtureDocuments().flatMap((document) =>
   (['extracted', 'final'] as const)
-    .filter((key) => document[key])
+    // Invoices only: trainee requests and e-mails have no corrections form.
+    .filter((key) => document[key]?.__typename === 'Invoice')
     .map((key) => ({ name: `${document.file.filename} ${key}`, invoice: withoutTypename(document[key]) })),
 );
 

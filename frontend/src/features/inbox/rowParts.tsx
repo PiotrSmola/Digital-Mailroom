@@ -38,18 +38,58 @@ export function FileKindIcon({ contentType, className }: { contentType: string; 
   return <Icon aria-hidden="true" className={cn('size-5 shrink-0 text-fg-muted', className)} />;
 }
 
-/** Display texts of one row, already formatted for the current language. */
+/** A value with its role for screen readers ("Seller: Biuro Kosiec"); on screen the value alone. */
+export interface RoleText {
+  role: string;
+  text: string;
+}
+
+/**
+ * Display texts of one row, already formatted for the current language. Who the document
+ * is from and its reference depend on the type (`Document.summary`): an invoice's seller
+ * and number, an e-mail's sender and subject, a trainee and their trainee number.
+ */
 export function useRowText() {
   const { t } = useTranslation(['inbox', 'contract']);
   const language = currentLanguage();
-  return (row: Row) => ({
-    docType: row.docType ? enumLabel('DocType', row.docType) : t('list.unclassified'),
-    department: row.department ? enumLabel('Department', row.department) : t('list.noDepartment'),
-    counterparty: row.summary?.counterpartyName ?? null,
-    number: row.summary?.reference ? t('list.number', { number: row.summary.reference }) : null,
-    gross: row.summary?.totalGross ? formatAmount(row.summary.totalGross, language, row.summary.currency ?? 'PLN') : null,
-    received: formatDateTime(row.receivedAt, language),
-  });
+  return (row: Row) => {
+    const summary = row.summary;
+    const name = summary?.counterpartyName ?? null;
+    const reference = summary?.reference ?? null;
+    let counterparty: RoleText | null;
+    let number: RoleText | null;
+    switch (row.docType) {
+      case 'customer_email':
+        counterparty = name ? { role: t('list.roles.sender'), text: name } : null;
+        number = reference ? { role: t('list.roles.subject'), text: reference } : null;
+        break;
+      case 'trainee_request':
+        counterparty = name ? { role: t('list.roles.trainee'), text: name } : null;
+        number = reference ? { role: '', text: t('list.traineeNumber', { number: reference }) } : null;
+        break;
+      default:
+        counterparty = name ? { role: t('list.roles.seller'), text: name } : null;
+        number = reference ? { role: '', text: t('list.number', { number: reference }) } : null;
+    }
+    return {
+      docType: row.docType ? enumLabel('DocType', row.docType) : t('list.unclassified'),
+      department: row.department ? enumLabel('Department', row.department) : t('list.noDepartment'),
+      counterparty,
+      number,
+      gross: summary?.totalGross ? formatAmount(summary.totalGross, language, summary.currency ?? 'PLN') : null,
+      received: formatDateTime(row.receivedAt, language),
+    };
+  };
+}
+
+/** A value with its role read first by screen readers (the column header is neutral). */
+export function WithRole({ value }: { value: RoleText }) {
+  return (
+    <>
+      {value.role ? <span className="sr-only">{value.role}: </span> : null}
+      {value.text}
+    </>
+  );
 }
 
 /** A missing value: a dash on screen, words for screen readers. */

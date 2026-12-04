@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { queryKeys } from '../../api/queryKeys';
 import { enumLabel } from '../../lib/codes';
-import { ACCOUNTING_REVIEWER, ADMIN, findPageHeading, renderApp } from '../../test/render';
+import { ACCOUNTING_REVIEWER, ADMIN, findPageHeading, findToast, renderApp } from '../../test/render';
 import { mockDb, server } from '../../test/server';
 
 const IDS = {
@@ -224,7 +224,7 @@ describe('document details: role and scope', () => {
     await user.click(within(dialog).getByRole('radio', { name: /Wiadomość od klienta/ }));
     expect(within(dialog).queryByText(/zniknie z Twojej skrzynki/)).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Zmień typ' }));
-    expect(await screen.findByText('Zmieniono typ dokumentu')).toBeInTheDocument();
+    expect(await findToast('Zmieniono typ dokumentu')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'zdjecie-dokumentu.jpg' })).toBeInTheDocument();
   });
 });
@@ -428,11 +428,11 @@ describe('document details: approving with corrections', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     // The changed field with the new value, and the remaining finding with its sentence.
     expect(within(dialog).getByText('Razem brutto')).toBeInTheDocument();
-    expect(within(dialog).getByRole('heading', { name: 'Pozostałe uwagi (2)' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Pozostała uwaga (1)' })).toBeInTheDocument();
     expect(within(dialog).getByText(/Suma brutto 3300,00.?zł nie równa się/)).toBeInTheDocument();
     // The button says that the person approves despite the findings.
     await user.click(within(dialog).getByRole('button', { name: /Zatwierdź/ }));
-    expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();
+    expect(await findToast('Zatwierdzono dokument')).toBeInTheDocument();
 
     const validate = calls.find((call) => call.url.endsWith('/validate'));
     const approve = calls.find((call) => call.url.endsWith('/approve'));
@@ -473,7 +473,10 @@ describe('document details: approving with corrections', () => {
 
     await user.click(approve);
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
-    expect(within(dialog).getByText(new RegExp(`Sprawdź rachunek ${newAccount}`))).toBeInTheDocument();
+    // No person has approved an account of this seller yet: an informational note, not a finding.
+    expect(within(dialog).getByText(/To pierwszy rachunek tego kontrahenta: 61 1090 1014 0000 0712 1981 2874/)).toBeInTheDocument();
+    // Only the totals rule the account change did not touch remains a finding.
+    expect(within(dialog).getByRole('heading', { name: 'Pozostała uwaga (1)' })).toBeInTheDocument();
   });
 
   it('turns a version conflict on approve into a notification and a refetch, and keeps what was typed', async () => {
@@ -534,7 +537,7 @@ describe('document details: rejecting', () => {
 
     await user.selectOptions(within(dialog).getByLabelText('Powód'), 'duplicate');
     await user.click(within(dialog).getByRole('button', { name: 'Odrzuć dokument' }));
-    expect(await screen.findByText('Odrzucono dokument')).toBeInTheDocument();
+    expect(await findToast('Odrzucono dokument')).toBeInTheDocument();
     expect(record(IDS.adminOnlyUnknown).review).toMatchObject({ rejectionReason: 'duplicate', note: null });
   });
 
@@ -546,7 +549,7 @@ describe('document details: rejecting', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Odrzucić dokument?' });
     await user.selectOptions(within(dialog).getByLabelText('Powód'), 'illegible');
     await user.click(within(dialog).getByRole('button', { name: 'Odrzuć dokument' }));
-    expect(await screen.findByText('Odrzucono dokument')).toBeInTheDocument();
+    expect(await findToast('Odrzucono dokument')).toBeInTheDocument();
     expect(record(IDS.failedScan).status).toBe('REJECTED');
   });
 });

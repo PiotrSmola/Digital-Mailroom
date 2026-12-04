@@ -31,7 +31,7 @@ function cardLinks(): string[] {
     .map((link) => link.textContent);
 }
 
-async function loaded(count = 14) {
+async function loaded(count = 16) {
   await waitFor(() => {
     expect(cardLinks()).toHaveLength(count);
   });
@@ -72,11 +72,11 @@ describe('inbox QA: filters and URL state', () => {
     expect(filtered).toBeGreaterThan(0);
     expect(filtered).toBeLessThanOrEqual(2);
     // Counts on the tabs follow the other filters.
-    expect(tab(/^Wszystkie/).textContent).not.toContain('(14)');
+    expect(tab(/^Wszystkie/).textContent).not.toContain('(16)');
   });
 
-  it('a department with no documents shows the filtered empty state, and clearing keeps the sort order', async () => {
-    const { router, user } = renderApp('/?department=trainee_office&sort=received_at_asc');
+  it('a department with no documents in the status shows the filtered empty state, and clearing keeps the sort order', async () => {
+    const { router, user } = renderApp('/?status=rejected&department=trainee_office&sort=received_at_asc');
     expect(await screen.findByRole('heading', { level: 2, name: 'Brak dokumentów dla tych filtrów' })).toBeInTheDocument();
     const clear = screen.getAllByRole('button', { name: 'Wyczyść filtry' }).slice(-1)[0];
     if (!clear) throw new Error('no clear button');
@@ -165,7 +165,7 @@ describe('inbox QA: live updates', () => {
     await waitFor(() => {
       expect(screen.getByTestId('inbox-live')).toHaveTextContent('2 nowe dokumenty.');
     });
-    expect(cardLinks()).toHaveLength(16);
+    expect(cardLinks()).toHaveLength(18);
   });
 
   it('does not announce or mark anything when the filter changes', async () => {
@@ -173,7 +173,7 @@ describe('inbox QA: live updates', () => {
     await loaded();
     await user.click(tab(/^Zatwierdzone/));
     await waitFor(() => {
-      expect(cardLinks().length).toBeLessThan(14);
+      expect(cardLinks().length).toBeLessThan(16);
     });
     expect(screen.getByTestId('inbox-live')).toBeEmptyDOMElement();
     expect(document.querySelector('[data-mark]')).toBeNull();
@@ -197,7 +197,7 @@ describe('inbox QA: live updates', () => {
     await waitFor(() => {
       expect(screen.getAllByText('Nie udało się wczytać dokumentów').length).toBeGreaterThan(0);
     });
-    expect(cardLinks()).toHaveLength(14);
+    expect(cardLinks()).toHaveLength(16);
   });
 });
 
@@ -276,7 +276,7 @@ describe('inbox QA: role scope', () => {
     expect(screen.getByTestId('inbox-live')).toBeEmptyDOMElement();
   });
 
-  it('an admin has the department filter and sees all 14', async () => {
+  it('an admin has the department filter and sees all 16', async () => {
     renderApp('/');
     await loaded();
     expect(screen.getByLabelText('Dział')).toBeInTheDocument();

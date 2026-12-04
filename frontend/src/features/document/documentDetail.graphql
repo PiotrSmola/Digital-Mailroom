@@ -1,10 +1,11 @@
 # The document details view: everything the review screen shows. Kept as the query's
-# data under queryKeys.documents.detail(id), with `version`, so live events can tell a
-# stale event from a new one.
+# data under queryKeys.documents.detail(id), with `version` and `assignmentVersion`, so live
+# events can tell a stale event from a new one.
 query DocumentDetail($id: ID!) {
   document(id: $id) {
     id
     version
+    assignmentVersion
     status
     docType
     department
@@ -185,9 +186,10 @@ fragment DetailCustomerEmail on CustomerEmail {
   summary
 }
 
-query DocumentReviewHistory($id: ID!, $beforeVersion: Int) {
-  reviewHistory(documentId: $id, beforeVersion: $beforeVersion) {
+query DocumentReviewHistory($id: ID!, $beforeSequence: Int) {
+  reviewHistory(documentId: $id, beforeSequence: $beforeSequence) {
     entries {
+      sequence
       version
       actorName
       action
@@ -198,6 +200,6 @@ query DocumentReviewHistory($id: ID!, $beforeVersion: Int) {
         after
       }
     }
-    nextBeforeVersion
+    nextBeforeSequence
   }
 }

@@ -2,7 +2,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 
+import { STAGE_ERROR_CODES } from '../../api/enums';
 import { queryKeys } from '../../api/queryKeys';
+import i18n, { LANGUAGES } from '../../lib/i18n';
 import { ACCOUNTING_REVIEWER, ADMIN, findPageHeading, renderApp } from '../../test/render';
 import { mockDb, server } from '../../test/server';
 
@@ -177,5 +179,22 @@ describe('FailedPage', () => {
     await user.click(screen.getByRole('button', { name: 'Spróbuj ponownie' }));
 
     expect(await screen.findByRole('heading', { level: 2, name: '2 dokumenty z błędem' })).toBeInTheDocument();
+  });
+});
+
+describe('next-step hints of the Errors view', () => {
+  it.each(LANGUAGES)('every stage error code has a hint that is not its label (%s)', (language) => {
+    const t = i18n.getFixedT(language, 'failed');
+    const label = i18n.getFixedT(language, 'contract');
+    const repeated = STAGE_ERROR_CODES.filter(
+      (code) => !i18n.exists(`hints.${code}`, { ns: 'failed', lng: language, fallbackLng: false }) || t(`hints.${code}`) === label(`enums.StageErrorCode.${code}`),
+    );
+    expect(repeated).toEqual([]);
+  });
+
+  it('tells what to do after a refused or failed delivery', () => {
+    const t = i18n.getFixedT('pl', 'failed');
+    expect(t('hints.webhook_timeout')).toBe('Ponów za chwilę; jeśli się powtarza, sprawdź system księgowy.');
+    expect(t('hints.webhook_rejected')).toBe('Popraw dane i zatwierdź ponownie.');
   });
 });

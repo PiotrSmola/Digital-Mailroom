@@ -16,6 +16,7 @@ import type {
   WsHello,
 } from '../api/types';
 import { MockApiError, type DocumentChange, type MockDb } from './db';
+import { exportInvoices } from './exports';
 import { executeGraphql, type GraphqlRequestBody } from './graphql';
 import { documentFile, pagePreview } from './previews';
 import { canSee } from './scope';
@@ -66,7 +67,7 @@ function eventFor(user: User, change: DocumentChange): DocumentEvent | null {
   const visibleAfter = canSee(user, after);
   if (change.kind === 'created') {
     return visibleAfter
-      ? { type: 'document.created', id: after.id, status: after.status, department: after.department ?? null, at: change.at, version: after.version }
+      ? { type: 'document.created', id: after.id, status: after.status, department: after.department ?? null, at: change.at, version: after.version, assignmentVersion: after.assignmentVersion }
       : null;
   }
   if (visibleAfter) {
@@ -77,10 +78,11 @@ function eventFor(user: User, change: DocumentChange): DocumentEvent | null {
       department: after.department ?? null,
       at: change.at,
       version: after.version,
+      assignmentVersion: after.assignmentVersion,
     };
   }
   if (before && canSee(user, before)) {
-    return { type: 'document.removed', id: after.id, at: change.at, version: after.version };
+    return { type: 'document.removed', id: after.id, at: change.at, version: after.version, assignmentVersion: after.assignmentVersion };
   }
   return null;
 }
@@ -214,6 +216,16 @@ export function createHandlers(db: MockDb): AnyHandler[] {
         if (!document.pages.some((page) => page.number === number)) throw new MockApiError(404, 'page_not_found');
         return pagePreview(document, number);
       }),
+    ),
+
+    // ---------------------------------------------------------------- exports
+    http.get(
+      '*/api/exports/invoices.csv',
+      handle(({ request }) => exportInvoices(db, request, 'csv')),
+    ),
+    http.get(
+      '*/api/exports/invoices.xml',
+      handle(({ request }) => exportInvoices(db, request, 'xml')),
     ),
 
     // ---------------------------------------------------------------- GraphQL

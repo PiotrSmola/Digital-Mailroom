@@ -19,6 +19,8 @@ export interface FieldInfo {
   basis: FieldStateBasis | null;
   /** With basis `rule`: the rule that vouched for (or failed) the value. */
   rule: FindingCode | null;
+  /** Informational findings at this path: passed, but worth reading (`new_supplier_account`). */
+  notes: DetailFindingFragment[];
 }
 
 export interface FindingIndex {
@@ -33,33 +35,59 @@ export interface FindingIndex {
   document: DetailFindingFragment[];
   /** Every failed finding, in the order the stages wrote them. */
   failed: DetailFindingFragment[];
-  /** Rules that held. */
+  /** Informational findings (passed, yet worth saying), in order. */
+  notes: DetailFindingFragment[];
+  /** Rules that held (informational findings are not rules that held). */
   passedCount: number;
   /** How many leaf fields are in each state. */
   stateCounts: Partial<Record<FieldState, number>>;
 }
 
+/**
+ * Findings that pass but still tell the person something: a supplier's first bank account
+ * (`new_supplier_account`) does not block, yet approving confirms it for later invoices.
+ */
+export const INFO_CODES: ReadonlySet<FindingCode> = new Set<FindingCode>(['new_supplier_account']);
+
+export function isInfoFinding(finding: Pick<DetailFindingFragment, 'code' | 'passed'>): boolean {
+  return finding.passed && INFO_CODES.has(finding.code);
+}
+
 export function indexFindings(document: Pick<DetailDocument, 'findings' | 'fieldStates'>): FindingIndex {
   const states = new Map(document.fieldStates.map((entry) => [entry.path, entry]));
   const failed = document.findings.filter((finding) => !finding.passed);
+  const notes = document.findings.filter(isInfoFinding);
   const byField = new Map<string, DetailFindingFragment[]>();
   for (const finding of failed) {
     if (!finding.field) continue;
     byField.set(finding.field, [...(byField.get(finding.field) ?? []), finding]);
   }
+  const notesAt = (path: string) => notes.filter((finding) => finding.field === path);
   const stateCounts: Partial<Record<FieldState, number>> = {};
   for (const entry of document.fieldStates) stateCounts[entry.state] = (stateCounts[entry.state] ?? 0) + 1;
   return {
     field: (path) => {
       const entry = states.get(path);
       const findings = byField.get(path);
-      if (!entry) return findings ? { state: null, findings, basis: null, rule: null } : undefined;
-      return { state: entry.state, findings: findings ?? entry.findings, basis: entry.basis ?? null, rule: entry.rule ?? null };
+      const fieldNotes = notesAt(path);
+      if (!entry) {
+        return findings || fieldNotes.length > 0
+          ? { state: null, findings: findings ?? [], basis: null, rule: null, notes: fieldNotes }
+          : undefined;
+      }
+      return {
+        state: entry.state,
+        findings: findings ?? entry.findings,
+        basis: entry.basis ?? null,
+        rule: entry.rule ?? null,
+        notes: fieldNotes,
+      };
     },
     at: (path) => byField.get(path) ?? [],
     document: failed.filter((finding) => !finding.field),
     failed,
-    passedCount: document.findings.filter((finding) => finding.passed).length,
+    notes,
+    passedCount: document.findings.filter((finding) => finding.passed && !isInfoFinding(finding)).length,
     stateCounts,
   };
 }

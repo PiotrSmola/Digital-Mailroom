@@ -22,8 +22,10 @@ export type DocType =
 
 /**
  * An action the current user may take on the document now (computed by the server from
- * the status, the type, the data and the user's scope, so the panel does not repeat these
- * rules). Each maps to a REST endpoint.
+ * the status, the type, the data, the user's scope and the review assignment, so the panel
+ * does not repeat these rules). Each maps to a REST endpoint. A pending review assigned to
+ * another reviewer offers no action to a reviewer (only to the assignee and admins; the
+ * endpoints answer `403 review_assigned_elsewhere`).
  */
 export type DocumentAction =
   /** `POST /approve` without `data`: approve the extracted data as it is. */
@@ -90,6 +92,8 @@ export type StageErrorCode =
   | 'webhook_rejected'
   | 'webhook_server_error'
   | 'webhook_timeout'
+  /** A 2xx answer whose `status` confirms no delivery (not retryable). */
+  | 'webhook_unexpected_response'
   | 'webhook_unexpected_status'
   | 'webhook_unreachable';
 
