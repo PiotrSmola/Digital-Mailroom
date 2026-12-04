@@ -255,12 +255,22 @@ def expected_fragments(record: InvoiceRecord, *, layout: str) -> tuple[list[str]
     itemized = layout == "itemized"
     strict = [
         f"Faktura VAT nr {record.number}",
-        f"Termin płatności: {date_text(record.payment.due_date)}",
         f"NIP: {nip_text(record.seller.nip)}",
         f"NIP: {nip_text(record.buyer.nip)}",
-        f"Forma płatności: {PAYMENT_NAMES[record.payment.form.value]}",
-        f"Razem do zapłaty: {money(record.total_gross)} PLN",
     ]
+    if itemized:
+        # Its own wording for the payment terms and the amount due.
+        strict += [
+            f"Sposób zapłaty: {PAYMENT_NAMES[record.payment.form.value]}; "
+            f"termin zapłaty {date_text(record.payment.due_date)}",
+            f"Kwota do zapłaty: {money(record.total_gross)} PLN",
+        ]
+    else:
+        strict += [
+            f"Termin płatności: {date_text(record.payment.due_date)}",
+            f"Forma płatności: {PAYMENT_NAMES[record.payment.form.value]}",
+            f"Razem do zapłaty: {money(record.total_gross)} PLN",
+        ]
     if itemized:
         # The VAT summary is transposed: a column per rate, then the totals.
         rates = record.rate_totals
@@ -292,7 +302,7 @@ def expected_fragments(record: InvoiceRecord, *, layout: str) -> tuple[list[str]
         record.buyer.name,
         record.seller.address_line1,
         record.seller.address_line2,
-        f"Słownie:{oracle_amount_words(record.total_gross)}",
+        f"{'Kwotasłownie' if itemized else 'Słownie'}:{oracle_amount_words(record.total_gross)}",
     ]
     for line in record.lines:
         code = line.vat_rate.value
@@ -313,11 +323,19 @@ def expected_fragments(record: InvoiceRecord, *, layout: str) -> tuple[list[str]
         strict.append(
             f"{rate_text(total.rate.value)} {money(total.net)} {money(total.vat)} {money(gross)}"
         )
+    account_label, exemption_label = _payment_labels(layout)
     if record.payment.bank_account is not None:
-        strict.append(f"Numer rachunku: {nrb_text(record.payment.bank_account)}")
+        strict.append(f"{account_label}: {nrb_text(record.payment.bank_account)}")
     if record.exemption_basis is not None:
-        free.append(f"Podstawa zwolnienia z VAT (zw):{record.exemption_basis}")
+        free.append(f"{exemption_label}:{record.exemption_basis}")
     return strict, free
+
+
+def _payment_labels(layout: str) -> tuple[str, str]:
+    """The labels of the bank account and of the VAT exemption basis."""
+    if layout == "itemized":
+        return "Nr konta", "Sprzedaż zwolniona z VAT na podstawie"
+    return "Numer rachunku", "Podstawa zwolnienia z VAT (zw)"
 
 
 def assert_text_layer(record: InvoiceRecord, pdf: bytes, *, layout: str = "basic") -> str:
@@ -326,10 +344,11 @@ def assert_text_layer(record: InvoiceRecord, pdf: bytes, *, layout: str = "basic
     strict, free = expected_fragments(record, layout=layout)
     assert [f for f in strict if norm(f) not in text] == []
     assert [f for f in free if squash(f) not in squashed] == []
+    account_label, exemption_label = _payment_labels(layout)
     if record.payment.bank_account is None:
-        assert "Numer rachunku" not in text
+        assert account_label not in text
     if record.exemption_basis is None:
-        assert "Podstawa zwolnienia" not in text
+        assert exemption_label not in text
     return text
 
 

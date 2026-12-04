@@ -10,6 +10,7 @@ from digital_mailroom.tools.eval.metrics import (
     EXTRACTION_ONLY,
     FULL_PIPELINE,
     OTHER_DEFECT_RULES,
+    HistoryCounts,
     Observation,
     defect_rule,
     markdown,
@@ -175,9 +176,18 @@ def test_percentile_uses_the_nearest_rank() -> None:
 
 
 def test_the_history_count_is_reported() -> None:
-    report = markdown([_row(approved=True)], provider="fake", history=4)
-    assert "Approved account history: 4 earlier invoices" in report
-    assert "Approved account history" not in markdown([_row(approved=True)], provider="fake")
+    counts = HistoryCounts(automatic=3, reviewed=1, missing=1, lost=1)
+    assert counts.total == 5
+    report = markdown([_row(approved=True)], provider="fake", history=counts)
+    assert (
+        "Supplier account history: 5 earlier (dev) invoices of the evaluated sellers went "
+        "through the pipeline before the run, not scored: 3 approved automatically, 1 approved "
+        "by a reviewer after review, 1 not approved, 1 no longer approved at the end." in report
+    )
+    for history in (None, HistoryCounts()):
+        assert "account history" not in markdown(
+            [_row(approved=True)], provider="fake", history=history
+        )
 
 
 def test_every_manifest_defect_names_a_rule() -> None:

@@ -11,14 +11,25 @@ Before the first document the evaluator:
 - checks the manifest file digests;
 - loads the demo trainee roster (`tools/synth/trainees.py`), so trainee requests are
   checked against it as in the demo stack;
-- for the test split, loads an approved account history: the clean dev-split invoices of
-  the sellers that also appear in the test split, stored as invoices a person approved
-  (status `APPROVED`, reviewer and review time, journal entry). The account check
-  (`review/bank_history.py`) then lets a returning supplier's known account pass and
-  catches a changed one (`bank_account_changed`). These history invoices are not scored.
+- for the test split, builds the supplier history the way production does: the clean
+  dev-split invoices of the sellers that also appear in the test split go through the
+  same pipeline first. One the pipeline approves counts as it is; one it sends to review
+  is approved by an evaluation reviewer through the review `approve` action, with the
+  manifest's values (a careful person's correction). The supplier checks
+  (`review/bank_history.py`, trust on first use: every approved invoice counts) then let a
+  returning supplier's known account pass and catch a changed one
+  (`bank_account_changed`). These history invoices are not scored; the report says how
+  many were approved automatically, after review, or not at all.
 
 All documents are submitted at one fixed reference date. Use the same date as the
 generator if you changed its default.
+
+Approved invoices are exported to the evaluation project's own `accounting-mock` (the
+overlay starts it with `worker-io`), never to a configured destination. A delivered
+export keeps an invoice approved; a failing one would turn it `FAILED` after the retries
+and take it out of the supplier history during the run (the report counts such losses).
+Projects running side by side need their own `ACCOUNTING_PORT` and
+`RABBITMQ_MANAGEMENT_PORT`, which `compose.yaml` publishes on 127.0.0.1.
 
 ## 1. Generate the corpus
 

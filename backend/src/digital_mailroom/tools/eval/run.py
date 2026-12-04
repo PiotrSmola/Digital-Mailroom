@@ -7,7 +7,7 @@ import sys
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import get_args
@@ -23,8 +23,13 @@ from digital_mailroom.intake.service import ingest
 from digital_mailroom.log import configure_logging
 from digital_mailroom.pipeline.contracts import FIELD_STATE, DocumentSnapshot
 from digital_mailroom.pipeline.runner import DatabaseLookups
-from digital_mailroom.tools.eval.history import history_entries, load_roster, preload_history
-from digital_mailroom.tools.eval.metrics import Observation, markdown
+from digital_mailroom.tools.eval.history import (
+    history_entries,
+    history_lost,
+    load_roster,
+    submit_history,
+)
+from digital_mailroom.tools.eval.metrics import HistoryCounts, Observation, markdown
 from digital_mailroom.tools.eval.vision import compare_image_evidence
 from digital_mailroom.tools.synth.manifest import (
     DocForm,
@@ -52,8 +57,8 @@ class Evaluation:
     observations: list[Observation]
     # Models the classify and extract stages reported, in first-seen order.
     models: tuple[str, ...] = ()
-    # Approved history invoices loaded before the run (not scored).
-    history: int = 0
+    # Dev invoices of the evaluated sellers run before the evaluated ones (not scored).
+    history: HistoryCounts = field(default_factory=HistoryCounts)
 
 
 def _select(
@@ -200,7 +205,14 @@ async def _run_corpus(
             raise RuntimeError("evaluation needs an empty database in a fresh Compose project")
     now = datetime.combine(reference_date, time(12), tzinfo=UTC)
     await load_roster(factory)
-    loaded = await preload_history(factory, settings.data_dir, history, now)
+    counts, history_ids = await submit_history(
+        factory,
+        settings.data_dir,
+        history,
+        now=now,
+        max_bytes=settings.max_upload_bytes,
+        document_timeout=document_timeout,
+    )
     observations: list[Observation] = []
     models: dict[str, None] = {}
     for entry, path in corpus:
@@ -231,7 +243,8 @@ async def _run_corpus(
             row = replace(row, variant_approvals=approvals)
         observations.append(row)
         print(f"{entry.path} {row.status}", file=sys.stderr)
-    return Evaluation(observations, tuple(models), loaded)
+    counts = replace(counts, lost=await history_lost(factory, history_ids))
+    return Evaluation(observations, tuple(models), counts)
 
 
 def _logs_to_stderr(settings: Settings) -> None:

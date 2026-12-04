@@ -127,6 +127,8 @@ def test_one_page_with_the_record_values_in_the_text_layer(
             pages = _pdf_pages_text(render_invoice_pdf(record, layout))
             assert len(pages) == 1
             text = " ".join(pages[0].split())
+            # The never-seen layout words the amount due its own way.
+            due_label = "Kwota do zapłaty" if layout == "itemized" else "Razem do zapłaty"
             expected = [
                 f"Faktura VAT nr {record.number}",
                 format_nip(record.seller.nip),
@@ -134,7 +136,7 @@ def test_one_page_with_the_record_values_in_the_text_layer(
                 record.issue_date.strftime("%d.%m.%Y"),
                 record.sale_date.strftime("%d.%m.%Y"),
                 record.payment.due_date.strftime("%d.%m.%Y"),
-                f"Razem do zapłaty: {format_amount(record.total_gross)} PLN",
+                f"{due_label}: {format_amount(record.total_gross)} PLN",
                 "przelew",
                 *(line.name for line in record.lines),
             ]

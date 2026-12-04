@@ -1,4 +1,5 @@
-# Start only migrate, relay and workers with this overlay in a fresh project.
+# Start only migrate, relay and the workers with this overlay in a fresh project
+# (worker-io brings the project's own accounting-mock as the export receiver).
 # See backend/src/digital_mailroom/tools/eval/README.md for the commands.
 #
 # The pipeline's provider is EVAL_LLM_PROVIDER (default `fake`: the provider answers from
@@ -9,8 +10,14 @@ services:
   worker-io:
     environment:
       LLM_PROVIDER: ${EVAL_LLM_PROVIDER:-fake}
-      # Keep this evaluation project isolated from configured webhook destinations.
-      WEBHOOK_URL: http://127.0.0.1:9/
+      # Approved invoices are exported to this project's own accounting mock, never to a
+      # configured destination. A delivered export keeps the invoice approved (EXPORTED);
+      # a failing one would turn it FAILED after the retries and take it out of the
+      # seller's account history in the middle of the run.
+      WEBHOOK_URL: http://accounting-mock:8080/api/invoices
+    depends_on:
+      accounting-mock:
+        condition: service_healthy
     volumes:
       - ./datasets/${EVAL_DATASET_DIR:-generated}:/datasets/examples:ro
 

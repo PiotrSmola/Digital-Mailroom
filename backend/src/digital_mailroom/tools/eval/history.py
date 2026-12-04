@@ -2,18 +2,20 @@
 
 - The demo trainee roster (`tools/synth/trainees.py`), which the trainee request rules
   check requests against; without it every request would be withheld.
-- An approved account history: earlier invoices of the sellers under test, approved by a
-  person. The account check (`review/bank_history.py`) compares an invoice's bank account
-  with the accounts of invoices a person approved for its seller, so a returning
-  supplier's known account passes and a changed one is caught (`bank_account_changed`).
+- A supplier account history: earlier invoices of the sellers under test. The account
+  check (`review/bank_history.py`) compares an invoice's bank account with the accounts of
+  the seller's approved invoices, so a returning supplier's known account passes and a
+  changed one is caught (`bank_account_changed`).
 
-The history invoices come from the other split (dev, when the test split is evaluated):
-their files are stored like an upload, and each is written in the state the review
-`approve` action leaves (status APPROVED, `final`, reviewer and review time) together
-with its journal entry. They never enter the pipeline, so they are not scored.
+The history invoices come from the dev split (when the test split is evaluated) and go
+through the real pipeline first, as they would have arrived earlier in production: an
+invoice the pipeline approves counts as it is; one it sends to review is approved by an
+evaluation reviewer through the review `approve` action with the manifest's values, as a
+careful person would after checking it. They are not scored.
 """
 
 import asyncio
+import uuid
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
@@ -24,32 +26,32 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from digital_mailroom.api.auth import CurrentUser
+from digital_mailroom.api.schemas import camel_keys
 from digital_mailroom.db.models import Department, Document, User, UserRole
-from digital_mailroom.domain.document import ContentKind, DocType
 from digital_mailroom.domain.organization import ORGANIZATION_EMAIL_DOMAIN
 from digital_mailroom.domain.status import DocumentStatus
-from digital_mailroom.domain.types.invoice import Invoice
-from digital_mailroom.intake.filetypes import SNIFF_BYTES, detect_file_type
-from digital_mailroom.pipeline.contracts import (
-    intake_reference_date,
-    resolve_stored_path,
-    stored_path_for,
-)
-from digital_mailroom.review.codes import ReviewAction
-from digital_mailroom.review.journal import record_review_change
+from digital_mailroom.intake.service import ingest
+from digital_mailroom.review.actions import approve
+from digital_mailroom.tools.eval.metrics import HistoryCounts
 from digital_mailroom.tools.seed import seed_trainees
-from digital_mailroom.tools.synth.manifest import DocForm, ManifestEntry, sha256_hex
 from digital_mailroom.tools.synth.manifest import DocType as ManifestType
+from digital_mailroom.tools.synth.manifest import ManifestEntry, sha256_hex
 
-# The person who approved the history invoices. The password hash is not a valid hash, so
-# nobody can sign in as this user.
+# The person who approves history invoices sent to review. The password hash is not a
+# valid hash, so nobody can sign in as this user.
 EVAL_REVIEWER_EMAIL: Final = f"evaluation-reviewer@{ORGANIZATION_EMAIL_DOMAIN}"
 _NO_LOGIN: Final = "!evaluation-history-only"
-_CONTENT_KIND: Final = {
-    DocForm.KSEF_XML: ContentKind.XML,
-    DocForm.PDF: ContentKind.TEXT,
-    DocForm.IMAGE: ContentKind.IMAGE,
-}
+# Where a history invoice stops: approved (exported or about to be) or with a person.
+_SETTLED: Final = frozenset(
+    {
+        DocumentStatus.APPROVED,
+        DocumentStatus.EXPORTED,
+        DocumentStatus.NEEDS_REVIEW,
+        DocumentStatus.FAILED,
+        DocumentStatus.REJECTED,
+    }
+)
+APPROVED_STATUSES: Final = frozenset({DocumentStatus.APPROVED, DocumentStatus.EXPORTED})
 
 
 def seller_nip(entry: ManifestEntry) -> str | None:
@@ -82,77 +84,111 @@ async def load_roster(factory: async_sessionmaker[AsyncSession]) -> int:
         return (await seed_trainees(session)).created
 
 
-async def _reviewer(session: AsyncSession) -> CurrentUser:
-    await session.execute(
-        insert(User)
-        .values(
-            email=EVAL_REVIEWER_EMAIL,
-            password_hash=_NO_LOGIN,
-            role=UserRole.REVIEWER,
-            department=Department.ACCOUNTING,
-            display_name="Evaluation reviewer",
+async def _reviewer(factory: async_sessionmaker[AsyncSession]) -> CurrentUser:
+    async with factory() as session, session.begin():
+        await session.execute(
+            insert(User)
+            .values(
+                email=EVAL_REVIEWER_EMAIL,
+                password_hash=_NO_LOGIN,
+                role=UserRole.REVIEWER,
+                department=Department.ACCOUNTING,
+                display_name="Evaluation reviewer",
+            )
+            .on_conflict_do_nothing(index_elements=[User.email])
         )
-        .on_conflict_do_nothing(index_elements=[User.email])
-    )
-    user = await session.scalar(select(User).where(User.email == EVAL_REVIEWER_EMAIL))
-    if user is None:  # pragma: no cover (inserted above)
-        raise RuntimeError("cannot create the evaluation reviewer")
-    return CurrentUser.from_row(user)
+        user = await session.scalar(select(User).where(User.email == EVAL_REVIEWER_EMAIL))
+        if user is None:  # pragma: no cover (inserted above)
+            raise RuntimeError("cannot create the evaluation reviewer")
+        return CurrentUser.from_row(user)
 
 
-async def preload_history(
+async def _settled(
+    factory: async_sessionmaker[AsyncSession], document_id: uuid.UUID, seconds: float, path: str
+) -> DocumentStatus:
+    try:
+        async with asyncio.timeout(seconds):
+            while True:
+                async with factory() as session:
+                    status = await session.scalar(
+                        select(Document.status).where(Document.id == document_id)
+                    )
+                if status is None:
+                    raise RuntimeError(f"history document disappeared after intake: {path}")
+                if status in _SETTLED:
+                    return status
+                await asyncio.sleep(0.5)
+    except TimeoutError as error:
+        raise RuntimeError(
+            f"pipeline did not finish history file {path} within {seconds:g}s"
+        ) from error
+
+
+async def submit_history(
     factory: async_sessionmaker[AsyncSession],
     data_dir: Path,
     entries: Sequence[tuple[ManifestEntry, Path]],
+    *,
     now: datetime,
-) -> int:
-    """Store `entries` as invoices a person approved at `now`; the number stored."""
-    async with factory() as session, session.begin():
-        user = await _reviewer(session)
-        for entry, path in entries:
-            data = await asyncio.to_thread(path.read_bytes)
-            if sha256_hex(data) != entry.sha256:
-                raise ValueError(f"file digest differs from manifest: {entry.path}")
-            file_type = detect_file_type(data[:SNIFF_BYTES], filename=path.name)
-            if file_type is None:
-                raise ValueError(f"not an accepted file type: {entry.path}")
-            expected = {key: value for key, value in entry.expected.items() if key != "defects"}
-            final: dict[str, Any] = Invoice.model_validate(expected).model_dump(mode="json")
-            stored_path = stored_path_for(entry.sha256, file_type.extension)
-            target = resolve_stored_path(data_dir, stored_path)
-            await asyncio.to_thread(_store, target, data)
-            document = Document(
-                sha256=entry.sha256,
-                original_filename=path.name,
-                stored_path=stored_path,
-                content_type=file_type.content_type,
-                size_bytes=len(data),
-                content_kind=_CONTENT_KIND[entry.form],
-                doc_type=DocType.INVOICE,
-                department=Department.ACCOUNTING,
-                status=DocumentStatus.APPROVED,
-                extracted=final,
-                final=final,
-                reference_date=intake_reference_date(now),
-                reviewer_id=user.id,
-                reviewed_at=now,
-                version=2,
-            )
-            session.add(document)
-            await session.flush()
-            await record_review_change(
+    max_bytes: int,
+    document_timeout: float,
+) -> tuple[HistoryCounts, list[uuid.UUID]]:
+    """Run `entries` through the pipeline (and review) before the evaluated documents.
+
+    Returns the counts for the report and the ids of the approved history documents.
+    """
+    reviewer: CurrentUser | None = None
+    automatic = reviewed = missing = 0
+    ids: list[uuid.UUID] = []
+    for entry, path in entries:
+        data = await asyncio.to_thread(path.read_bytes)
+        if sha256_hex(data) != entry.sha256:
+            raise ValueError(f"file digest differs from manifest: {entry.path}")
+        async with factory() as session:
+            upload = await ingest(
                 session,
-                document,
-                user,
-                document.version,
-                ReviewAction.APPROVE,
-                before={"status": DocumentStatus.NEEDS_REVIEW, "invoice": final},
-                after={"status": DocumentStatus.APPROVED, "invoice": final},
+                data_dir=data_dir,
+                filename=path.name,
+                content=data,
+                content_type=None,
+                now=now,
+                max_bytes=max_bytes,
             )
-    return len(entries)
+        if upload.duplicate:
+            raise RuntimeError(f"unexpected duplicate in evaluation database: {entry.path}")
+        status = await _settled(factory, upload.document_id, document_timeout, entry.path)
+        if status in APPROVED_STATUSES:
+            automatic += 1
+            ids.append(upload.document_id)
+        elif status is DocumentStatus.NEEDS_REVIEW:
+            reviewer = reviewer or await _reviewer(factory)
+            expected: dict[str, Any] = {
+                key: value for key, value in entry.expected.items() if key != "defects"
+            }
+            async with factory() as session, session.begin():
+                await approve(session, reviewer, upload.document_id, data=_api_data(expected))
+            reviewed += 1
+            ids.append(upload.document_id)
+        else:
+            missing += 1
+    return HistoryCounts(automatic=automatic, reviewed=reviewed, missing=missing), ids
 
 
-def _store(target: Path, data: bytes) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        target.write_bytes(data)
+async def history_lost(factory: async_sessionmaker[AsyncSession], ids: Sequence[uuid.UUID]) -> int:
+    """How many approved history documents are no longer approved (an export that failed
+    during the run takes its invoice out of the seller's history)."""
+    if not ids:
+        return 0
+    async with factory() as session:
+        statuses = (
+            await session.scalars(select(Document.status).where(Document.id.in_(ids)))
+        ).all()
+    return sum(status not in APPROVED_STATUSES for status in statuses)
+
+
+def _api_data(expected: dict[str, Any]) -> dict[str, Any]:
+    """The manifest's invoice in the API's spelling (camelCase), as a reviewer sends it."""
+    converted = camel_keys(expected)
+    if not isinstance(converted, dict):  # pragma: no cover (a dict stays a dict)
+        raise TypeError("invoice data must be an object")
+    return converted

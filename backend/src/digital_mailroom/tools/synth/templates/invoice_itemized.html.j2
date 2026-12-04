@@ -1,9 +1,11 @@
 {#- Layout "itemized": never used while the pipeline was developed (test split only).
     A seller letterhead above a centred title, the dates on one line, the buyer in one
     framed row, every line item as a labelled block instead of a table row, and a
-    transposed VAT summary (a column per rate, rows for net, VAT and gross). -#}
+    transposed VAT summary (a column per rate, rows for net, VAT and gross). It shares
+    only the page skeleton and the formatting filters with the other layouts (no shared
+    invoice macro), and words the amount due, the payment terms, the VAT exemption and
+    the signatures its own way. -#}
 {% extends "_base.html.j2" %}
-{% import "_invoice.html.j2" as inv %}
 
 {% block layout_css %}
 {{ stylesheet("itemized.css") }}
@@ -96,12 +98,51 @@
   </tbody>
 </table>
 
-{{ inv.total_due(record) }}
-
-<section class="pay-box">
-  {{ inv.payment(record) }}
-  {{ inv.exemption(record) }}
+{#- Amount due: a framed box with the amount and the amount in words inside it. A paid
+    invoice states its gross value and that nothing is left. -#}
+<section class="due-box">
+  {% if record.payment.paid %}
+  <div class="due-line">Wartość brutto: <span class="due-amount nowrap">{{ record.total_gross | amount }} {{ record.currency }}</span></div>
+  <div class="due-words">Kwota słownie: <span class="text">{{ record.total_gross | amount_words | text }}</span></div>
+  <div class="due-words">Pozostało do zapłaty: <span class="nowrap">0,00 {{ record.currency }}</span></div>
+  {% else %}
+  <div class="due-line">Kwota do zapłaty: <span class="due-amount nowrap">{{ record.total_gross | amount }} {{ record.currency }}</span></div>
+  <div class="due-words">Kwota słownie: <span class="text">{{ record.total_gross | amount_words | text }}</span></div>
+  {% endif %}
 </section>
 
-{{ inv.signatures() }}
+{#- Payment terms as running lines (no label column), only what the invoice states. -#}
+{% set pay = record.payment %}
+{% if pay.paid or pay.form is not none or pay.due_date is not none or pay.bank_account is not none %}
+<section class="terms">
+  <div class="terms-heading">Warunki płatności</div>
+  {% if pay.form is not none or pay.paid or pay.due_date is not none %}
+  <p class="terms-line">
+    {%- if pay.form is not none %}Sposób zapłaty: {{ pay.form | payment_form }}{% endif -%}
+    {%- if pay.form is not none and (pay.paid or pay.due_date is not none) %}; {% endif -%}
+    {%- if pay.paid %}zapłacono dnia <span class="nowrap">{{ pay.payment_date | date_pl }}</span>
+    {%- elif pay.due_date is not none %}termin zapłaty <span class="nowrap">{{ pay.due_date | date_pl }}</span>{% endif -%}
+  </p>
+  {% endif %}
+  {% if pay.bank_account is not none %}
+  <p class="terms-line">Nr konta: <span class="nowrap">{{ pay.bank_account | nrb }}</span></p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if record.exemption_basis is not none %}
+<p class="exempt-note">Sprzedaż zwolniona z VAT na podstawie: <span class="text">{{ record.exemption_basis | text }}</span></p>
+{% endif %}
+
+{#- Signatures: two framed stamp fields with the caption above. -#}
+<table class="stamps">
+  <tr>
+    <th scope="col">Wystawił(a)</th>
+    <th scope="col">Odebrał(a)</th>
+  </tr>
+  <tr>
+    <td></td>
+    <td></td>
+  </tr>
+</table>
 {% endblock %}

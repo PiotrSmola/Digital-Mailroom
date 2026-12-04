@@ -138,65 +138,70 @@ th {
   font-weight: bold;
 }
 
-/* ---- amount due, payment */
+/* ---- amount due: a framed box, amount and words inside */
 
-.total-due {
-  margin-top: 5mm;
+.due-box {
+  margin: 5mm 0 0 auto;
+  width: 105mm;
   padding: 2mm 3mm;
-  background: #f1e9df;
-  font-size: 12pt;
-  text-align: right;
+  border: 1.2pt solid #5a3d1e;
 }
 
-.total-due-label {
-  margin-right: 3mm;
+.due-line {
+  font-size: 11pt;
 }
 
-.total-due-value {
+.due-amount {
   font-weight: bold;
 }
 
-.in-words {
-  margin-top: 1.2mm;
-  font-size: 8.5pt;
-  text-align: right;
+.due-words {
+  margin-top: 0.8mm;
+  font-size: 8pt;
 }
 
-.pay-box {
+/* ---- payment terms as running lines */
+
+.terms {
   margin-top: 5mm;
-  padding: 2mm 3mm;
-  border-left: 2pt solid #5a3d1e;
 }
 
-.payment th {
-  padding: 0.4mm 3mm 0.4mm 0;
+.terms-heading {
+  font-size: 8pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  color: #5a3d1e;
+}
+
+.terms-line {
+  margin: 0.8mm 0 0;
+}
+
+.exempt-note {
+  margin: 3mm 0 0;
+  font-size: 8.5pt;
+  font-style: italic;
+}
+
+/* ---- signatures: two framed stamp fields */
+
+.stamps {
+  width: 100%;
+  margin-top: 12mm;
+  table-layout: fixed;
+}
+
+.stamps th {
+  padding: 1mm 2mm;
+  font-size: 7.5pt;
   font-weight: normal;
-  color: #555;
-  white-space: nowrap;
+  color: #5a3d1e;
+  border: 0.5pt solid #b9a58f;
+  border-bottom: none;
 }
 
-.exemption {
-  margin-top: 2mm;
-  font-size: 8.5pt;
-}
-
-.exemption-label {
-  font-weight: bold;
-}
-
-/* ---- signature fields */
-
-.signatures {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 30mm;
-  margin: 18mm 12mm 0;
-}
-
-.signature {
-  padding-top: 1.2mm;
-  border-top: 0.5pt dotted #555;
-  font-size: 7pt;
-  color: #666;
-  text-align: center;
+.stamps td {
+  height: 20mm;
+  border: 0.5pt solid #b9a58f;
+  border-top: none;
 }

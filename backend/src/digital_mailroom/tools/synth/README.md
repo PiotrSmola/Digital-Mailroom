@@ -71,8 +71,10 @@ For record `i` (all derived from `(seed, i)`, independent of `--count` and `--fo
   and a compact table) and `service` (party cards and a full-width VAT summary). Test
   uses `date_grid` (date headings and values on separate rows), `party_columns` (party
   cards with explicit name and address labels) and `itemized` (a seller letterhead, the
-  buyer in one framed row, every line item as a labelled block instead of a table row and
-  a transposed VAT summary with a column per rate). The PDF and image of a record share a
+  buyer in one framed row, every line item as a labelled block instead of a table row, a
+  transposed VAT summary with a column per rate, and its own wording and structure for
+  the amount due, the payment terms, the VAT exemption and the signatures; it shares only
+  the page skeleton and the formatting filters, none of the invoice macros). The PDF and image of a record share a
   layout, while KSeF XML uses `fa3`. Regular runs and `--examples` use `basic` for
   rendered invoices.
 
@@ -94,8 +96,9 @@ For record `i` (all derived from `(seed, i)`, independent of `--count` and `--fo
 `cli.invoice_plan` decides per record, from its position within its split: one record in
 five of each split carries one defect, cycling through the split's list; another one test
 record in five comes from a returning seller. The anchor of a returning seller is the
-latest clean dev record before it; the evaluator loads the dev split's clean invoices of
-the evaluated sellers as invoices a person approved (`tools/eval/README.md`).
+latest clean dev record before it; the evaluator runs the dev split's clean invoices of
+the evaluated sellers through the pipeline first, so they are approved before the test
+invoices arrive (`tools/eval/README.md`).
 
 | Defect | Split | What the record does | Rule it breaks (`DEFECT_RULES`) |
 |---|---|---|---|

@@ -111,6 +111,20 @@ class Observation:
         return sum(self.seconds.values())
 
 
+@dataclass(frozen=True)
+class HistoryCounts:
+    """Dev invoices of the evaluated sellers run before the evaluated documents."""
+
+    automatic: int = 0  # approved by the pipeline
+    reviewed: int = 0  # sent to review, approved by the evaluation reviewer
+    missing: int = 0  # failed: not part of the history
+    lost: int = 0  # approved, but no longer approved at the end (a failed export)
+
+    @property
+    def total(self) -> int:
+        return self.automatic + self.reviewed + self.missing
+
+
 def _ratio(part: int, total: int) -> str:
     return f"{part}/{total} ({part / total:.1%})" if total else "0/0 (—)"
 
@@ -145,7 +159,7 @@ def markdown(
     *,
     provider: str,
     models: Sequence[str] = (),
-    history: int = 0,
+    history: HistoryCounts | None = None,
 ) -> str:
     groups: dict[tuple[str, str], list[Observation]] = defaultdict(list)
     for row in observations:
@@ -157,11 +171,15 @@ def markdown(
         + (f", models {', '.join(f'`{model}`' for model in models)}" if models else "")
         + f". Documents evaluated **{len(observations)}**.",
     ]
-    if history:
+    if history is not None and history.total:
         lines += [
             "",
-            f"Approved account history: {history} earlier invoices of the evaluated sellers, "
-            "loaded as approved by a person before the run (not scored).",
+            f"Supplier account history: {history.total} earlier (dev) invoices of the "
+            "evaluated sellers went through the pipeline before the run, not scored: "
+            f"{history.automatic} approved automatically, {history.reviewed} approved by a "
+            f"reviewer after review, {history.missing} not approved"
+            + (f", {history.lost} no longer approved at the end" if history.lost else "")
+            + ".",
         ]
     lines += [
         "",
