@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <invoices xmlns="urn:digital-mailroom:export:invoices:1" from="2026-03-01" to="2026-03-31">
-  <invoice document-id="00000000-0000-4000-8000-00000000000b" received-date="2026-03-16" approved-at="2026-03-16T08:00:00+00:00" approved-by="accounting@wektra.example">
+  <invoice document-id="00000000-0000-4000-8000-00000000000b" received-date="2026-03-16" approved-at="2026-03-16T08:00:00.000Z" approved-by="accounting@wektra.example">
     <number>-KOR/1/2026</number>
     <issue_date>2026-03-12</issue_date>
     <sale_date>2026-03-12</sale_date>
@@ -47,7 +47,7 @@
       <paid>false</paid>
     </payment>
   </invoice>
-  <invoice document-id="00000000-0000-4000-8000-00000000000a" received-date="2026-03-16" approved-at="2026-03-16T09:00:00+00:00">
+  <invoice document-id="00000000-0000-4000-8000-00000000000a" received-date="2026-03-16" approved-at="2026-03-16T09:00:00.000Z">
     <number>FV/2026/03/0153</number>
     <issue_date>2026-03-12</issue_date>
     <sale_date>2026-03-10</sale_date>
@@ -107,7 +107,7 @@
     </payment>
     <exemption_basis>art. 43 ust. 1 pkt 29 ustawy o VAT</exemption_basis>
   </invoice>
-  <invoice document-id="00000000-0000-4000-8000-00000000000c" received-date="2026-03-31" approved-at="2026-03-31T10:00:00+00:00">
+  <invoice document-id="00000000-0000-4000-8000-00000000000c" received-date="2026-03-31" approved-at="2026-03-31T10:00:00.000Z">
     <number>1/03/2026</number>
     <issue_date>2026-03-02</issue_date>
     <sale_date>2026-03-02</sale_date>

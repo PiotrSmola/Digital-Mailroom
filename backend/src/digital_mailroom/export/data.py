@@ -9,7 +9,7 @@ uses the intake reference date (Europe/Warsaw). Receipt time and document id fix
 import dataclasses
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Final
 
 import pydantic
@@ -60,8 +60,10 @@ class ExportedInvoice:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class InvoiceExport:
-    """The invoices of one export, and the documents left out because their data is not
-    a valid `Invoice` (a bug or a hand-edited row; logged, never silently exported)."""
+    """The invoices of one export, and the documents left out: their data is not a valid
+    `Invoice` (a bug or a hand-edited row), or, in the XML file only, it would break
+    docs/export-xml.xsd (`export.xml.schema_checked`). Each is logged as
+    `export_invoice_skipped` with the reason, never silently exported."""
 
     date_from: date
     date_to: date
@@ -87,6 +89,14 @@ def approved_data(final: Mapping[str, Any] | None, extracted: Mapping[str, Any] 
         raise InvalidInvoiceData(
             f"the approved data is not a valid invoice ({exc.error_count()} errors)"
         ) from None
+
+
+def rfc3339(moment: datetime) -> str:
+    """The one timestamp format of every export (CSV `approved_at`, XML `approved-at`, the
+    webhook): RFC 3339 in UTC with milliseconds and `Z`, e.g. `2026-11-20T08:15:02.000Z`."""
+    if moment.tzinfo is None:
+        raise ValueError("an exported timestamp must be time-zone aware")
+    return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def sort_invoices(invoices: Iterable[ExportedInvoice]) -> tuple[ExportedInvoice, ...]:
