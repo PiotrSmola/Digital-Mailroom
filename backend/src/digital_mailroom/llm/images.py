@@ -103,9 +103,11 @@ def _picture(data: bytes, max_side: int) -> PageImages:
                     f"image too large: {width} x {height} pixels in mode {image.mode} "
                     f"need {decoded // 2**20} MiB (at most {MAX_DECODED_BYTES // 2**20} MiB)"
                 )
-            # Phone photos: apply the rotation, without a second full-size copy.
-            ImageOps.exif_transpose(image, in_place=True)
+            # Shrink first, then apply a phone photo's rotation: Pillow transposes into
+            # a new image even "in place", so that copy is only thumbnail-sized (the box
+            # is square: the rotation does not change what fits).
             image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            ImageOps.exif_transpose(image, in_place=True)
             return "ok", [_jpeg(image)]
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as error:
         return "unreadable", f"image cannot be read: {type(error).__name__}: {error}"
