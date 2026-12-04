@@ -112,6 +112,23 @@ class InvalidReviewAssignee(ReviewError):
     http_status = 422
 
 
+class AssignmentVersionConflict(ReviewError):
+    """The assignment changed since the user saw it (`documents.assignment_version`)."""
+
+    code = "assignment_version_conflict"
+    http_status = 409
+
+    def __init__(self, assignment_version: int) -> None:
+        super().__init__(assignment_version=assignment_version)
+
+
+class ReviewAssignedElsewhere(ReviewError):
+    """The pending review is assigned to another reviewer (`review.assignments`)."""
+
+    code = "review_assigned_elsewhere"
+    http_status = 403
+
+
 ALL_REVIEW_ERRORS: tuple[type[ReviewError], ...] = (
     DocumentNotFound,
     PageNotFound,
@@ -128,4 +145,6 @@ ALL_REVIEW_ERRORS: tuple[type[ReviewError], ...] = (
     NoteRequired,
     AssignmentForbidden,
     InvalidReviewAssignee,
+    AssignmentVersionConflict,
+    ReviewAssignedElsewhere,
 )

@@ -51,6 +51,13 @@ signature      = "sha256=" + lowercase_hex(HMAC_SHA256(key = WEBHOOK_HMAC_SECRET
   (see "Idempotency").
 - The delivery id is not part of the signed content. A replay that swaps it is still
   caught by the `documentId` rule.
+- Test vector: `accounting-mock/tests/Fixtures/webhook-signature-v1.json` holds a secret,
+  a timestamp, a delivery id, the raw body (as a JSON string; its UTF-8 bytes are the wire
+  bytes) and the expected signature. pytest asserts that the Python sender produces
+  exactly that body and signature (`backend/tests/unit/test_export_webhook.py`); PHPUnit
+  asserts that the receiver accepts it and refuses it after a one-byte change
+  (`accounting-mock/tests/Feature/SharedSignatureFixtureTest.php`). A change to the
+  signature or the body serialisation regenerates it from the sender.
 
 Python sender sketch:
 
@@ -77,16 +84,16 @@ decimal **strings** with a dot (`"1234.50"`), never JSON numbers, and dates are
 |---|---|---|
 | `event` | `"invoice.approved"` | The only event in v1. |
 | `documentId` | UUID | The Digital Mailroom document id. |
-| `receivedAt` | RFC 3339 date-time | When the document arrived in the mailroom (`Z` or an offset; fractional seconds allowed). |
-| `approvedAt` | RFC 3339 date-time | When it was approved. |
-| `approvedBy` | string or `null` | Reviewer e-mail; `null` when it was approved automatically. |
+| `receivedAt` | RFC 3339 date-time | When the document arrived in the mailroom. The sender writes UTC with milliseconds (`2026-09-30T10:05:44.000Z`), the format of every export timestamp (also `approved_at` in the CSV and `approved-at` in the XML); the receiver accepts `Z` or an offset and 0 to 9 fractional digits. |
+| `approvedAt` | RFC 3339 date-time | When it was approved (same format). |
+| `approvedBy` | e-mail (at most 320 characters) or `null` | Reviewer e-mail; `null` when it was approved automatically. |
 | `invoice.number` | text (1-256) | |
 | `invoice.issueDate`, `invoice.saleDate` | date | |
 | `invoice.placeOfIssue` | text or `null` | |
 | `invoice.currency` | `"PLN"` | Optional, defaults to `PLN`. |
 | `invoice.seller`, `invoice.buyer` | party | `name` (1-512), `nip` (10 digits, valid checksum), `addressLine1` (1-512), `addressLine2` (or `null`), `countryCode` (two capital letters, default `PL`). |
-| `invoice.lines[]` | at least one | `position` (integer from 1, unique), `name` (1-512), `unit` (or `null`), `quantity` (decimal string up to 6 places, > 0, or `null`), `unitNetPrice` (decimal string up to 8 places, or `null`), `netValue` (money), `vatRate`. |
-| `invoice.rateTotals[]` | at least one | `rate` (`vatRate`, unique), `net`, `vat` (money). |
+| `invoice.lines[]` | 1 to 1000 | The receiver refuses more than 1000 lines (`max`); the mailroom's `Invoice` model has the same limit (`MAX_LINES` in `domain/types/invoice.py`), so the line count never stops a delivery. Each line: `position` (integer from 1, unique), `name` (1-512), `unit` (or `null`), `quantity` (decimal string up to 6 places, > 0, or `null`), `unitNetPrice` (decimal string up to 8 places, or `null`), `netValue` (money), `vatRate`. |
+| `invoice.rateTotals[]` | 1 to 5 | `rate` (`vatRate`, unique), `net`, `vat` (money). |
 | `invoice.totalNet`, `invoice.totalVat`, `invoice.totalGross` | money | |
 | `invoice.payment` | object | `dueDate` (date or `null`), `form` (`"1"`..`"7"`, FA(3) `FormaPlatnosci`, or `null`), `bankAccount` (26 digits or `null`), `paid` (boolean, default `false`), `paymentDate` (date or `null`). May be `{}`. |
 | `invoice.exemptionBasis` | text or `null` | |
@@ -106,8 +113,8 @@ Example (`accounting-mock/resources/examples/` has three complete ones, generate
 {
   "event": "invoice.approved",
   "documentId": "5b2e9f40-1c7d-4e36-8a55-93d0c4b7e2f1",
-  "receivedAt": "2026-09-30T10:05:44Z",
-  "approvedAt": "2026-09-30T13:18:02.512+02:00",
+  "receivedAt": "2026-09-30T10:05:44.000Z",
+  "approvedAt": "2026-09-30T11:18:02.512Z",
   "approvedBy": "accounting@wektra.example",
   "invoice": {
     "number": "096/09/26",
@@ -139,7 +146,7 @@ Every response body is JSON. Errors use the API's error shape: `{"code": "...",
 | Status | Body | Meaning |
 |---|---|---|
 | `201` | `{"status": "accepted", "invoiceId": 12}` | First delivery: the invoice and its lines are stored. |
-| `200` | `{"status": "duplicate_delivery", "invoiceId": 12}` | This delivery id was processed before. Nothing is written; the answer repeats the first outcome. |
+| `200` | `{"status": "duplicate_delivery", "invoiceId": 12}` | This delivery id was processed before (whatever its first answer was, `accepted` or `duplicate_document`). Nothing is written; `invoiceId` is the invoice that delivery concerns. Checked before the body is validated. |
 | `200` | `{"status": "duplicate_document", "invoiceId": 12}` | A new delivery id for a `documentId` that is already booked. The delivery is recorded, the invoice is not written again (the first booking wins). |
 | `400` | `{"code": "delivery_id_invalid"}` | `X-Mailroom-Delivery` is missing or not a UUID (checked after the signature). |
 | `401` | `{"code": "signature_missing"}` | `X-Mailroom-Signature` is missing or not `sha256=<64 hex>`. |
@@ -152,10 +159,12 @@ Every response body is JSON. Errors use the API's error shape: `{"code": "...",
 | `404`, `405` | `{"code": "not_found"}`, `{"code": "method_not_allowed"}` | Wrong path or method. |
 
 The checks run in this order: size, signature headers, signature, timestamp window,
-delivery id header, body validation, then (in one transaction) the delivery id lookup,
-the `documentId` lookup and the write. An unauthenticated caller learns nothing about
-the body rules. Retries carry the byte-identical body, so a repeated delivery passes
-validation exactly as the first one did.
+delivery id header, known delivery id (answered `200 duplicate_delivery`), body
+validation, then (in one transaction) the delivery id lookup again (for concurrent
+attempts), the `documentId` lookup and the write. An unauthenticated caller learns
+nothing about the body rules or the known deliveries. Because a known delivery id is
+answered before the body is validated, a retry of a booked delivery is acknowledged even
+if the body rules changed in between.
 
 ## Idempotency
 
@@ -170,12 +179,15 @@ validation exactly as the first one did.
 
 ## Retries (sender)
 
-The sender treats every `2xx` (including both `duplicate_*` answers) as delivered.
+The sender treats a `2xx` as delivered only when its JSON body has a `status` of
+`accepted`, `duplicate_delivery` or `duplicate_document`.
 
 | Outcome | Sender |
 |---|---|
-| `2xx` | Delivered: the export is recorded as sent (`exports` row), the document becomes `EXPORTED`. |
-| Connection refused or reset, DNS failure, no response within `WEBHOOK_TIMEOUT` (default 10 s) | Retry. |
+| `2xx` with one of those `status` values | Delivered: the export is recorded as sent (`exports` row), the document becomes `EXPORTED`. |
+| `2xx` with any other body (not JSON, no `status`, another `status`) | Permanent: no retry, error code `webhook_unexpected_response`. Whatever answered is not this receiver (a proxy page, another app at `WEBHOOK_URL`): a misconfiguration. After it is fixed, "Ponów" sends the same delivery again; if the invoice did arrive, it is answered `duplicate_delivery`. |
+| `1xx`, `3xx` (redirects are not followed) | Permanent: no retry, error code `webhook_unexpected_status`. |
+| Connection refused or reset, DNS failure, no response within `WEBHOOK_TIMEOUT` (default 10 s; `STAGE_TIMEOUT_EXPORT` must be at least `WEBHOOK_TIMEOUT` + 5 s, checked at start-up) | Retry. |
 | `408`, `425`, `429`, any `5xx` | Retry. On `429` and `503`, a longer `Retry-After` in seconds selects the first available delay at least as long, capped at the longest configured delay of 120 s. |
 | `400`, `401`, `403`, `404`, `405`, `413`, `415`, `422`, any other `4xx` | Permanent: no retry. The export stage fails with the status and `code` in the error, so it shows in the panel's failures view, where "Ponów" starts again after the cause is fixed (for example a corrected secret). |
 

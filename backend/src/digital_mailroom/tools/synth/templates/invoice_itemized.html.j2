@@ -1,0 +1,148 @@
+{#- Layout "itemized": never used while the pipeline was developed (test split only).
+    A seller letterhead above a centred title, the dates on one line, the buyer in one
+    framed row, every line item as a labelled block instead of a table row, and a
+    transposed VAT summary (a column per rate, rows for net, VAT and gross). It shares
+    only the page skeleton and the formatting filters with the other layouts (no shared
+    invoice macro), and words the amount due, the payment terms, the VAT exemption and
+    the signatures its own way. -#}
+{% extends "_base.html.j2" %}
+
+{% block layout_css %}
+{{ stylesheet("itemized.css") }}
+{% endblock %}
+
+{% block content %}
+<header class="letterhead">
+  <div class="letterhead-label">Sprzedawca</div>
+  <div class="letterhead-name text">{{ record.seller.name | party_name }}</div>
+  <div class="letterhead-address">
+    <span class="text">{{ record.seller.address_line1 | text }}</span>
+    {% if record.seller.address_line2 is not none %}
+    <span class="sep">|</span> <span class="text">{{ record.seller.address_line2 | text }}{% if record.seller.country_code != "PL" %}, {{ record.seller.country_code }}{% endif %}</span>
+    {% elif record.seller.country_code != "PL" %}
+    <span class="sep">|</span> {{ record.seller.country_code }}
+    {% endif %}
+    <span class="sep">|</span> NIP: <span class="nowrap">{{ record.seller.nip | nip }}</span>
+  </div>
+</header>
+
+<h1 class="title">Faktura VAT nr <span class="text">{{ record.number | nobreak }}</span></h1>
+
+<div class="dates">
+  <span class="date-item">Data wystawienia: <span class="nowrap">{{ record.issue_date | date_pl }}</span></span>
+  <span class="date-item">Data sprzedaży: <span class="nowrap">{{ record.sale_date | date_pl }}</span></span>
+  {% if record.place_of_issue is not none %}
+  <span class="date-item">Miejsce wystawienia: <span class="text">{{ record.place_of_issue | text }}</span></span>
+  {% endif %}
+</div>
+
+<section class="buyer">
+  <div class="buyer-label">Nabywca</div>
+  <div class="buyer-body">
+    <div class="buyer-name text">{{ record.buyer.name | party_name }}</div>
+    <div>
+      <span class="text">{{ record.buyer.address_line1 | text }}</span>{% if record.buyer.address_line2 is not none %},
+      <span class="text">{{ record.buyer.address_line2 | text }}</span>{% endif %}{% if record.buyer.country_code != "PL" %}, {{ record.buyer.country_code }}{% endif %}
+    </div>
+    <div>NIP: <span class="nowrap">{{ record.buyer.nip | nip }}</span></div>
+  </div>
+</section>
+
+<section class="items">
+  <div class="items-heading">Pozycje faktury</div>
+  {% for line in record.lines %}
+  <div class="item">
+    <div class="item-head"><span class="item-no">{{ line.position }}</span> <span class="item-name text">{{ line.name | text }}</span></div>
+    <div class="item-values">
+      <span class="item-value">Ilość: <span class="nowrap">{{ line.quantity | quantity }}</span> <span class="text">{{ line.unit | text }}</span></span>
+      <span class="item-value">Cena jedn. netto: <span class="nowrap">{{ line.unit_net_price | amount }}</span></span>
+      <span class="item-value">Wartość netto: <span class="nowrap">{{ line.net_value | amount }}</span></span>
+      <span class="item-value">VAT: <span class="nowrap">{{ line.vat_rate | rate }}</span></span>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+
+<table class="vat-grid">
+  <thead>
+    <tr>
+      <th scope="col">Stawka VAT</th>
+      {% for total in record.rate_totals %}
+      <th scope="col" class="num">{{ total.rate | rate }}</th>
+      {% endfor %}
+      <th scope="col" class="num">Razem</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th scope="row">Netto</th>
+      {% for total in record.rate_totals %}
+      <td class="num">{{ total.net | amount }}</td>
+      {% endfor %}
+      <td class="num">{{ record.total_net | amount }}</td>
+    </tr>
+    <tr>
+      <th scope="row">VAT</th>
+      {% for total in record.rate_totals %}
+      <td class="num">{{ total.vat | amount }}</td>
+      {% endfor %}
+      <td class="num">{{ record.total_vat | amount }}</td>
+    </tr>
+    <tr>
+      <th scope="row">Brutto</th>
+      {% for total in record.rate_totals %}
+      <td class="num">{{ total | rate_gross | amount }}</td>
+      {% endfor %}
+      <td class="num">{{ record.total_gross | amount }}</td>
+    </tr>
+  </tbody>
+</table>
+
+{#- Amount due: a framed box with the amount and the amount in words inside it. A paid
+    invoice states its gross value and that nothing is left. -#}
+<section class="due-box">
+  {% if record.payment.paid %}
+  <div class="due-line">Wartość brutto: <span class="due-amount nowrap">{{ record.total_gross | amount }} {{ record.currency }}</span></div>
+  <div class="due-words">Kwota słownie: <span class="text">{{ record.total_gross | amount_words | text }}</span></div>
+  <div class="due-words">Pozostało do zapłaty: <span class="nowrap">0,00 {{ record.currency }}</span></div>
+  {% else %}
+  <div class="due-line">Kwota do zapłaty: <span class="due-amount nowrap">{{ record.total_gross | amount }} {{ record.currency }}</span></div>
+  <div class="due-words">Kwota słownie: <span class="text">{{ record.total_gross | amount_words | text }}</span></div>
+  {% endif %}
+</section>
+
+{#- Payment terms as running lines (no label column), only what the invoice states. -#}
+{% set pay = record.payment %}
+{% if pay.paid or pay.form is not none or pay.due_date is not none or pay.bank_account is not none %}
+<section class="terms">
+  <div class="terms-heading">Warunki płatności</div>
+  {% if pay.form is not none or pay.paid or pay.due_date is not none %}
+  <p class="terms-line">
+    {%- if pay.form is not none %}Sposób zapłaty: {{ pay.form | payment_form }}{% endif -%}
+    {%- if pay.form is not none and (pay.paid or pay.due_date is not none) %}; {% endif -%}
+    {%- if pay.paid %}zapłacono dnia <span class="nowrap">{{ pay.payment_date | date_pl }}</span>
+    {%- elif pay.due_date is not none %}termin zapłaty <span class="nowrap">{{ pay.due_date | date_pl }}</span>{% endif -%}
+  </p>
+  {% endif %}
+  {% if pay.bank_account is not none %}
+  <p class="terms-line">Nr konta: <span class="nowrap">{{ pay.bank_account | nrb }}</span></p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if record.exemption_basis is not none %}
+<p class="exempt-note">Sprzedaż zwolniona z VAT na podstawie: <span class="text">{{ record.exemption_basis | text }}</span></p>
+{% endif %}
+
+{#- Signatures: two framed stamp fields with the caption above. -#}
+<table class="stamps">
+  <tr>
+    <th scope="col">Wystawił(a)</th>
+    <th scope="col">Odebrał(a)</th>
+  </tr>
+  <tr>
+    <td></td>
+    <td></td>
+  </tr>
+</table>
+{% endblock %}

@@ -1,6 +1,6 @@
 // The pieces every invoice field is made of: its state (icon + text), the sentences of the
 // rules that failed for it, and the labelled control or value.
-import { CircleAlert, CircleX, PencilLine } from 'lucide-react';
+import { CircleAlert, CircleX, Info, PencilLine } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -101,12 +101,26 @@ function EvidenceNote({ id, text, echo = false, className }: { id?: string; text
   );
 }
 
-/** One failed rule as a sentence, in a quiet danger frame (distinct from a typing error). */
-export function FindingMessage({ finding, id, className }: { finding: DetailFindingFragment; id?: string; className?: string }) {
+/**
+ * One finding as a sentence: a failed rule in a quiet danger frame (distinct from a typing
+ * error), or an informational one (`new_supplier_account`) in the calm info tone.
+ */
+export function FindingMessage({
+  finding,
+  id,
+  className,
+  tone = 'danger',
+}: {
+  finding: DetailFindingFragment;
+  id?: string;
+  className?: string;
+  tone?: 'danger' | 'info';
+}) {
   useTranslation('contract');
+  const Icon = tone === 'info' ? Info : CircleX;
   return (
-    <p id={id} className={cn('flex items-start gap-2 rounded-md border px-3 py-2 text-sm', TONE_CLASSES.danger, className)}>
-      <CircleX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+    <p id={id} className={cn('flex items-start gap-2 rounded-md border px-3 py-2 text-sm', TONE_CLASSES[tone], className)}>
+      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       <span className="text-fg">{findingMessage(finding, currentLanguage())}</span>
     </p>
   );
@@ -139,11 +153,12 @@ export function InvoiceField({ label, info, error, hint, changedFrom, required, 
   const ids = {
     state: info?.state ? `${id}-state` : undefined,
     findings: info?.findings.map((_, index) => `${id}-finding-${String(index)}`) ?? [],
+    notes: info?.notes.map((_, index) => `${id}-note-${String(index)}`) ?? [],
     changed: changedFrom !== undefined ? `${id}-changed` : undefined,
     hint: hint ? `${id}-hint` : undefined,
     error: error ? `${id}-error` : undefined,
   };
-  const describedBy = [ids.state, ...ids.findings, ids.changed, ids.hint, ids.error].filter(Boolean).join(' ') || undefined;
+  const describedBy = [ids.state, ...ids.findings, ...ids.notes, ids.changed, ids.hint, ids.error].filter(Boolean).join(' ') || undefined;
   return (
     <div className={cn('group/field flex min-w-0 flex-col gap-1.5', className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
@@ -164,6 +179,9 @@ export function InvoiceField({ label, info, error, hint, changedFrom, required, 
       {evidence ? <EvidenceNote text={evidence} echo className="hidden group-focus-within/field:block" /> : null}
       {info?.findings.map((finding, index) => (
         <FindingMessage key={`${finding.code}-${finding.kind ?? ''}`} finding={finding} id={ids.findings[index]} />
+      ))}
+      {info?.notes.map((finding, index) => (
+        <FindingMessage key={finding.code} finding={finding} id={ids.notes[index]} tone="info" />
       ))}
       {changedFrom !== undefined ? <ChangedNote id={ids.changed} from={changedFrom} /> : null}
       {hint ? (
@@ -204,6 +222,8 @@ interface ViewFieldProps {
   wide?: boolean;
   /** Monospaced digits for numbers people compare digit by digit (NIP, account). */
   numeric?: boolean;
+  /** Long text whose line breaks matter (a justification, a summary). */
+  multiline?: boolean;
 }
 
 /**
@@ -211,14 +231,15 @@ interface ViewFieldProps {
  * sentences describe the value (`aria-describedby`), as in the form. There is no control
  * to focus, so the state tag of a confirmed value opens its evidence itself.
  */
-export function ViewField({ label, value, info, correctedFrom, wide, numeric }: ViewFieldProps) {
+export function ViewField({ label, value, info, correctedFrom, wide, numeric, multiline }: ViewFieldProps) {
   const { t } = useTranslation('document');
   const evidence = useEvidence(info);
   const [showEvidence, setShowEvidence] = useState(false);
   const id = `view-${useId()}`;
   const stateId = info?.state ? `${id}-state` : undefined;
   const findingIds = info?.findings.map((_, index) => `${id}-finding-${String(index)}`) ?? [];
-  const describedBy = [stateId, ...findingIds].filter(Boolean).join(' ') || undefined;
+  const noteIds = info?.notes.map((_, index) => `${id}-note-${String(index)}`) ?? [];
+  const describedBy = [stateId, ...findingIds, ...noteIds].filter(Boolean).join(' ') || undefined;
   return (
     <div className={cn('flex min-w-0 flex-col gap-1', wide && '@lg:col-span-2')}>
       <dt className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm text-fg-muted">
@@ -241,13 +262,16 @@ export function ViewField({ label, value, info, correctedFrom, wide, numeric }: 
       <dd className="flex flex-col gap-1.5">
         <span
           aria-describedby={describedBy}
-          className={cn('break-words text-fg', numeric && 'tabular-nums', value === null && 'text-fg-muted')}
+          className={cn('break-words text-fg', numeric && 'tabular-nums', multiline && 'whitespace-pre-line', value === null && 'text-fg-muted')}
         >
           {value ?? t('form.empty')}
         </span>
         {evidence ? <EvidenceNote id={`${id}-evidence`} text={evidence} className={showEvidence ? undefined : 'hidden'} /> : null}
         {info?.findings.map((finding, index) => (
           <FindingMessage key={`${finding.code}-${finding.kind ?? ''}`} finding={finding} id={findingIds[index]} />
+        ))}
+        {info?.notes.map((finding, index) => (
+          <FindingMessage key={finding.code} finding={finding} id={noteIds[index]} tone="info" />
         ))}
         {correctedFrom !== undefined ? <ChangedNote from={correctedFrom} approved /> : null}
       </dd>

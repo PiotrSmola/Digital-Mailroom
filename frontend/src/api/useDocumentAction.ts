@@ -9,7 +9,10 @@ import { markDocumentRemoved } from './liveUpdates';
 import { queryKeys } from './queryKeys';
 import type { ActionResult, ApproveRequest, ReclassifyRequest, RejectRequest, RetryRequest, ReviewAssignmentRequest, User } from './types';
 
-/** One review action with the version the user saw (`request.version`). */
+/**
+ * One review action with the version the user saw (`request.version`; for an assignment,
+ * `request.assignmentVersion`).
+ */
 export type DocumentActionInput =
   | { action: 'approve'; id: string; request: ApproveRequest }
   | { action: 'assign'; id: string; request: ReviewAssignmentRequest }
@@ -33,11 +36,16 @@ function run(input: DocumentActionInput): Promise<ActionResult> {
 }
 
 /**
- * Answers meaning "what you saw is out of date": the document moved on (version), or its
- * status no longer allows the action. The panel refetches and says so.
+ * Answers meaning "what you saw is out of date": the document moved on (version), its
+ * assignment moved on (assignmentVersion), its status no longer allows the action, or the
+ * review was assigned to another reviewer meanwhile (`403 review_assigned_elsewhere`: the
+ * refetched document then offers no actions and says who holds it). The panel refetches
+ * and says so.
  */
 const STALE_CODES = new Set([
   'document_version_conflict',
+  'assignment_version_conflict',
+  'review_assigned_elsewhere',
   'document_not_reviewable',
   'document_not_rejectable',
   'document_not_retryable',

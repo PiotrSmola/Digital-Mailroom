@@ -84,12 +84,15 @@ describe.each(LANGUAGES)('translations (%s)', (language) => {
 
 // ------------------------------------------------------------------------- findings
 
-/** Rows of the README's findings table: `| \`code\` | \`kind\` or (none) | ... |`. */
+/**
+ * Rows of the README's findings table: `| \`code\` | \`kind\` or (none) | ... |`; an
+ * informational finding is marked `\`code\` (passed)`.
+ */
 function findingRows(): { code: string; kind: string | null; params: string[] }[] {
   const rows: { code: string; kind: string | null; params: string[] }[] = [];
   for (const line of readme.split('\n')) {
     const cells = line.split('|').map((cell) => cell.trim());
-    const code = /^`([a-z_]+)`$/.exec(cells[1] ?? '')?.[1];
+    const code = /^`([a-z_]+)`(?: \(passed\))?$/.exec(cells[1] ?? '')?.[1];
     if (!code || !(SCHEMA_ENUMS.FindingCode as readonly string[]).includes(code)) continue;
     const kindCell = cells[2] ?? '';
     const kinds = [...kindCell.matchAll(/`([a-z_0-9]+)`/g)].map((match) => match[1] ?? '');

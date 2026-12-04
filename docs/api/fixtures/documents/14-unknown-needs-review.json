@@ -1,6 +1,7 @@
 {
   "id": "d8af4877-7fed-5590-bc22-8229935d8a32",
   "version": 3,
+  "assignmentVersion": 1,
   "status": "NEEDS_REVIEW",
   "docType": "unknown",
   "department": null,
@@ -23,6 +24,7 @@
   "updatedAt": "2026-11-22T09:03:45.429Z",
   "referenceDate": "2026-11-22",
   "reviewAssignment": {
+    "pending": true,
     "assignee": null,
     "dueOn": null,
     "overdue": false,

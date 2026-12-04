@@ -343,11 +343,38 @@ const withoutTypename = (value) => {
 };
 for (const { path, doc } of documents) {
   for (const key of ['extracted', 'final']) {
-    if (doc[key]) validateAs(`${show(path)} ${key}`, 'InvoiceInput', withoutTypename(doc[key]));
+    if (doc[key]?.__typename === 'Invoice') {
+      validateAs(`${show(path)} ${key}`, 'InvoiceInput', withoutTypename(doc[key]));
+    }
   }
 }
 
 // ------------------------------------------------------------------ 5. invariants
+
+/**
+ * The summary the backend builds from the data (`api/graphql/types.py`, `summary`). For an
+ * invoice only `totalGross` is compared (the other members are covered by the fixtures).
+ */
+function expectedSummary(data, summary) {
+  const empty = {
+    reference: null,
+    counterpartyName: null,
+    counterpartyNip: null,
+    totalGross: null,
+    currency: null,
+    issueDate: null,
+  };
+  switch (data.__typename) {
+    case 'Invoice':
+      return { ...summary, totalGross: data.totalGross };
+    case 'TraineeRequest':
+      return { ...empty, reference: data.traineeNumber, counterpartyName: data.fullName, issueDate: data.requestDate };
+    case 'CustomerEmail':
+      return { ...empty, reference: data.subject, counterpartyName: data.sender };
+    default:
+      return null;
+  }
+}
 
 const PROCESSING = ['RECEIVED', 'TEXT_READY', 'CLASSIFIED', 'EXTRACTED'];
 
@@ -437,6 +464,20 @@ for (const { path, doc } of documents) {
   if (['APPROVED', 'EXPORTED'].includes(doc.status) && doc.docType === 'invoice' && !doc.final) {
     fail(where, 'an approved invoice has final data');
   }
+  // `reviewAssignment.pending`: the review is pending (NEEDS_REVIEW, or FAILED at export
+  // with a correctable refusal); a saved assignment of a finished review is not.
+  const assignment = doc.reviewAssignment;
+  if (doc.status === 'NEEDS_REVIEW' && !assignment?.pending) {
+    fail(where, 'a NEEDS_REVIEW document has a pending reviewAssignment');
+  }
+  if (assignment?.pending) {
+    const correctable = doc.status === 'FAILED' && doc.failure?.stage === 'export';
+    if (doc.status !== 'NEEDS_REVIEW' && !correctable) {
+      fail(where, `reviewAssignment.pending only for NEEDS_REVIEW or a refused export, not ${doc.status}`);
+    }
+  } else if (assignment && assignment.overdue) {
+    fail(where, 'a finished review (pending: false) is never overdue');
+  }
   if (PROCESSING.includes(doc.status)) {
     if (doc.availableActions.length && !isDeepStrictEqual(doc.availableActions, ['retry'])) {
       fail(where, `only retry (stuck, admin) is available in ${doc.status}`);
@@ -459,7 +500,12 @@ for (const { path, doc } of documents) {
   });
   const data = doc.final ?? doc.extracted;
   if ((data === null) !== (doc.summary === null)) fail(where, 'summary must be set exactly with data');
-  if (data && doc.summary.totalGross !== data.totalGross) fail(where, 'summary.totalGross');
+  if (data) {
+    const expected = expectedSummary(data, doc.summary);
+    if (expected && !isDeepStrictEqual(doc.summary, expected)) {
+      fail(where, `summary of ${data.__typename}: expected ${JSON.stringify(expected)}`);
+    }
+  }
   for (const entry of doc.fieldStates) {
     if ((entry.state === 'rule_failed') !== (entry.findings.length > 0)) {
       fail(where, `fieldStates ${entry.path}: findings must be listed exactly for rule_failed`);

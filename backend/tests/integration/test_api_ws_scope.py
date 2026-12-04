@@ -7,6 +7,7 @@ get, so "received exactly this list" also proves that nothing else arrived.
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Any
 
 import pytest
@@ -27,8 +28,9 @@ from test_api_ws_support import (
     ws_client,
 )
 
+from digital_mailroom.api.auth import CurrentUser
 from digital_mailroom.config import Settings
-from digital_mailroom.db.models import Department, UserRole
+from digital_mailroom.db.models import Department, Document, User, UserRole
 from digital_mailroom.db.session import create_engine, create_session_factory
 from digital_mailroom.domain.status import DocumentStatus
 from digital_mailroom.messaging.connection import BrokerConnection
@@ -36,6 +38,7 @@ from digital_mailroom.messaging.events import status_changed
 from digital_mailroom.messaging.messages import DocumentEvent, DocumentEventType
 from digital_mailroom.messaging.outbox import enqueue_event
 from digital_mailroom.messaging.relay import OutboxRelay
+from digital_mailroom.review.actions import assign_review
 
 ACC = Department.ACCOUNTING
 TRA = Department.TRAINEE_OFFICE
@@ -161,9 +164,9 @@ async def test_messages_have_exactly_the_contract_fields(
             await publisher.publish(event)
         got = await receive_until(websocket, _is(stays))
     assert [set(message) for message in got] == [
-        {"type", "id", "status", "department", "at", "version"},
-        {"type", "id", "at", "version"},
-        {"type", "id", "status", "department", "at", "version"},
+        {"type", "id", "status", "department", "at", "version", "assignmentVersion"},
+        {"type", "id", "at", "version", "assignmentVersion"},
+        {"type", "id", "status", "department", "at", "version", "assignmentVersion"},
     ]
     assert got[0]["type"] == "document.created"
     assert (got[0]["status"], got[0]["department"], got[0]["version"]) == ("RECEIVED", None, 1)
@@ -182,10 +185,15 @@ async def test_events_without_a_version_or_with_a_bad_body_are_dropped(
         department=ACC,
         at=changed(department=ACC, previous=ACC).at,
     )
+    # An outbox row written before `assignment_version` existed.
+    without_assignment = changed(department=ACC, previous=ACC).model_copy(
+        update={"assignment_version": None}
+    )
     marker = changed(department=ACC, previous=ACC)
     async with ws_client(server.url, token=users.token(admin)) as websocket:
         await receive_hello(websocket)
         await publisher.publish(legacy)
+        await publisher.publish(without_assignment)
         await publisher.publish_raw(b"{not json", "document.status_changed")
         await publisher.publish_raw(b'{"type": "document.exploded"}', "document.exploded")
         await publisher.publish(marker)
@@ -277,6 +285,7 @@ async def test_an_event_written_to_the_outbox_reaches_the_socket_through_the_rel
         uuid.uuid4(),
         status=DocumentStatus.NEEDS_REVIEW,
         version=5,
+        assignment_version=1,
         department=ACC,
         previous_department=None,
         uploaded_by=None,
@@ -298,3 +307,82 @@ async def test_an_event_written_to_the_outbox_reaches_the_socket_through_the_rel
         await broker.close()
         await engine.dispose()
     assert await wait_for(lambda: server.hub.events_received >= 1, 1)
+
+
+async def test_an_assignment_reaches_every_socket_in_scope_with_the_status_unchanged(
+    server: LiveServer, users: Users, migrated_database: Settings
+) -> None:
+    """`POST /assignment` (`review.actions.assign_review`) -> outbox -> relay -> sockets:
+    a `document.status_changed` with the unchanged status and `version` and the new
+    `assignmentVersion`, for the admin and the department's reviewers only."""
+    admin = await users.admin()
+    assignee = await users.reviewer(ACC)
+    colleague = await users.reviewer(ACC)
+    outsider = await users.reviewer(TRA)
+    engine = create_engine(migrated_database)
+    factory = create_session_factory(engine)
+    broker = BrokerConnection(migrated_database.rabbitmq_url)
+    broker.start()
+    try:
+        async with factory() as session, session.begin():
+            document = Document(
+                sha256=uuid.uuid4().hex * 2,
+                original_filename="invoice.xml",
+                stored_path="documents/ws/invoice.xml",
+                content_type="application/xml",
+                size_bytes=1,
+                reference_date=_today(),
+                department=ACC,
+                status=DocumentStatus.NEEDS_REVIEW,
+                version=4,
+            )
+            session.add(document)
+            await session.flush()
+            document_id = document.id
+        marker = changed(department=TRA, previous=TRA)
+        async with (
+            ws_client(server.url, token=users.token(admin)) as admin_socket,
+            ws_client(server.url, token=users.token(assignee)) as assignee_socket,
+            ws_client(server.url, token=users.token(colleague)) as colleague_socket,
+            ws_client(server.url, token=users.token(outsider)) as outsider_socket,
+        ):
+            sockets = (admin_socket, assignee_socket, colleague_socket, outsider_socket)
+            for websocket in sockets:
+                await receive_hello(websocket)
+            async with factory() as session, session.begin():
+                actor = await session.get_one(User, admin.id)
+                outcome = await assign_review(
+                    session,
+                    CurrentUser.from_row(actor),
+                    document_id,
+                    expected_assignment_version=1,
+                    assignee_id=assignee.id,
+                    due_on=None,
+                )
+                await enqueue_event(session, marker)
+            assert (outcome.version, outcome.assignment_version) == (4, 2)
+            assert await broker.wait_connected(10)
+            assert await OutboxRelay(factory, broker).run_once() == (2, 2)
+
+            def is_assignment(message: dict[str, Any]) -> bool:
+                return message.get("id") == str(document_id)
+
+            for websocket in (admin_socket, assignee_socket, colleague_socket):
+                [message] = await receive_until(websocket, is_assignment)
+                assert {key: message[key] for key in message if key != "at"} == {
+                    "type": "document.status_changed",
+                    "id": str(document_id),
+                    "status": "NEEDS_REVIEW",
+                    "department": "accounting",
+                    "version": 4,
+                    "assignmentVersion": 2,
+                }
+            # The other department's reviewer gets only the marker.
+            assert await receive_until(outsider_socket, _is(marker)) == [expected_message(marker)]
+    finally:
+        await broker.close()
+        await engine.dispose()
+
+
+def _today() -> date:
+    return date(2026, 11, 25)

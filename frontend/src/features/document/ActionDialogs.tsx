@@ -8,7 +8,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { z } from 'zod';
 
-import { DEPARTMENT_OF_TYPE, KNOWN_DOC_TYPES, REJECTION_REASONS, type KnownDocType, type RejectionReason } from '../../api/enums';
+import { DEPARTMENT_OF_TYPE, KNOWN_DOC_TYPES, REJECTION_REASONS, type Department, type KnownDocType, type RejectionReason } from '../../api/enums';
 import { isApiError } from '../../api/errors';
 import { isStaleDocumentError } from '../../api/useDocumentAction';
 import type { RuleFieldState, User } from '../../api/types';
@@ -42,6 +42,8 @@ interface ApproveDialogProps {
    * (`validated`), or else those of the automatic reading; for a plain approval, the latter.
    */
   findings: readonly DetailFindingFragment[];
+  /** Informational findings of the same check (`new_supplier_account`): said, never blocking. */
+  notes?: readonly DetailFindingFragment[];
   /** The findings come from checking the corrected data. */
   validated: boolean;
   /** Rules that hold for the corrected data (when `validated`). */
@@ -70,6 +72,7 @@ export function ApproveDialog({
   mode,
   changes,
   findings,
+  notes = [],
   validated,
   passedCount,
   fieldStates = [],
@@ -89,7 +92,8 @@ export function ApproveDialog({
   const show = (path: string, value: unknown) => formatFieldValue(kindOfPath(path), value, language, labels) ?? t('form.empty');
   const message = dialogError(error);
   const corrections = mode === 'corrections';
-  const confirmsAccount = findings.some((finding) => finding.code === 'new_bank_account');
+  // Approving takes the account into the seller's history: say so when it is in question.
+  const confirmsAccount = findings.some((finding) => finding.code === 'bank_account_changed' || finding.code === 'bank_account_other_seller');
   // A plain approval with no failed rule asks only because fields are still unconfirmed.
   const onlyUncertain = !corrections && findings.length === 0;
   const stateOf = new Map(fieldStates.map((entry) => [entry.path, entry.state]));
@@ -170,6 +174,12 @@ export function ApproveDialog({
             </ul>
           </section>
         ) : null}
+
+        {notes.map((note) => (
+          <Notice key={`${note.code}-${note.field ?? ''}`} tone="info">
+            {findingMessage(note, language)}
+          </Notice>
+        ))}
 
         {uncertainLeft > 0 ? (
           onlyUncertain ? (
@@ -284,6 +294,10 @@ export function RejectDialog({ pending, error, onConfirm, returnFocusTo }: Rejec
 
 interface ReclassifyDialogProps {
   current: KnownDocType | null;
+  /** The document's department now (null before classification or for `unknown`). */
+  department?: Department | null;
+  /** The review has an assignee or a due date, which a move to another department clears (D5). */
+  assigned?: boolean;
   user: User;
   pending: boolean;
   error: unknown;
@@ -298,7 +312,7 @@ const reclassifySchema = z.object({
 type ReclassifyInput = z.input<typeof reclassifySchema>;
 type ReclassifyValues = z.output<typeof reclassifySchema>;
 
-export function ReclassifyDialog({ current, user, pending, error, onConfirm, returnFocusTo }: ReclassifyDialogProps) {
+export function ReclassifyDialog({ current, department = null, assigned = false, user, pending, error, onConfirm, returnFocusTo }: ReclassifyDialogProps) {
   const { t } = useTranslation('document');
   const label = useEnumLabel();
   const legendId = useId();
@@ -311,6 +325,7 @@ export function ReclassifyDialog({ current, user, pending, error, onConfirm, ret
   } = useForm<ReclassifyInput, unknown, ReclassifyValues>({ resolver: zodResolver(reclassifySchema), defaultValues: { docType: current ?? '' } });
   const chosen = useWatch({ control, name: 'docType' });
   const leavesScope = chosen !== '' && user.department !== null && DEPARTMENT_OF_TYPE[chosen] !== user.department;
+  const clearsAssignment = assigned && chosen !== '' && department !== null && DEPARTMENT_OF_TYPE[chosen] !== department;
   const message = dialogError(error);
 
   return (
@@ -360,6 +375,7 @@ export function ReclassifyDialog({ current, user, pending, error, onConfirm, ret
             {t('reclassify.leavesScope', { department: enumLabel('Department', DEPARTMENT_OF_TYPE[chosen]) })}
           </Notice>
         ) : null}
+        {clearsAssignment ? <Notice tone="info">{t('reclassify.clearsAssignment')}</Notice> : null}
         <div role="alert" className="empty:hidden">
           {message ? <Notice tone="danger">{message}</Notice> : null}
         </div>

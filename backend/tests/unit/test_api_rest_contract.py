@@ -17,6 +17,7 @@ from digital_mailroom.api.rest.document_actions import (
     ReclassifyRequest,
     RejectRequest,
     RetryRequest,
+    ReviewAssignmentRequest,
     RuleFieldState,
     RuleFinding,
     ValidateRequest,
@@ -62,6 +63,7 @@ def _aliases(model: type[BaseModel]) -> set[str]:
         (RejectRequest, "RejectRequest"),
         (RetryRequest, "RetryRequest"),
         (ReclassifyRequest, "ReclassifyRequest"),
+        (ReviewAssignmentRequest, "ReviewAssignmentRequest"),
     ],
 )
 def test_models_have_the_contract_members(

@@ -164,10 +164,11 @@ def project_event(event: DocumentEvent, user: CurrentUser) -> dict[str, Any] | N
     The user sees the document after the change: the event itself (camelCase, internal
     fields dropped). They could only see it before (a `status_changed` that moved it out
     of their department, or took one of their own uploads into a department): a
-    `document.removed`. Otherwise nothing. An event without `version` (written before
-    the field existed) is never forwarded: the contract requires it.
+    `document.removed`. Otherwise nothing. An event without `version` or
+    `assignment_version` (an outbox row written before the field existed) is never
+    forwarded: the contract requires both.
     """
-    if event.version is None:
+    if event.version is None or event.assignment_version is None:
         return None
     document_id = str(event.document_id)
     at = _timestamp(event.at)
@@ -179,11 +180,18 @@ def project_event(event: DocumentEvent, user: CurrentUser) -> dict[str, Any] | N
             "department": event.department.value if event.department is not None else None,
             "at": at,
             "version": event.version,
+            "assignmentVersion": event.assignment_version,
         }
     if event.type is DocumentEventType.STATUS_CHANGED and can_see_values(
         event.previous_department, event.uploaded_by, user
     ):
-        return {"type": REMOVED_TYPE, "id": document_id, "at": at, "version": event.version}
+        return {
+            "type": REMOVED_TYPE,
+            "id": document_id,
+            "at": at,
+            "version": event.version,
+            "assignmentVersion": event.assignment_version,
+        }
     return None
 
 
@@ -495,7 +503,7 @@ class EventHub:
         except pydantic.ValidationError:
             logger.warning("ws_event_invalid", message_id=message.message_id)
             return
-        if event.version is None:
+        if event.version is None or event.assignment_version is None:
             logger.warning(
                 "ws_event_without_version",
                 document_id=str(event.document_id),

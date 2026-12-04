@@ -70,11 +70,12 @@ class DocumentEvent(_Message):
     """A document was created or changed status (published on `events`, topic).
 
     The API's WebSocket (`api/ws.py`) turns it into the panel's message
-    (`docs/api/events.md`): `document_id` -> `id`, plus `status`, `department`, `at` and
-    `version`; `previous_department` and `uploaded_by` are internal. They let each API
-    instance decide per connection, without a database query, whether the user may see
-    the document after the change (`status_changed`) or could only see it before
-    (`document.removed`). Build events with `messaging.events`, which fills them in.
+    (`docs/api/events.md`): `document_id` -> `id`, plus `status`, `department`, `at`,
+    `version` and `assignment_version` (camelCase); `previous_department` and
+    `uploaded_by` are internal. They let each API instance decide per connection, without
+    a database query, whether the user may see the document after the change
+    (`status_changed`) or could only see it before (`document.removed`). Build events
+    with `messaging.events`, which fills them in.
     """
 
     type: DocumentEventType
@@ -86,6 +87,9 @@ class DocumentEvent(_Message):
     # newer than what it has). Optional only so that old outbox rows still parse; every
     # writer sets it, and the WebSocket does not forward an event without it.
     version: Annotated[int, Field(ge=1)] | None = None
+    # The document's `assignment_version` after the change: an assignment change keeps
+    # `version` and bumps this one. Optional only for old outbox rows, like `version`.
+    assignment_version: Annotated[int, Field(ge=1)] | None = None
     # The department the document had right before this change (None: it had none), set
     # even when the change kept it. Classification and reclassification are the changes
     # where it differs from `department`.

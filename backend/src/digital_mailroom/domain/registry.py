@@ -3,8 +3,11 @@
 A type is its Pydantic model (the extraction target), the kind of each of its fields (how
 a value is found again in the source text, or `model_judgement` when it cannot be), the
 codes of its rules, the department that handles it, whether a clean document is approved
-without a person (`auto_approve`) and its exporter (None: APPROVED is final). The
-language-model prompt of a type joins this record when the providers of stage 3 use it.
+without a person (`auto_approve`) and its exporter (`Exporter`; None: APPROVED is final).
+The language-model prompt of a type joins this record when the providers of stage 3 use it.
+
+The exporter here is the only record of which types are exported: `export.has_exporter`
+(the runner, the review actions) and the `export` stage derive it from this registry.
 
 Field paths are those of the model's JSON data (`trainee_number`, `lines[*].name` with
 `[*]` for any list index). The field kinds mirror the grounding kinds of
@@ -42,6 +45,12 @@ class FieldKind(StrEnum):
     MODEL_JUDGEMENT = "model_judgement"  # not in the text by nature: never grounded
 
 
+class Exporter(StrEnum):
+    """How the `export` stage delivers an APPROVED document (APPROVED -> EXPORTED)."""
+
+    WEBHOOK = "webhook"  # the signed invoice webhook (`export.webhook`, docs/webhook.md)
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class FieldSpec:
     kind: FieldKind
@@ -71,8 +80,8 @@ class DocTypeSpec:
     )
     # APPROVED without a person when every rule passed and no field is uncertain.
     auto_approve: bool = True
-    # Code of the type's exporter; None: APPROVED is final.
-    exporter: str | None = None
+    # How an APPROVED document of the type is exported; None: APPROVED is final.
+    exporter: Exporter | None = None
 
     @property
     def groundable_fields(self) -> tuple[str, ...]:
@@ -121,6 +130,7 @@ INVOICE_SPEC: Final = DocTypeSpec(
     department=Department.ACCOUNTING,
     fields=_fields(),
     rule_codes=(),
+    exporter=Exporter.WEBHOOK,
 )
 
 REGISTRY: Final[Mapping[DocType, DocTypeSpec]] = MappingProxyType(

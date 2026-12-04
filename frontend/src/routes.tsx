@@ -1,14 +1,29 @@
+import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from 'react';
 import type { RouteObject } from 'react-router';
 
 import { RequireAuth } from './auth/RequireAuth';
 import { AppShell } from './components/AppShell';
-import { DocumentPage } from './features/document/DocumentPage';
+import { RouteLoading } from './components/RouteLoading';
 import { RouteErrorPage } from './features/errors/RouteErrorPage';
-import { FailedPage } from './features/failed/FailedPage';
 import { InboxPage } from './features/inbox/InboxPage';
 import { LoginPage } from './features/login/LoginPage';
 import { NotFoundPage } from './features/not-found/NotFoundPage';
-import { StatsPage } from './features/stats/StatsPage';
+
+// The inbox is where everyone lands, so it ships with the shell. The other views load
+// their code on first visit (each its own chunk: the document view with its form and
+// schema, the statistics with their charts), which keeps the first download small.
+const DocumentPage = lazy(async () => ({ default: (await import('./features/document/DocumentPage')).DocumentPage }));
+const FailedPage = lazy(async () => ({ default: (await import('./features/failed/FailedPage')).FailedPage }));
+const StatsPage = lazy(async () => ({ default: (await import('./features/stats/StatsPage')).StatsPage }));
+
+/** A lazily loaded view with a calm placeholder while its code arrives. */
+function lazyElement(Page: LazyExoticComponent<ComponentType>) {
+  return (
+    <Suspense fallback={<RouteLoading />}>
+      <Page />
+    </Suspense>
+  );
+}
 
 /** Routes that exist only in development (the UI kit catalogue); never in a build. */
 const devRoutes: RouteObject[] = import.meta.env.DEV
@@ -23,9 +38,9 @@ const devRoutes: RouteObject[] = import.meta.env.DEV
 /** The signed-in views, rendered inside the shell. */
 export const appRoutes: RouteObject[] = [
   { index: true, element: <InboxPage /> },
-  { path: 'documents/:id', element: <DocumentPage /> },
-  { path: 'failed', element: <FailedPage /> },
-  { path: 'stats', element: <StatsPage /> },
+  { path: 'documents/:id', element: lazyElement(DocumentPage) },
+  { path: 'failed', element: lazyElement(FailedPage) },
+  { path: 'stats', element: lazyElement(StatsPage) },
   ...devRoutes,
   { path: '*', element: <NotFoundPage /> },
 ];

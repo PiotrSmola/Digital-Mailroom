@@ -4,7 +4,7 @@
 import { CircleCheck, CircleX } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { FIELD_STATES } from '../../api/enums';
+import { FIELD_STATES, type DocType } from '../../api/enums';
 import { cn } from '../../components/ui/cn';
 import { Notice } from '../../components/ui/Notice';
 import { linkClasses } from '../../components/ui/styles';
@@ -22,17 +22,19 @@ interface FindingsSummaryProps {
   target?: 'extracted' | 'final';
   /** Moves focus to the field at a contract path (editable form only). */
   onGoToField?: (path: string) => void;
+  /** The document type: names the fields of the findings (invoice paths, or `record.*`). */
+  docType?: DocType | null;
 }
 
-export function FindingsSummary({ index, target = 'extracted', onGoToField }: FindingsSummaryProps) {
+export function FindingsSummary({ index, target = 'extracted', onGoToField, docType = 'invoice' }: FindingsSummaryProps) {
   const { t } = useTranslation('document');
-  const pathLabel = usePathLabel();
+  const pathLabel = usePathLabel(docType);
   const language = currentLanguage();
   const fieldFindings = index.failed.filter((finding) => finding.field);
   const ruleFailures = index.failed.filter((finding) => finding.stage === 'validate').length;
   const hasChecks = ruleFailures > 0 || index.passedCount > 0;
   const hasStates = Object.keys(index.stateCounts).length > 0;
-  if (!hasChecks && !hasStates && index.document.length === 0) return null;
+  if (!hasChecks && !hasStates && index.document.length === 0 && index.notes.length === 0) return null;
   const headingId = 'findings-summary-heading';
 
   return (
@@ -66,6 +68,13 @@ export function FindingsSummary({ index, target = 'extracted', onGoToField }: Fi
 
       {index.document.map((finding) => (
         <Notice key={`${finding.code}-${finding.kind ?? ''}`} tone="warning">
+          {findingMessage(finding, language)}
+        </Notice>
+      ))}
+
+      {/* Informational: nothing to fix, but worth knowing before approving. */}
+      {index.notes.map((finding) => (
+        <Notice key={`${finding.code}-${finding.field ?? ''}`} tone="info">
           {findingMessage(finding, language)}
         </Notice>
       ))}

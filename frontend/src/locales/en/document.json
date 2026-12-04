@@ -5,36 +5,48 @@
     "loading": "Loading changes…",
     "retry": "Reload changes",
     "more": "Show older changes",
-    "before": "Before",
-    "after": "After",
-    "emptyValue": "No value",
-    "actions": {
-      "assign": "Changed assignment or due date",
-      "approve": "Document approval",
-      "reject": "Document rejection",
-      "retry": "Retried processing",
-      "reclassify": "Changed document type",
-      "other": "Recorded a change"
-    },
+    "changedTo": "changed to",
+    "emptyValue": "no value",
     "fields": {
-      "status": "Status", "docType": "Document type", "department": "Department",
-      "assignee": "Assignee", "dueOn": "Review due date",
-      "reason": "Rejection reason", "note": "Note", "stage": "Stage"
-    }
+      "status": "Status",
+      "docType": "Document type",
+      "department": "Department",
+      "assignee": "Assignee",
+      "dueOn": "Review due date",
+      "reason": "Rejection reason",
+      "note": "Note",
+      "stage": "Stage"
+    },
+    "noAssignee": "none",
+    "noDueDate": "no due date"
   },
   "assignment": {
     "title": "Review assignment",
     "assignee": "Assignee",
+    "you": "{{name}} (you)",
     "dueOn": "Review due date",
-    "unassigned": "Unassigned",
+    "dueOnOptional": "Review due date (optional)",
+    "unassigned": "None",
     "noDueDate": "No due date",
     "overdue": "Overdue",
-    "edit": "Change assignment or due date",
-    "take": "Take this review",
-    "save": "Save assignment",
+    "assign": "Assign review",
+    "edit": "Change assignment",
+    "takeSelf": "Assign to me",
+    "takeWithDate": "Assign with a due date",
+    "setDate": "Set due date",
+    "changeDate": "Change due date",
+    "release": "Release review",
+    "save": "Save",
     "cancel": "Cancel",
-    "saved": "Assignment and due date saved",
-    "changed": "The assignment changed while you were editing it."
+    "editorLabel": "Change the assignment",
+    "heldBy": "{{name}} is handling this review. Only they or an administrator can decide on it.",
+    "changed": "The assignment changed while you were editing it.",
+    "toast": {
+      "saved": "Assignment saved",
+      "taken": "The review is assigned to you",
+      "released": "Review released"
+    },
+    "nobody": "No assignee"
   },
   "record": {
     "fullName": "Full name",
@@ -106,7 +118,9 @@
     "body": "You are correcting version {{base}}; the current one is {{version}}. Your corrections are still in the form, but the server will not accept them for the old version. Load the current version and enter the corrections again.",
     "load": "Load the current version",
     "lostTitle": "The document can no longer be corrected",
-    "lostBody": "Its status changed while it was being corrected, so the corrections were not saved. The view shows the document as it is now."
+    "lostBody": "Its status changed while it was being corrected, so the corrections were not saved. The view shows the document as it is now.",
+    "takenOverTitle": "Someone else is handling this review now",
+    "takenOverBody": "Your corrections were not saved. The assignee or an administrator will decide on this document."
   },
   "tabs": {
     "label": "Document view",
@@ -330,12 +344,13 @@
     "department": "Goes to: {{department}}",
     "required": "Choose a document type.",
     "leavesScope": "The document goes to “{{department}}” and leaves your inbox.",
-    "confirm": "Change type"
+    "confirm": "Change type",
+    "clearsAssignment": "The assignee and the due date will be cleared: the review moves to another department."
   },
   "data": {
     "failed": "No data was read because processing stopped earlier. It appears here after a retry.",
     "unknownType": "The document type was not recognised automatically, so no data was read. Choose the type and the data will be read.",
-    "noSchema": "The panel does not show data for this document type yet. You can approve or reject it.",
+    "notRead": "No data was read from this document. Check its content in the preview, then approve or reject it.",
     "rejected": "The document was rejected without data.",
     "notYet": "The data appears once it has been read."
   }

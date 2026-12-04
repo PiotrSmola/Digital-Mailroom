@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { markDocumentRemoved } from '../../api/liveUpdates';
 import { queryKeys } from '../../api/queryKeys';
-import { ACCOUNTING_REVIEWER, ADMIN, findPageHeading, renderApp } from '../../test/render';
+import { ACCOUNTING_REVIEWER, ADMIN, findPageHeading, findToast, renderApp } from '../../test/render';
 import { mockDb, server } from '../../test/server';
 
 const IDS = {
@@ -67,17 +67,21 @@ describe('DocumentPage', () => {
     const { user, router } = renderApp(`/documents/${IDS.ruleFailedPdf}`, { user: ACCOUNTING_REVIEWER });
     await findPageHeading('invoice-pdf-0002.pdf');
     const assignment = screen.getByRole('region', { name: 'Przypisanie sprawy' });
-    await user.click(within(assignment).getByRole('button', { name: 'Przejmij sprawę' }));
+    // One click takes it; "with a due date" opens only the date (a reviewer assigns themselves).
+    await user.click(within(assignment).getByRole('button', { name: 'Przypisz z terminem' }));
+    const date = within(assignment).getByLabelText('Termin weryfikacji (opcjonalny)');
     await waitFor(() => {
-      expect(within(assignment).getByRole('combobox', { name: 'Osoba prowadząca' })).toHaveFocus();
+      expect(date).toHaveFocus();
     });
-    fireEvent.change(within(assignment).getByLabelText('Termin weryfikacji'), { target: { value: '2020-01-02' } });
-    await user.click(within(assignment).getByRole('button', { name: 'Zapisz przypisanie' }));
+    expect(within(assignment).queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.change(date, { target: { value: '2020-01-02' } });
+    await user.click(within(assignment).getByRole('button', { name: 'Przypisz do mnie' }));
     expect(await within(assignment).findByText('Po terminie')).toBeInTheDocument();
-    expect(within(assignment).getByText(ACCOUNTING_REVIEWER.displayName)).toBeInTheDocument();
+    expect(within(assignment).getByText(`${ACCOUNTING_REVIEWER.displayName} (Ty)`)).toBeInTheDocument();
     const journal = screen.getByRole('region', { name: 'Dziennik zmian' });
-    expect(await within(journal).findByText('Zmieniono przypisanie lub termin')).toBeInTheDocument();
-    expect(within(journal).getByText(ACCOUNTING_REVIEWER.displayName, { exact: true, selector: 'span' })).toBeInTheDocument();
+    expect(await within(journal).findByText('Zmieniono przypisanie')).toBeInTheDocument();
+    const row = within(journal).getByText('Osoba prowadząca').closest('div') as HTMLElement;
+    expect(row).toHaveTextContent(`brakzmieniono na${ACCOUNTING_REVIEWER.displayName}`);
 
     await act(async () => { await router.navigate('/'); });
     await findPageHeading('Skrzynka');
@@ -99,18 +103,23 @@ describe('DocumentPage', () => {
     const gross = screen.getByLabelText('Razem brutto');
     await user.clear(gross);
     await user.type(gross, '3221.25');
+    const bodies = captureBodies('approve');
     const assignment = screen.getByRole('region', { name: 'Przypisanie sprawy' });
-    await user.click(within(assignment).getByRole('button', { name: 'Zmień przypisanie lub termin' }));
+    await user.click(within(assignment).getByRole('button', { name: 'Przypisz sprawę' }));
     await user.selectOptions(within(assignment).getByRole('combobox'), ACCOUNTING_REVIEWER.id);
-    await user.click(within(assignment).getByRole('button', { name: 'Zapisz przypisanie' }));
+    await user.click(within(assignment).getByRole('button', { name: 'Zapisz' }));
     expect(await within(assignment).findByText(ACCOUNTING_REVIEWER.displayName)).toBeInTheDocument();
+    // Only the assignment's own counter moved (contract D3): no "changed while editing".
+    expect(record(IDS.ruleFailedPdf)).toMatchObject({ version: 5, assignmentVersion: 2 });
     expect(gross).toHaveValue('3221.25');
+    expect(screen.queryByText('Dokument zmienił się w trakcie poprawiania')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Popraw i zatwierdź' }));
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź z poprawkami' }));
     await waitFor(() => {
       expect(mockDb.find(IDS.ruleFailedPdf)).toMatchObject({ status: 'APPROVED', final: { totalGross: '3221.25' } });
     });
+    expect(bodies[0]).toMatchObject({ version: 5 });
   });
 
   it('shows the facts, the rule failure at its field and the field states (wide layout)', async () => {
@@ -160,11 +169,13 @@ describe('DocumentPage', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić z poprawkami?' });
     expect(within(dialog).getByText('Razem brutto')).toBeInTheDocument();
-    expect(within(dialog).getByRole('heading', { name: 'Pozostała uwaga (1)' })).toBeInTheDocument();
-    expect(within(dialog).getByText(/To pierwszy rachunek tego kontrahenta do potwierdzenia/)).toBeInTheDocument();
+    // Every rule holds now; the supplier's first account is said, in the calm info tone.
+    expect(within(dialog).getByText(/Poprawione dane przechodzą wszystkie kontrole/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/nie ma jeszcze zatwierdzonych faktur/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('heading', { name: /Pozostał/ })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź z poprawkami' }));
 
-    expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();
+    expect(await findToast('Zatwierdzono dokument')).toBeInTheDocument();
     await waitFor(() => {
       expect(mockDb.find(IDS.ruleFailedPdf)?.status).toBe('APPROVED');
     });
@@ -208,7 +219,7 @@ describe('DocumentPage', () => {
     expect(within(dialog).getByText(new RegExp(`^${String(uncertain)} (pól|pola) odczytan.+ niepotwierdzon`))).toBeInTheDocument();
     expect(record(IDS.uncertainPdf).status).toBe('NEEDS_REVIEW');
     await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź' }));
-    expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();
+    expect(await findToast('Zatwierdzono dokument')).toBeInTheDocument();
     expect(record(IDS.uncertainPdf).review?.correctedFields).toEqual([]);
   });
 
@@ -217,7 +228,7 @@ describe('DocumentPage', () => {
     const { user } = renderApp(`/documents/${IDS.uncertainPdf}`);
     await findPageHeading('invoice-pdf-0000.pdf');
     await user.click(screen.getByRole('button', { name: 'Zatwierdź' }));
-    expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();
+    expect(await findToast('Zatwierdzono dokument')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(record(IDS.uncertainPdf).status).toBe('APPROVED');
   });
@@ -233,13 +244,13 @@ describe('DocumentPage', () => {
     const { user } = renderApp(`/documents/${IDS.unknown}`);
     await findPageHeading('zdjecie-dokumentu.jpg');
     await user.click(screen.getByRole('tab', { name: /Dane/ }));
-    expect(screen.getByText(/Dla tego typu dokumentu panel nie pokazuje jeszcze danych/)).toBeInTheDocument();
+    expect(screen.getByText(/Nie odczytano danych z tego dokumentu/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Popraw i zatwierdź' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Zatwierdź' }));
     // The finding "no data reading for this type" is a reason to ask.
     const dialog = await screen.findByRole('dialog', { name: 'Zatwierdzić mimo uwag?' });
     await user.click(within(dialog).getByRole('button', { name: 'Zatwierdź mimo uwag' }));
-    expect(await screen.findByText('Zatwierdzono dokument')).toBeInTheDocument();
+    expect(await findToast('Zatwierdzono dokument')).toBeInTheDocument();
 
     await waitFor(() => {
       expect(bodies).toHaveLength(1);
@@ -271,7 +282,7 @@ describe('DocumentPage', () => {
 
     await user.type(within(dialog).getByLabelText('Uzasadnienie'), 'Reklama.');
     await user.click(within(dialog).getByRole('button', { name: 'Odrzuć dokument' }));
-    expect(await screen.findByText('Odrzucono dokument')).toBeInTheDocument();
+    expect(await findToast('Odrzucono dokument')).toBeInTheDocument();
     expect(await screen.findByText('Odrzucony: Inny powód')).toBeInTheDocument();
     expect(mockDb.find(IDS.unknown)?.review).toMatchObject({ rejectionReason: 'other', note: 'Reklama.' });
   });
@@ -285,7 +296,7 @@ describe('DocumentPage', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Zmienić typ dokumentu?' });
     await user.click(within(dialog).getByRole('radio', { name: /Faktura/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Zmień typ' }));
-    expect(await screen.findByText('Zmieniono typ dokumentu')).toBeInTheDocument();
+    expect(await findToast('Zmieniono typ dokumentu')).toBeInTheDocument();
     expect(mockDb.find(IDS.unknown)).toMatchObject({ docType: 'invoice', status: 'CLASSIFIED' });
     expect(await screen.findByText('Dokument jest w trakcie przetwarzania')).toBeInTheDocument();
   });
@@ -599,7 +610,7 @@ describe('DocumentPage: field states and findings at their fields', () => {
     expect(note).not.toHaveClass('hidden');
     expect(note).toHaveTextContent('Wartość znaleziona w treści dokumentu.');
     // Only states with evidence are buttons: the unconfirmed ones stay plain tags.
-    expect(screen.getAllByRole('button', { name: /^Potwierdzone/ })).toHaveLength(4);
+    expect(screen.getAllByRole('button', { name: /^Potwierdzone/ })).toHaveLength(3);
   });
 });
 
@@ -622,7 +633,7 @@ describe('DocumentPage: decisions', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Odrzucić dokument?' });
     await user.selectOptions(within(dialog).getByLabelText('Powód'), 'duplicate');
     await user.click(within(dialog).getByRole('button', { name: 'Odrzuć dokument' }));
-    expect(await screen.findByText('Odrzucono dokument')).toBeInTheDocument();
+    expect(await findToast('Odrzucono dokument')).toBeInTheDocument();
     expect(await screen.findByText('Odrzucony: Duplikat')).toBeInTheDocument();
     expect(screen.queryByText('Dokumentu nie można już poprawiać')).not.toBeInTheDocument();
   });

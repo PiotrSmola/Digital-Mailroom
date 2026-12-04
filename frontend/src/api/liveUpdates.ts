@@ -55,16 +55,35 @@ export function useDocumentRemoved(id: string): boolean {
 
 // ------------------------------------------------------------------ invalidation
 
+/** The two counters of a document: its `version` and the assignment's own `assignmentVersion`. */
+export interface DocumentVersions {
+  version: number;
+  assignmentVersion: number;
+}
+
 /**
- * The version of a document in the detail cache, if any. Detail queries keep the GraphQL
- * result (`{ document: { version } | null }`) as their data; see queryKeys.ts.
+ * The versions of a document in the detail cache, if any. Detail queries keep the GraphQL
+ * result (`{ document: { version, assignmentVersion } | null }`) as their data; see
+ * queryKeys.ts. A cached document without `assignmentVersion` counts as 0 (any event is newer).
  */
-export function cachedDocumentVersion(queryClient: QueryClient, id: string): number | undefined {
+export function cachedDocumentVersions(queryClient: QueryClient, id: string): DocumentVersions | undefined {
   const data = queryClient.getQueryData(queryKeys.documents.detail(id));
   if (data === null || typeof data !== 'object') return undefined;
   const document = 'document' in data ? data.document : data;
   if (document === null || typeof document !== 'object' || !('version' in document)) return undefined;
-  return typeof document.version === 'number' ? document.version : undefined;
+  if (typeof document.version !== 'number') return undefined;
+  const assignmentVersion =
+    'assignmentVersion' in document && typeof document.assignmentVersion === 'number' ? document.assignmentVersion : 0;
+  return { version: document.version, assignmentVersion };
+}
+
+/**
+ * Whether an event's versions are newer than the cached ones (events.md): a greater
+ * `version`, or the same `version` with a greater `assignmentVersion` (an assignment
+ * changes only the latter). Anything else is stale or a duplicate.
+ */
+export function isNewerThan(event: DocumentVersions, cached: DocumentVersions): boolean {
+  return event.version > cached.version || (event.version === cached.version && event.assignmentVersion > cached.assignmentVersion);
 }
 
 export interface LiveInvalidator {
@@ -120,11 +139,12 @@ export function createLiveInvalidator(queryClient: QueryClient): LiveInvalidator
           invalidateLists();
           break;
         case 'document.status_changed': {
-          const cached = cachedDocumentVersion(queryClient, event.id);
-          // The detail is skipped when it already shows this version or a newer one
-          // (a stale or duplicate event). The lists are refetched anyway: they may be
-          // older than the detail (fetched before it, or kept as placeholder data).
-          if (cached === undefined || cached < event.version) {
+          const cached = cachedDocumentVersions(queryClient, event.id);
+          // The detail (and its journal, which lives under the same key) is skipped when it
+          // already shows these versions or newer ones (a stale or duplicate event). The
+          // lists are refetched anyway: they may be older than the detail (fetched before
+          // it, or kept as placeholder data).
+          if (cached === undefined || isNewerThan(event, cached)) {
             queue(queryKeys.documents.detail(event.id));
           } else {
             // The journal can still be older even if the detail has refetched.

@@ -14,6 +14,7 @@ import type {
   FindingCode,
   FindingKind,
   RejectionReason,
+  ReviewAction,
   ReviewDecision,
   Stage,
   StageErrorCode,
@@ -33,6 +34,7 @@ export type {
   FindingCode,
   FindingKind,
   RejectionReason,
+  ReviewAction,
   ReviewDecision,
   Stage,
   StageErrorCode,
@@ -120,7 +122,10 @@ export const FINDING_CODES = [
   'seller_nip',
   'buyer_nip',
   'bank_account',
-  'new_bank_account',
+  'bank_account_changed',
+  'new_supplier_account',
+  'bank_account_other_seller',
+  'seller_name_other_nip',
   'exemption_basis',
   'buyer_organization',
   'seller_not_buyer',
@@ -222,6 +227,7 @@ export const STAGE_ERROR_CODES = [
   'webhook_server_error',
   'webhook_rejected',
   'webhook_unexpected_status',
+  'webhook_unexpected_response',
 ] as const satisfies readonly StageErrorCode[];
 
 export const REJECTION_REASONS = [
@@ -241,6 +247,9 @@ export const DOCUMENT_ACTIONS = [
   'reclassify',
 ] as const satisfies readonly DocumentAction[];
 
+/** A human action in the review journal (`ReviewHistoryEntry.action`). */
+export const REVIEW_ACTIONS = ['assign', 'approve', 'reject', 'retry', 'reclassify'] as const satisfies readonly ReviewAction[];
+
 export const REVIEW_DECISIONS = ['approved', 'rejected'] as const satisfies readonly ReviewDecision[];
 
 export const DOCUMENT_ORDERS = [
@@ -248,6 +257,24 @@ export const DOCUMENT_ORDERS = [
   'received_at_asc',
   'updated_at_desc',
 ] as const satisfies readonly DocumentOrder[];
+
+// Codes inside the data of trainee requests and customer e-mails. The schema types them
+// as `String` (a value outside the list is kept as written and reported by a rule), so
+// they are not GraphQL enums; the lists mirror the backend's StrEnums
+// (`domain/types/trainee_request.py` RequestKind, `customer_email.py` EmailCategory and
+// Urgency). Each value has a label in the `contract` namespace (`recordCodes.*`).
+
+export const REQUEST_KINDS = ['access_extension', 'certificate_duplicate', 'fee_refund', 'date_change', 'other'] as const;
+export const EMAIL_CATEGORIES = ['enrolment', 'payments', 'platform', 'certificates', 'complaint', 'other'] as const;
+export const URGENCIES = ['low', 'normal', 'high'] as const;
+
+/** The code lists of record data by their key in `recordCodes.*`. */
+export const RECORD_CODES = {
+  requestKind: REQUEST_KINDS,
+  emailCategory: EMAIL_CATEGORIES,
+  urgency: URGENCIES,
+} as const;
+export type RecordCodeFamily = keyof typeof RECORD_CODES;
 
 /** Every enum of schema.graphql by name, for the contract and translation tests. */
 export const SCHEMA_ENUMS = {
@@ -265,6 +292,7 @@ export const SCHEMA_ENUMS = {
   StageErrorCode: STAGE_ERROR_CODES,
   RejectionReason: REJECTION_REASONS,
   DocumentAction: DOCUMENT_ACTIONS,
+  ReviewAction: REVIEW_ACTIONS,
   ReviewDecision: REVIEW_DECISIONS,
   DocumentOrder: DOCUMENT_ORDERS,
 } as const;

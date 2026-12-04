@@ -1,7 +1,18 @@
-"""UTF-8 REST API export of approved invoices, as defined by docs/export-xml.xsd."""
+"""UTF-8 REST API export of approved invoices, as defined by docs/export-xml.xsd.
 
+The file always validates against the schema. `Invoice` checks every format the schema
+checks; what the schema adds are its identity constraints (`UniqueDocument`,
+`UniqueLinePosition`). An invoice that would break one of them is left out of the file
+and logged (`export_invoice_skipped` with the reason), so one odd document never makes
+the whole file invalid. Timestamps are RFC 3339 in UTC with milliseconds
+(`export.data.rfc3339`).
+"""
+
+import dataclasses
 import re
-from collections.abc import Sequence
+import uuid
+from collections import Counter
+from collections.abc import Iterable, Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Final
@@ -9,7 +20,14 @@ from typing import Final
 from lxml import etree
 
 from digital_mailroom.domain.types.invoice import Invoice, Party
-from digital_mailroom.export.data import ExportedInvoice, InvoiceExport, check_range, sort_invoices
+from digital_mailroom.export.data import (
+    ExportedInvoice,
+    InvoiceExport,
+    check_range,
+    rfc3339,
+    sort_invoices,
+)
+from digital_mailroom.log import get_logger
 
 NAMESPACE: Final = "urn:digital-mailroom:export:invoices:1"
 MEDIA_TYPE: Final = "application/xml"
@@ -55,7 +73,7 @@ def _invoice(parent: etree._Element, item: ExportedInvoice) -> None:
         attrib={
             "document-id": str(item.document_id),
             "received-date": item.received_date.isoformat(),
-            "approved-at": item.approved_at.isoformat(),
+            "approved-at": rfc3339(item.approved_at),
         },
     )
     if item.approved_by is not None:
@@ -101,16 +119,63 @@ def _invoice(parent: etree._Element, item: ExportedInvoice) -> None:
     _element(element, "exemption_basis", invoice.exemption_basis)
 
 
+def schema_problem(invoice: Invoice) -> str | None:
+    """Why `invoice` would break docs/export-xml.xsd although `Invoice` accepts it, or
+    None. The model checks every format of the schema; within one invoice the schema
+    adds that line positions are unique (`UniqueLinePosition`)."""
+    counts = Counter(line.position for line in invoice.lines)
+    repeated = sorted(position for position, count in counts.items() if count > 1)
+    if repeated:
+        return "repeated line positions: " + ", ".join(str(position) for position in repeated)
+    return None
+
+
+def _split(
+    invoices: Iterable[ExportedInvoice],
+) -> tuple[tuple[ExportedInvoice, ...], tuple[uuid.UUID, ...]]:
+    """The invoices the schema accepts, and the ids of those it would refuse (logged)."""
+    kept: list[ExportedInvoice] = []
+    skipped: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for item in invoices:
+        if item.document_id in seen:  # `UniqueDocument`
+            problem: str | None = "the document is already in the file"
+        else:
+            problem = schema_problem(item.invoice)
+        if problem is not None:
+            # A logger looked up per skip (a rare event), not the module's cached one, so
+            # the warning follows the logging configuration in force now (tests capture it
+            # with `structlog.testing.capture_logs` after the API has logged a skip).
+            get_logger(__name__).warning(
+                "export_invoice_skipped",
+                document_id=str(item.document_id),
+                format="xml",
+                reason=problem,
+            )
+            skipped.append(item.document_id)
+            continue
+        seen.add(item.document_id)
+        kept.append(item)
+    return tuple(kept), tuple(skipped)
+
+
+def schema_checked(export: InvoiceExport) -> InvoiceExport:
+    """`export` with every invoice that would break the schema moved to `skipped`."""
+    kept, skipped = _split(export.invoices)
+    return dataclasses.replace(export, invoices=kept, skipped=(*export.skipped, *skipped))
+
+
 def render_xml(invoices: Sequence[ExportedInvoice], *, date_from: date, date_to: date) -> bytes:
-    """The XML file of `invoices` (sorted into the export order first), UTF-8."""
+    """The XML file of `invoices` (sorted into the export order first), UTF-8. An invoice
+    that would break the schema is left out and logged (see the module docstring)."""
     check_range(date_from, date_to)
-    ordered = sort_invoices(invoices)
+    kept, _ = _split(sort_invoices(invoices))
     root = etree.Element(
         _NS + "invoices",
         nsmap={None: NAMESPACE},
         attrib={"from": date_from.isoformat(), "to": date_to.isoformat()},
     )
-    for item in ordered:
+    for item in kept:
         _invoice(root, item)
     document: bytes = etree.tostring(
         root, xml_declaration=True, encoding="UTF-8", pretty_print=True
@@ -119,5 +184,7 @@ def render_xml(invoices: Sequence[ExportedInvoice], *, date_from: date, date_to:
 
 
 def export_xml(export: InvoiceExport) -> bytes:
-    """The XML file of an export (`export.data.load_approved_invoices`)."""
-    return render_xml(export.invoices, date_from=export.date_from, date_to=export.date_to)
+    """The XML file of an export (`export.data.load_approved_invoices`); the invoices it
+    cannot hold go to the export's `skipped` first (`schema_checked`)."""
+    checked = schema_checked(export)
+    return render_xml(checked.invoices, date_from=checked.date_from, date_to=checked.date_to)

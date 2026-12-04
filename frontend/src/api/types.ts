@@ -37,6 +37,8 @@ export const ERROR_CODES = [
   'document_data_not_supported',
   'note_required',
   'invalid_review_assignee',
+  'assignment_version_conflict',
+  'review_assigned_elsewhere',
   'invalid_cursor',
   'invalid_date_range',
 ] as const;
@@ -61,6 +63,8 @@ export interface ErrorDetails {
   status?: DocumentStatus;
   /** The document's current version (409 `document_version_conflict`). */
   version?: number;
+  /** The assignment's current version (409 `assignment_version_conflict`). */
+  assignmentVersion?: number;
   /** Upload limit in bytes (413, optional). */
   maxBytes?: number;
   /** Seconds until the next sign-in attempt is accepted (429 `too_many_requests`). */
@@ -105,13 +109,16 @@ export interface ActionResult {
   id: string;
   status: DocumentStatus;
   version: number;
+  /** The review assignment's own counter (`Document.assignmentVersion`). */
+  assignmentVersion: number;
   department: Department | null;
   /** The stage queued by retry or reclassify; null for approve and reject. */
   resumedStage: Stage | null;
 }
 
 export interface ReviewAssignmentRequest {
-  version: number;
+  /** The `Document.assignmentVersion` the user saw (`409 assignment_version_conflict` when it moved on). */
+  assignmentVersion: number;
   assigneeId: string | null;
   dueOn: string | null;
 }
@@ -257,6 +264,7 @@ export interface DocumentCreatedEvent {
   department: Department | null;
   at: string;
   version: number;
+  assignmentVersion: number;
 }
 
 export interface DocumentStatusChangedEvent {
@@ -266,6 +274,7 @@ export interface DocumentStatusChangedEvent {
   department: Department | null;
   at: string;
   version: number;
+  assignmentVersion: number;
 }
 
 export interface DocumentRemovedEvent {
@@ -273,6 +282,7 @@ export interface DocumentRemovedEvent {
   id: string;
   at: string;
   version: number;
+  assignmentVersion: number;
 }
 
 export type DocumentEvent = DocumentCreatedEvent | DocumentStatusChangedEvent | DocumentRemovedEvent;

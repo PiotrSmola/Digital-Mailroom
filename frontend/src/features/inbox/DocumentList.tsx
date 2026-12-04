@@ -21,7 +21,7 @@ import {
   TableScroller,
   type SortDirection,
 } from '../../components/ui/Table';
-import { FileKindIcon, markClasses, NewMarker, NoValue, useRowText } from './rowParts';
+import { FileKindIcon, markClasses, NewMarker, NoValue, useRowText, WithRole } from './rowParts';
 import type { Row, RowMark } from './useLiveRows';
 
 /** The link that covers its row/card (`relative` parent); the parent shows the focus ring. */
@@ -92,7 +92,7 @@ export function DocumentTable({ rows, markOf, showDepartment, labelledBy, order,
                         {facts.docType}
                         {showDepartment ? <DepartmentText>{facts.department}</DepartmentText> : null}
                       </p>
-                      <AssignmentLine assignment={row.reviewAssignment} />
+                      <AssignmentLine row={row} />
                     </div>
                   </div>
                 </TableCell>
@@ -100,8 +100,18 @@ export function DocumentTable({ rows, markOf, showDepartment, labelledBy, order,
                   <StatusBadge status={row.status} />
                 </TableCell>
                 <TableCell className="max-w-[16rem] min-w-[11rem]">
-                  {facts.counterparty ? <p className="wrap-break-word">{facts.counterparty}</p> : <NoValue />}
-                  {facts.number ? <p className="text-sm wrap-anywhere text-fg-muted">{facts.number}</p> : null}
+                  {facts.counterparty ? (
+                    <p className="wrap-break-word">
+                      <WithRole value={facts.counterparty} />
+                    </p>
+                  ) : (
+                    <NoValue />
+                  )}
+                  {facts.number ? (
+                    <p className="text-sm wrap-anywhere text-fg-muted">
+                      <WithRole value={facts.number} />
+                    </p>
+                  ) : null}
                 </TableCell>
                 <TableCell className="text-right whitespace-nowrap tabular-nums">{facts.gross ?? <NoValue />}</TableCell>
                 <TableCell className="whitespace-nowrap">{facts.received}</TableCell>
@@ -145,14 +155,22 @@ export function DocumentCards({ rows, markOf, showDepartment, labelledBy, contai
                   {facts.docType}
                   {showDepartment ? <DepartmentText>{facts.department}</DepartmentText> : null}
                 </p>
-                <AssignmentLine assignment={row.reviewAssignment} />
+                <AssignmentLine row={row} />
               </div>
             </div>
             {facts.counterparty || facts.gross ? (
               <div className="flex items-start justify-between gap-4 pl-8">
                 <div className="min-w-0">
-                  {facts.counterparty ? <p className="wrap-break-word">{facts.counterparty}</p> : null}
-                  {facts.number ? <p className="text-sm wrap-anywhere text-fg-muted">{facts.number}</p> : null}
+                  {facts.counterparty ? (
+                    <p className="wrap-break-word">
+                      <WithRole value={facts.counterparty} />
+                    </p>
+                  ) : null}
+                  {facts.number ? (
+                    <p className="text-sm wrap-anywhere text-fg-muted">
+                      <WithRole value={facts.number} />
+                    </p>
+                  ) : null}
                 </div>
                 {facts.gross ? <p className="font-semibold whitespace-nowrap tabular-nums">{facts.gross}</p> : null}
               </div>
@@ -168,10 +186,14 @@ export function DocumentCards({ rows, markOf, showDepartment, labelledBy, contai
   );
 }
 
-/** The department after the type: "Invoice · Accounting". */
-function AssignmentLine({ assignment }: { assignment: Row['reviewAssignment'] }) {
+/**
+ * Who handles a review and by when, under the type. Only while the review is pending: after
+ * the decision the assignment is history (the detail view keeps it).
+ */
+function AssignmentLine({ row }: { row: Row }) {
   const { t } = useTranslation('inbox');
-  if (!assignment?.assignee && !assignment?.dueOn) return null;
+  const assignment = row.reviewAssignment;
+  if (!assignment?.pending || (!assignment.assignee && !assignment.dueOn)) return null;
   return (
     <p className="flex flex-wrap gap-x-2 text-sm text-fg-muted">
       {assignment.assignee ? <span>{t('list.assignee', { name: assignment.assignee.displayName })}</span> : null}
@@ -185,6 +207,7 @@ function AssignmentLine({ assignment }: { assignment: Row['reviewAssignment'] })
   );
 }
 
+/** The department after the type: "Invoice · Accounting". */
 function DepartmentText({ children }: { children: string }) {
   return (
     <>

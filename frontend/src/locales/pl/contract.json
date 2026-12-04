@@ -73,7 +73,10 @@
       "seller_nip": "NIP sprzedawcy",
       "buyer_nip": "NIP nabywcy",
       "bank_account": "Numer rachunku",
-      "new_bank_account": "Nowy rachunek kontrahenta",
+      "bank_account_changed": "Zmiana rachunku kontrahenta",
+      "new_supplier_account": "Pierwszy rachunek kontrahenta",
+      "bank_account_other_seller": "Rachunek innego kontrahenta",
+      "seller_name_other_nip": "Nazwa kontrahenta pod innym NIP",
       "exemption_basis": "Podstawa zwolnienia z VAT",
       "buyer_organization": "Nabywca",
       "seller_not_buyer": "NIP sprzedawcy",
@@ -151,6 +154,7 @@
       "webhook_server_error": "Błąd serwera odbiorcy",
       "webhook_rejected": "Odbiorca odrzucił dostawę",
       "webhook_unexpected_status": "Nieoczekiwana odpowiedź odbiorcy",
+      "webhook_unexpected_response": "Nieoczekiwana treść odpowiedzi odbiorcy",
       "unexpected_error": "Nieoczekiwany błąd etapu",
       "stage_timeout": "Etap trwał zbyt długo",
       "invalid_stage_result": "Etap zwrócił niepoprawny wynik",
@@ -176,6 +180,13 @@
       "reject": "Odrzuć",
       "retry": "Ponów",
       "reclassify": "Zmień typ"
+    },
+    "ReviewAction": {
+      "assign": "Zmieniono przypisanie",
+      "approve": "Zatwierdzono dokument",
+      "reject": "Odrzucono dokument",
+      "retry": "Ponowiono przetwarzanie",
+      "reclassify": "Zmieniono typ dokumentu"
     },
     "ReviewDecision": {
       "approved": "Zatwierdzony",
@@ -214,6 +225,28 @@
     "6": "Przelew",
     "7": "Płatność mobilna"
   },
+  "recordCodes": {
+    "requestKind": {
+      "access_extension": "Przedłużenie dostępu",
+      "certificate_duplicate": "Duplikat certyfikatu",
+      "fee_refund": "Zwrot opłaty",
+      "date_change": "Zmiana terminu",
+      "other": "Inny wniosek"
+    },
+    "emailCategory": {
+      "enrolment": "Zapisy na kurs",
+      "payments": "Płatności",
+      "platform": "Platforma e-learningowa",
+      "certificates": "Certyfikaty i zaświadczenia",
+      "complaint": "Reklamacja",
+      "other": "Inna sprawa"
+    },
+    "urgency": {
+      "low": "Niska",
+      "normal": "Zwykła",
+      "high": "Wysoka"
+    }
+  },
   "findings": {
     "line_positions": {
       "not_sequential": "Pozycje faktury nie są numerowane po kolei: {{positions}}."
@@ -250,9 +283,17 @@
       "missing": "Brak numeru rachunku do przelewu.",
       "checksum": "Numer rachunku {{bank_account}} ma błędne cyfry kontrolne."
     },
-    "new_bank_account": {
-      "default": "Faktura zawiera nowy rachunek {{account}}. Wcześniej potwierdzone rachunki to {{known_accounts}}.",
-      "first": "Sprawdź rachunek {{account}}. To pierwszy rachunek tego kontrahenta do potwierdzenia."
+    "bank_account_changed": {
+      "default": "Rachunek {{account}} różni się od rachunków z zatwierdzonych wcześniej faktur tego kontrahenta: {{known_accounts}}. Przed zatwierdzeniem potwierdź zmianę u kontrahenta."
+    },
+    "new_supplier_account": {
+      "default": "Ten kontrahent nie ma jeszcze zatwierdzonych faktur, więc rachunku {{account}} nie ma z czym porównać. Jego kolejne faktury będą porównywane z tym rachunkiem."
+    },
+    "bank_account_other_seller": {
+      "default": "Rachunek {{account}} widnieje na zatwierdzonych wcześniej fakturach innego kontrahenta (NIP {{known_nips}}). Upewnij się, że faktura jest prawdziwa, zanim ją zatwierdzisz."
+    },
+    "seller_name_other_nip": {
+      "default": "Kontrahent „{{name}}” występuje na zatwierdzonych wcześniej fakturach z innym NIP ({{known_nips}}). Upewnij się, że to ta sama firma, zanim zatwierdzisz fakturę."
     },
     "exemption_basis": {
       "missing": "Faktura ma pozycje zwolnione z VAT, ale brak podstawy zwolnienia.",
@@ -275,7 +316,7 @@
       "invalid_format": "Numer kursanta {{trainee_number}} musi zaczynać się od litery K, po której następuje sześć cyfr."
     },
     "request_kind": {
-      "not_allowed": "Typ wniosku {{request_kind}} nie jest obsługiwany. Dozwolone typy to {{allowed}}."
+      "not_allowed": "Rodzaj wniosku {{request_kind}} nie jest obsługiwany. Dozwolone rodzaje: {{allowed}}."
     },
     "trainee_registry": {
       "unknown_trainee": "W rejestrze brakuje kursanta o numerze {{trainee_number}}.",
@@ -290,10 +331,10 @@
       "invalid_address": "Adres e-mail nadawcy {{sender}} jest nieprawidłowy."
     },
     "email_category": {
-      "not_allowed": "Kategoria wiadomości {{category}} nie jest obsługiwana. Dozwolone kategorie to {{allowed}}."
+      "not_allowed": "Kategoria wiadomości {{category}} nie jest obsługiwana. Dozwolone kategorie: {{allowed}}."
     },
     "email_urgency": {
-      "not_allowed": "Poziom pilności {{urgency}} nie jest obsługiwany. Dozwolone poziomy to {{allowed}}."
+      "not_allowed": "Poziom pilności {{urgency}} nie jest obsługiwany. Dozwolone poziomy: {{allowed}}."
     },
     "unknown_doc_type": {
       "default": "Nie udało się automatycznie rozpoznać typu dokumentu. Wybierz typ ręcznie."
@@ -356,6 +397,8 @@
       "document_data_not_supported": "Dla tego typu dokumentu nie można jeszcze zapisywać danych.",
       "note_required": "Przy powodzie „Inny powód” wpisz uzasadnienie.",
       "invalid_review_assignee": "Ta osoba nie może prowadzić tej sprawy. Wybierz inną osobę.",
+      "assignment_version_conflict": "Przypisanie zmieniło się w międzyczasie. Widok pokazuje już aktualne: sprawdź je i spróbuj ponownie.",
+      "review_assigned_elsewhere": "Tę sprawę prowadzi teraz inna osoba, więc nie możesz w niej zdecydować. Widok pokazuje już aktualny stan.",
       "invalid_cursor": "Lista zmieniła się w międzyczasie. Wróć do pierwszej strony.",
       "invalid_date_range": "Nieprawidłowy zakres dat: początek nie może być po końcu, a zakres nie może przekraczać 366 dni.",
       "network_error": "Brak połączenia z serwerem. Sprawdź sieć i spróbuj ponownie.",

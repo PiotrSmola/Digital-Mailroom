@@ -125,6 +125,7 @@ EQUAL_TO_BACKEND: Final = [
     (enums.DocumentAction, review_codes.DocumentAction),
     (enums.RejectionReason, review_codes.RejectionReason),
     (enums.ReviewDecision, review_codes.ReviewDecision),
+    (enums.ReviewAction, review_codes.ReviewAction),
 ]
 
 
@@ -169,7 +170,10 @@ def backend_finding_codes() -> set[str]:
                 "FAKE_PROVIDER_UNKNOWN_FILE",
                 "UNSUPPORTED_VARIANT",
                 "NO_EXTRACTOR_FOR_TYPE",
-                "NEW_BANK_ACCOUNT",
+                "BANK_ACCOUNT_CHANGED",
+                "NEW_SUPPLIER_ACCOUNT",
+                "BANK_ACCOUNT_OTHER_SELLER",
+                "SELLER_NAME_OTHER_NIP",
             ],
         )
         | _module_codes(stage_codes, ["KSEF_SCHEMA_INVALID", "INVALID_EXTRACTION"])
@@ -215,6 +219,7 @@ def backend_stage_error_codes() -> set[str]:
                 "WEBHOOK_SERVER_ERROR",
                 "WEBHOOK_REJECTED",
                 "WEBHOOK_UNEXPECTED_STATUS",
+                "WEBHOOK_UNEXPECTED_RESPONSE",
             ],
         )
     )

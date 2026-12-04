@@ -60,7 +60,13 @@ NO_EXTRACTOR_FOR_TYPE: Final = "no_extractor_for_type"
 # One aggregated finding per extracted field: `field` is the path, `field_state` the
 # state, by precedence rule_failed > uncertain > confirmed.
 FIELD_STATE: Final = "field_state"
-NEW_BANK_ACCOUNT: Final = "new_bank_account"
+# Seller and account history (`review/bank_history.py`, approved invoices): the seller
+# has other accounts, none yet (passed, informational), the account belongs to another
+# NIP, the seller's name to another NIP.
+BANK_ACCOUNT_CHANGED: Final = "bank_account_changed"
+NEW_SUPPLIER_ACCOUNT: Final = "new_supplier_account"
+BANK_ACCOUNT_OTHER_SELLER: Final = "bank_account_other_seller"
+SELLER_NAME_OTHER_NIP: Final = "seller_name_other_nip"
 
 # ------------------------------------------------------------------------- validation
 
@@ -233,10 +239,13 @@ class DocumentLookups(Protocol):
         """The `trainees` rows of this trainee number (exact match), one per course."""
         ...
 
-    async def invoice_account_warning(
+    async def invoice_supplier_findings(
         self, invoice: Invoice, *, exclude: uuid.UUID
-    ) -> "Finding | None":
-        """The review warning, when no earlier human approval confirms the account."""
+    ) -> "Sequence[Finding]":
+        """The seller and account findings against the approved invoices
+        (`review.bank_history`): `new_supplier_account` (passed), `bank_account_changed`,
+        `bank_account_other_seller`, `seller_name_other_nip` (failed); empty when none
+        applies."""
         ...
 
     async def course_known(self, *, course_code: str) -> bool:

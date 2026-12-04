@@ -28,8 +28,17 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from digital_mailroom.domain.document import DocType
+from digital_mailroom.domain.registry import spec_for
+from digital_mailroom.domain.rules.customer_email import customer_email_problems
+from digital_mailroom.domain.rules.trainee_request import (
+    TraineeEnrolment,
+    trainee_request_problems,
+)
 from digital_mailroom.domain.types.invoice import Invoice
-from digital_mailroom.pipeline.contracts import NEW_BANK_ACCOUNT, Finding
+from digital_mailroom.pipeline.contracts import NEW_SUPPLIER_ACCOUNT, Finding
+from digital_mailroom.pipeline.stages import validate_records
+from digital_mailroom.pipeline.stages.text import email_header_values, read_content
 from digital_mailroom.pipeline.stages.validate import (
     field_state_findings,
     leaf_paths,
@@ -180,9 +189,22 @@ def evidence(params) -> dict:
     }
 
 
-def validate(extracted_snake: dict, *, reference: date, from_xml: bool):
+def validate(extracted_snake: dict, *, reference: date, from_xml: bool, first_account=False):
+    """The validate stage on an invoice. `first_account`: no invoice of this seller has been
+    approved yet (trust on first use, `review/bank_history.py`), so the stage adds the
+    supplier-account finding `new_supplier_account` (passed, informational), after the
+    rules as the stage does."""
     invoice = Invoice.model_validate(extracted_snake)
     rules = rule_findings(invoice, reference_date=reference, duplicates=())
+    if first_account:
+        rules.append(
+            Finding(
+                code=NEW_SUPPLIER_ACCOUNT,
+                passed=True,
+                field="payment.bank_account",
+                params={"account": extracted_snake["payment"]["bank_account"]},
+            )
+        )
     fields = field_state_findings(invoice.model_dump(mode="json"), rules, from_xml=from_xml)
     findings = [api_finding(f, "validate") for f in rules]
     failed_by_field: dict[str, list] = {}
@@ -234,15 +256,79 @@ def validate_final(
     return findings, states
 
 
-def invoice_data(snake: dict | None):
-    if snake is None:
-        return None
-    return {"__typename": "Invoice", **camel_keys(snake)}
+TYPENAMES = {
+    "invoice": "Invoice",
+    "trainee_request": "TraineeRequest",
+    "customer_email": "CustomerEmail",
+}
 
 
-def summary(snake: dict | None):
+def validate_record(doc_type: str, record_snake: dict, problems, *, source_text, headers=None):
+    """`findings` and `fieldStates` of a trainee request or customer e-mail, from the
+    backend's record validation (`pipeline/stages/validate_records.py`)."""
+    spec = spec_for(DocType(doc_type))
+    record = spec.model.model_validate(record_snake)
+    rules = validate_records.rule_findings(problems(record), spec.rule_codes)
+    fields = validate_records.field_state_findings(
+        record.model_dump(mode="json"), rules, spec, source_text, email_headers=headers
+    )
+    findings = [api_finding(f, "validate") for f in rules]
+    failed_by_field: dict[str, list] = {}
+    for f in findings:
+        if not f["passed"] and f["field"]:
+            failed_by_field.setdefault(f["field"], []).append(f)
+    states = [
+        {
+            "path": camel_path(f.field),
+            "state": f.field_state.value,
+            **evidence(f.params),
+            "findings": failed_by_field.get(camel_path(f.field), []),
+        }
+        for f in fields
+    ]
+    return findings, states, record.model_dump(mode="json")
+
+
+def pdf_text(path: str) -> str:
+    """The text layer of an example PDF, page after page (what the text stage reads)."""
+    import pypdfium2
+
+    pdf = pypdfium2.PdfDocument(str(EXAMPLES / path))
+    try:
+        return "\n".join(page.get_textpage().get_text_range() for page in pdf)
+    finally:
+        pdf.close()
+
+
+def invoice_data(snake: dict | None, doc_type: str | None = "invoice"):
+    """`DocumentData` of a document: the union member of its type, camelCase keys."""
     if snake is None:
         return None
+    return {"__typename": TYPENAMES[doc_type or "invoice"], **camel_keys(snake)}
+
+
+def summary(snake: dict | None, doc_type: str | None = "invoice"):
+    """`Document.summary` as the backend builds it per type (`api/graphql/types.py`)."""
+    if snake is None:
+        return None
+    if doc_type == "trainee_request":
+        return {
+            "reference": snake["trainee_number"],
+            "counterpartyName": snake["full_name"],
+            "counterpartyNip": None,
+            "totalGross": None,
+            "currency": None,
+            "issueDate": snake.get("request_date"),
+        }
+    if doc_type == "customer_email":
+        return {
+            "reference": snake.get("subject"),
+            "counterpartyName": snake["sender"],
+            "counterpartyNip": None,
+            "totalGross": None,
+            "currency": None,
+            "issueDate": None,
+        }
     return {
         "reference": snake["number"],
         "counterpartyName": snake["seller"]["name"],
@@ -287,6 +373,44 @@ def leaf_diff(a, b, prefix=""):
     return paths
 
 
+def can_see(user: dict, department: str | None, uploaded_by: dict | None) -> bool:
+    """The README's scope rule: admins see everything; a reviewer their department, plus
+    their own uploads that have no department yet."""
+    if user["role"] == "admin":
+        return True
+    if department is None:
+        return uploaded_by is not None and uploaded_by["id"] == user["id"]
+    return department == user["department"]
+
+
+def review_assignment(status, department, uploaded_by, assignee, due_on):
+    """`Document.reviewAssignment` as the admin (the fixtures' point of view) receives it:
+    set for a pending review (with the users who can take it) or a saved assignment."""
+    pending = status == "NEEDS_REVIEW"
+    if not pending and assignee is None and due_on is None:
+        return None
+    options = None
+    if pending:
+        options = sorted(
+            (
+                {"id": user["id"], "displayName": user["displayName"]}
+                for user in USERS.values()
+                if can_see(user, department, uploaded_by)
+            ),
+            key=lambda option: (option["displayName"], option["id"]),
+        )
+    today = FIXTURE_NOW.astimezone(WARSAW).date().isoformat()
+    return {
+        "pending": pending,
+        "assignee": (
+            {"id": assignee["id"], "displayName": assignee["displayName"]} if assignee else None
+        ),
+        "dueOn": due_on,
+        "overdue": pending and due_on is not None and due_on < today,
+        "assigneeOptions": options,
+    }
+
+
 def document(
     key,
     *,
@@ -309,6 +433,8 @@ def document(
     runs=(),
     review=None,
     uploaded_by=None,
+    assignee=None,
+    due_on=None,
 ):
     doc_id = uid(f"document:{key}")
     version = (
@@ -333,6 +459,8 @@ def document(
     return {
         "id": doc_id,
         "version": version,
+        # The assignment's own counter (contract D3): 1, plus one for a saved assignment.
+        "assignmentVersion": 2 if assignee is not None or due_on is not None else 1,
         "status": status,
         "docType": doc_type,
         "department": department,
@@ -352,10 +480,11 @@ def document(
         "receivedAt": iso(received),
         "updatedAt": updated,
         "referenceDate": received.astimezone(WARSAW).date().isoformat(),
+        "reviewAssignment": review_assignment(status, department, uploaded_by, assignee, due_on),
         "uploadedBy": uploaded_by,
-        "summary": summary(final or extracted),
-        "extracted": invoice_data(extracted),
-        "final": invoice_data(final),
+        "summary": summary(final or extracted, doc_type),
+        "extracted": invoice_data(extracted, doc_type),
+        "final": invoice_data(final, doc_type),
         "findings": list(findings),
         "fieldStates": list(field_states),
         "finalFindings": list(final_findings),
@@ -370,7 +499,12 @@ def document(
 def example_file(path):
     entry = by_path[path]
     data = (EXAMPLES / path).read_bytes()
-    kinds = {".xml": "application/xml", ".pdf": "application/pdf", ".jpg": "image/jpeg"}
+    kinds = {
+        ".xml": "application/xml",
+        ".pdf": "application/pdf",
+        ".jpg": "image/jpeg",
+        ".eml": "message/rfc822",
+    }
     return {
         "filename": "-".join(Path(path).parts),
         "content_type": kinds[Path(path).suffix],
@@ -490,6 +624,8 @@ runs = [
     c.run("extract", 37, corr=corr, model="fake"),
     c.run("validate", 33, corr=corr),
 ]
+# The seller's earlier invoice (1) was approved (automatically) with the same account:
+# trust on first use, so no account finding.
 findings, states, ok = validate(p0, reference=date(2026, 11, 16), from_xml=False)
 assert not ok
 docs.append(
@@ -582,7 +718,9 @@ runs = [
     c.run("extract", 34, corr=corr, model="fake"),
     c.run("validate", 36, corr=corr),
 ]
-findings, states, ok = validate(p2_read, reference=date(2026, 11, 23), from_xml=False)
+findings, states, ok = validate(
+    p2_read, reference=date(2026, 11, 23), from_xml=False, first_account=True
+)
 assert any(not f["passed"] and f["code"] == "totals" for f in findings)
 # The invoice number is grounded in the PDF's text layer (the page opens with "Faktura
 # <number>"), so it is confirmed with the evidence's offsets (contract 1.2); the other
@@ -613,8 +751,8 @@ docs.append(
 )
 approve_request = {"version": docs[-1][1]["version"], "data": camel_keys(p2)}
 # POST /validate of the reviewer's first try: the gross total fixed, but the net total
-# mistyped (10 zl too much), so the totals rule still fails. No human has
-# previously confirmed a bank account for this seller in the fixture history.
+# mistyped (10 zl too much), so the totals rule still fails. No invoice of this seller has
+# been approved yet: `new_supplier_account`, passed and informational.
 p2_try = copy.deepcopy(p2)
 p2_try["total_net"] = str(Decimal(p2["total_net"]) + Decimal("10.00"))
 validate_request = {"data": camel_keys(p2_try)}
@@ -623,10 +761,10 @@ validate_findings, validate_states = validate_final(
     reference=date(2026, 11, 23),
     additional_findings=(
         Finding(
-            code=NEW_BANK_ACCOUNT,
-            passed=False,
+            code=NEW_SUPPLIER_ACCOUNT,
+            passed=True,
             field="payment.bank_account",
-            params={"account": p2_try["payment"]["bank_account"], "known_accounts": ""},
+            params={"account": p2_try["payment"]["bank_account"]},
         ),
     ),
 )
@@ -885,6 +1023,93 @@ docs.append(
     )
 )
 
+# 15. A trainee request (PDF form): the trainee is not enrolled in the course they name,
+# so the registry rule fails at `courseCode`; assigned to the admin, due date passed.
+TRAINEE_PATH = "trainee_request/pdf/0002.pdf"
+trainee = copy.deepcopy(by_path[TRAINEE_PATH]["expected"])
+trainee.pop("defects", None)
+c = Clock(t(23, 9, 14, 20))
+corr = uid("corr:trainee")
+runs = [
+    c.run("text", 196, corr=corr),
+    c.run("classify", 2210, corr=corr, model=LLM_MODEL),
+    c.run("extract", 6480, corr=corr, model=LLM_MODEL),
+    c.run("validate", 41, corr=corr),
+]
+# The registry knows the trainee, enrolled in another course; the named course exists.
+enrolments = [TraineeEnrolment(trainee["trainee_number"], trainee["full_name"], "KSI-400")]
+findings, states, trainee = validate_record(
+    "trainee_request",
+    trainee,
+    lambda record: trainee_request_problems(
+        record, reference_date=date(2026, 11, 23), enrolments=enrolments, course_known=True
+    ),
+    source_text=pdf_text(TRAINEE_PATH),
+)
+assert any(not f["passed"] and f["field"] == "courseCode" for f in findings)
+docs.append(
+    (
+        "trainee-request-needs-review",
+        document(
+            "trainee",
+            **example_file(TRAINEE_PATH),
+            status="NEEDS_REVIEW",
+            received=t(23, 9, 14, 20),
+            doc_type="trainee_request",
+            department="trainee_office",
+            content_kind="text",
+            pages=page_count(TRAINEE_PATH),
+            extracted=trainee,
+            findings=findings,
+            field_states=states,
+            runs=runs,
+            assignee=USERS["admin"],
+            due_on="2026-11-20",
+        ),
+    )
+)
+
+# 16. A customer e-mail: the sender address has no domain, so the address rule fails at
+# `sender`; the category, urgency and summary are the model's judgement.
+EMAIL_PATH = "customer_email/eml/0002.eml"
+email_record = copy.deepcopy(by_path[EMAIL_PATH]["expected"])
+email_record.pop("defects", None)
+email_bytes = (EXAMPLES / EMAIL_PATH).read_bytes()
+c = Clock(t(23, 10, 2, 45))
+corr = uid("corr:email")
+runs = [
+    c.run("text", 12, corr=corr),
+    c.run("classify", 1890, corr=corr, model=LLM_MODEL),
+    c.run("extract", 3720, corr=corr, model=LLM_MODEL),
+    c.run("validate", 9, corr=corr),
+]
+findings, states, email_record = validate_record(
+    "customer_email",
+    email_record,
+    lambda record: customer_email_problems(record, reference_date=date(2026, 11, 23)),
+    source_text=read_content(email_bytes, "message/rfc822")[1],
+    headers=email_header_values(email_bytes),
+)
+assert any(not f["passed"] and f["field"] == "sender" for f in findings)
+docs.append(
+    (
+        "customer-email-needs-review",
+        document(
+            "customer-email",
+            **example_file(EMAIL_PATH),
+            status="NEEDS_REVIEW",
+            received=t(23, 10, 2, 45),
+            doc_type="customer_email",
+            department="customer_service",
+            content_kind="email",
+            extracted=email_record,
+            findings=findings,
+            field_states=states,
+            runs=runs,
+        ),
+    )
+)
+
 # ------------------------------------------------------------------------ write
 (OUT / "documents").mkdir(parents=True, exist_ok=True)
 (OUT / "users").mkdir(parents=True, exist_ok=True)
@@ -912,6 +1137,7 @@ dump(
         "id": target["id"],
         "status": "APPROVED",
         "version": target["version"] + 1,
+        "assignmentVersion": target["assignmentVersion"],
         "department": "accounting",
         "resumedStage": None,
     },
@@ -932,6 +1158,7 @@ dump(
         "id": failed["id"],
         "status": "CLASSIFIED",
         "version": failed["version"] + 1,
+        "assignmentVersion": failed["assignmentVersion"],
         "department": "accounting",
         "resumedStage": "extract",
     },
@@ -996,6 +1223,7 @@ dump(
         "department": None,
         "at": new["receivedAt"],
         "version": 1,
+        "assignmentVersion": 1,
     },
 )
 # The extracted KSeF invoice (3) passes validation 30 ms after extraction.
@@ -1013,13 +1241,20 @@ dump(
         "department": "accounting",
         "at": validated_at,
         "version": extracted_doc["version"] + 1,
+        "assignmentVersion": extracted_doc["assignmentVersion"],
     },
 )
 # The e-mail the accounting reviewer uploaded (11) is classified as a customer e-mail
 # (version 3: text, then classify) and leaves their scope: they get `document.removed`.
 dump(
     OUT / "events" / "document.removed.json",
-    {"type": "document.removed", "id": new["id"], "at": "2026-11-23T10:58:44.310Z", "version": 3},
+    {
+        "type": "document.removed",
+        "id": new["id"],
+        "at": "2026-11-23T10:58:44.310Z",
+        "version": 3,
+        "assignmentVersion": 1,
+    },
 )
 
 # Stats over 30 days, deterministic.

@@ -1,6 +1,7 @@
 {
   "id": "5c8bd453-994e-58ee-845d-b32095d28fd9",
   "version": 6,
+  "assignmentVersion": 1,
   "status": "APPROVED",
   "docType": "invoice",
   "department": "accounting",
@@ -617,11 +618,11 @@
     },
     {
       "path": "payment.bankAccount",
-      "state": "confirmed",
-      "basis": "rule",
+      "state": "uncertain",
+      "basis": null,
       "start": null,
       "end": null,
-      "rule": "bank_account",
+      "rule": null,
       "findings": []
     },
     {

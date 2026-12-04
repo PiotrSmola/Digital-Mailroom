@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Digital Mailroom API
-  version: 1.2.0
+  version: 1.3.0
   license:
     name: MIT
     identifier: MIT
@@ -382,7 +382,16 @@ paths:
       description: |
         Replaces the assignee and due date of a pending review. Use null to clear either field.
         Administrators can select a user with access to the document. Reviewers can take an
-        unassigned review or edit or release their own. The version protects against stale edits.
+        unassigned review or edit or release their own.
+
+        The request carries `assignmentVersion` (GraphQL `Document.assignmentVersion`), the
+        assignment's own optimistic-concurrency counter: a mismatch is
+        `409 assignment_version_conflict`. A change bumps `assignmentVersion` only; the
+        document's `version` and `updatedAt` stay as they were, so an assignment never
+        invalidates a decision another person is about to send. It sends
+        `document.status_changed` with the unchanged status. Sending the current assignee
+        and due date again is a no-op: nothing is written, no event, no journal entry, and
+        the answer carries the unchanged versions.
       parameters:
         - $ref: '#/components/parameters/DocumentId'
       requestBody:
@@ -409,7 +418,7 @@ paths:
         '404':
           $ref: '#/components/responses/DocumentNotFound'
         '409':
-          description: '`document_not_reviewable` or `document_version_conflict`.'
+          description: '`document_not_reviewable` (`details.status`) or `assignment_version_conflict` (`details.assignmentVersion`).'
           content:
             application/json:
               schema:
@@ -471,7 +480,7 @@ paths:
         '401':
           $ref: '#/components/responses/NotAuthenticated'
         '403':
-          $ref: '#/components/responses/OriginNotAllowed'
+          $ref: '#/components/responses/ReviewAssignedElsewhere'
         '404':
           $ref: '#/components/responses/DocumentNotFound'
         '409':
@@ -585,7 +594,7 @@ paths:
         '401':
           $ref: '#/components/responses/NotAuthenticated'
         '403':
-          $ref: '#/components/responses/OriginNotAllowed'
+          $ref: '#/components/responses/ReviewAssignedElsewhere'
         '404':
           $ref: '#/components/responses/DocumentNotFound'
         '409':
@@ -641,7 +650,7 @@ paths:
         '401':
           $ref: '#/components/responses/NotAuthenticated'
         '403':
-          $ref: '#/components/responses/OriginNotAllowed'
+          $ref: '#/components/responses/ReviewAssignedElsewhere'
         '404':
           $ref: '#/components/responses/DocumentNotFound'
         '409':
@@ -689,7 +698,7 @@ paths:
         '401':
           $ref: '#/components/responses/NotAuthenticated'
         '403':
-          $ref: '#/components/responses/OriginNotAllowed'
+          $ref: '#/components/responses/ReviewAssignedElsewhere'
         '404':
           $ref: '#/components/responses/DocumentNotFound'
         '409':
@@ -717,7 +726,8 @@ paths:
         seller_nip, buyer_nip, net_23, vat_23, net_8, vat_8, net_5, vat_5, net_0, net_zw,
         total_net, total_vat, total_gross, currency, due_date, payment_form, bank_account,
         paid, approved_at, approved_by` (`approved_by` = reviewer e-mail, empty when
-        approved automatically). A text cell starting with `=`, `+`, `-`, `@`, tab or CR
+        approved automatically; `approved_at` is RFC 3339 in UTC with milliseconds and
+        `Z`, e.g. `2026-09-30T11:18:02.512Z`). A text cell starting with `=`, `+`, `-`, `@`, tab or CR
         is prefixed with `'` (spreadsheet formula injection).
         `Content-Disposition: attachment; filename="invoices-<from>-<to>.csv"`.
       x-roles: [admin, 'reviewer(accounting)']
@@ -727,6 +737,9 @@ paths:
       responses:
         '200':
           description: The CSV file (possibly only the header row).
+          headers:
+            X-Export-Skipped:
+              $ref: '#/components/headers/ExportSkipped'
           content:
             text/csv:
               schema:
@@ -747,7 +760,8 @@ paths:
         The same selection as the CSV, as
         `<invoices xmlns="urn:digital-mailroom:export:invoices:1" from="..." to="...">`
         with one `<invoice document-id="..." received-date="..." approved-at="..."
-        approved-by="...">` per invoice whose children mirror the invoice model in
+        approved-by="...">` per invoice (`approved-at` in RFC 3339 UTC with milliseconds
+        and `Z`, as in the CSV) whose children mirror the invoice model in
         snake_case (`<number>`, `<issue_date>`, `<seller>`, `<lines><line>`,
         `<rate_totals><rate_total>`, `<payment>`, ...); absent optional values are
         omitted. UTF-8. The XSD is published with the exporter (stage 6).
@@ -759,6 +773,9 @@ paths:
       responses:
         '200':
           description: The XML file.
+          headers:
+            X-Export-Skipped:
+              $ref: '#/components/headers/ExportSkipped'
           content:
             application/xml:
               schema:
@@ -834,6 +851,19 @@ components:
         type: string
         format: date
 
+  headers:
+    ExportSkipped:
+      description: |
+        How many approved invoices of the range were left out of the file (each is logged
+        as `export_invoice_skipped` with the reason): data that is not a valid invoice,
+        or, in the XML file only, data the schema refuses (repeated line positions). 0 when
+        the file is complete. Line positions that are not 1..n are a failed `line_positions`
+        finding, so such an invoice is never approved automatically; a person may still
+        approve it, and the XML then leaves it out.
+      schema:
+        type: integer
+        minimum: 0
+
   responses:
     NotAuthenticated:
       description: '`not_authenticated`: no session cookie or bearer token, or it is invalid or expired, or the user no longer exists.'
@@ -843,6 +873,12 @@ components:
             $ref: '#/components/schemas/Error'
     Forbidden:
       description: '`forbidden` (the role may not call this) or `origin_not_allowed`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ReviewAssignedElsewhere:
+      description: '`review_assigned_elsewhere` (the pending review is assigned to another reviewer; only the assignee and admins may act) or `origin_not_allowed`.'
       content:
         application/json:
           schema:
@@ -924,6 +960,8 @@ components:
         - document_data_not_supported
         - note_required
         - invalid_review_assignee
+        - assignment_version_conflict
+        - review_assigned_elsewhere
         # lists, stats and exports
         - invalid_cursor
         - invalid_date_range
@@ -939,13 +977,17 @@ components:
     ErrorDetails:
       description: |
         Machine-readable context, camelCase keys. Used keys: `status` and `version` (the
-        document's current ones, on 409), `errors` (on 422), `maxBytes` (on 413, optional),
-        `retryAfter` (on 429: seconds to wait).
+        document's current ones, on 409), `assignmentVersion` (the current one, on
+        `409 assignment_version_conflict`), `errors` (on 422), `maxBytes` (on 413,
+        optional), `retryAfter` (on 429: seconds to wait).
       type: object
       properties:
         status:
           $ref: '#/components/schemas/DocumentStatus'
         version:
+          type: integer
+          minimum: 1
+        assignmentVersion:
           type: integer
           minimum: 1
         maxBytes:
@@ -1072,9 +1114,10 @@ components:
     ReviewAssignmentRequest:
       type: object
       additionalProperties: false
-      required: [version, assigneeId, dueOn]
+      required: [assignmentVersion, assigneeId, dueOn]
       properties:
-        version:
+        assignmentVersion:
+          description: The `Document.assignmentVersion` the user saw.
           type: integer
           minimum: 1
         assigneeId:
@@ -1122,7 +1165,7 @@ components:
     RuleCode:
       description: The rule codes of GraphQL `FindingCode` (consistency checks and invoice rules).
       type: string
-      enum: [line_positions, line_net_value, rate_totals, totals, due_date, payment, seller_nip, buyer_nip, bank_account, new_bank_account, exemption_basis, buyer_organization, seller_not_buyer, issue_date, duplicate]
+      enum: [line_positions, line_net_value, rate_totals, totals, due_date, payment, seller_nip, buyer_nip, bank_account, bank_account_changed, new_supplier_account, bank_account_other_seller, seller_name_other_nip, exemption_basis, buyer_organization, seller_not_buyer, issue_date, duplicate]
     RuleKind:
       description: The rule kinds of GraphQL `FindingKind` (`ProblemKind`, `InvoiceRuleKind`).
       type: string
@@ -1226,7 +1269,7 @@ components:
     ActionResult:
       description: The document right after the action (the GraphQL data catches up through the WebSocket event).
       type: object
-      required: [id, status, version, department, resumedStage]
+      required: [id, status, version, assignmentVersion, department, resumedStage]
       additionalProperties: false
       properties:
         id:
@@ -1235,6 +1278,9 @@ components:
         status:
           $ref: '#/components/schemas/DocumentStatus'
         version:
+          type: integer
+          minimum: 1
+        assignmentVersion:
           type: integer
           minimum: 1
         department:
@@ -1276,11 +1322,16 @@ components:
         buyer:
           $ref: '#/components/schemas/PartyInput'
         lines:
+          description: At most 1000 lines (`Invoice.MAX_LINES`, the receiver's limit too).
           type: array
           minItems: 1
+          maxItems: 1000
           items:
             $ref: '#/components/schemas/InvoiceLineInput'
         rateTotals:
+          description: |
+            One per VAT rate. The accounting receiver takes 1 to 5 with unique rates; a
+            repeated rate is accepted here but is the `rate_totals`/`duplicate_rate` finding.
           type: array
           minItems: 1
           items:
@@ -1491,7 +1542,7 @@ components:
           const: pong
     DocumentCreatedEvent:
       type: object
-      required: [type, id, status, department, at, version]
+      required: [type, id, status, department, at, version, assignmentVersion]
       additionalProperties: false
       properties:
         type:
@@ -1511,9 +1562,12 @@ components:
         version:
           type: integer
           minimum: 1
+        assignmentVersion:
+          type: integer
+          minimum: 1
     DocumentStatusChangedEvent:
       type: object
-      required: [type, id, status, department, at, version]
+      required: [type, id, status, department, at, version, assignmentVersion]
       additionalProperties: false
       properties:
         type:
@@ -1533,10 +1587,13 @@ components:
         version:
           type: integer
           minimum: 1
+        assignmentVersion:
+          type: integer
+          minimum: 1
     DocumentRemovedEvent:
       description: The document left the user's scope (e.g. reclassified into another department). Drop it from caches.
       type: object
-      required: [type, id, at, version]
+      required: [type, id, at, version, assignmentVersion]
       additionalProperties: false
       properties:
         type:
@@ -1548,5 +1605,8 @@ components:
           type: string
           format: date-time
         version:
+          type: integer
+          minimum: 1
+        assignmentVersion:
           type: integer
           minimum: 1

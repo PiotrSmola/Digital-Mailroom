@@ -1,6 +1,7 @@
 {
   "id": "bfeb2176-de27-5eb3-bef3-dfc9f02c68aa",
   "version": 4,
+  "assignmentVersion": 1,
   "status": "NEEDS_REVIEW",
   "docType": "invoice",
   "department": "accounting",
@@ -18,6 +19,7 @@
   "updatedAt": "2026-11-20T08:47:02.156Z",
   "referenceDate": "2026-11-20",
   "reviewAssignment": {
+    "pending": true,
     "assignee": null,
     "dueOn": null,
     "overdue": false,

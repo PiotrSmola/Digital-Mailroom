@@ -7,12 +7,11 @@ and the outbox messages it queues in the same transaction.
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select
 from test_api_rest_support import (
     SELLER_NIP,
     VALID_INVOICE,
@@ -23,14 +22,13 @@ from test_api_rest_support import (
 )
 
 from digital_mailroom.config import Settings
-from digital_mailroom.db.models import Department, Export, ExportStatus, User
+from digital_mailroom.db.models import Department, Export, ExportStatus
 from digital_mailroom.domain.document import DocType, FieldState, FindingTarget
 from digital_mailroom.domain.status import DocumentStatus, Stage
 from digital_mailroom.messaging.messages import DocumentEvent, StageMessage
 from digital_mailroom.messaging.topology import EVENTS_EXCHANGE, PIPELINE_EXCHANGE
-from digital_mailroom.review.assignments import review_today
 
-ACTION_RESULT_KEYS = {"id", "status", "version", "department", "resumedStage"}
+ACTION_RESULT_KEYS = {"id", "status", "version", "assignmentVersion", "department", "resumedStage"}
 
 
 @pytest.fixture
@@ -59,252 +57,6 @@ async def stage_messages(env: RestEnv) -> list[StageMessage]:
     ]
 
 
-# --------------------------------------------------------------- review assignment
-
-
-async def test_review_assignment_is_visible_in_the_active_queues(env: RestEnv) -> None:
-    today = review_today()
-    deadline = today - timedelta(days=1)
-    document_id = await env.add_document()
-    due_today = await env.add_document(review_assignee_id=env.accounting.id, review_due_on=today)
-    await env.add_document(
-        status=DocumentStatus.APPROVED, review_assignee_id=env.accounting.id, review_due_on=deadline
-    )
-    refused = await env.add_document(
-        status=DocumentStatus.FAILED,
-        failed_stage=Stage.EXPORT,
-        last_error_code="webhook_rejected",
-        last_error="the receiver refused the invoice: HTTP 422 invalid_payload",
-        review_assignee_id=env.accounting.id,
-        review_due_on=deadline,
-    )
-
-    response = await env.http.post(
-        url(document_id, "assignment"),
-        json={"version": 1, "assigneeId": str(env.accounting.id), "dueOn": deadline.isoformat()},
-        headers=env.admin.headers,
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["version"] == 2
-    [event] = await events(env)
-    assert (event.document_id, event.version, event.status) == (
-        document_id,
-        2,
-        DocumentStatus.NEEDS_REVIEW,
-    )
-
-    async def documents(filters: dict[str, bool]) -> dict[str, Any]:
-        result = await env.http.post(
-            "/graphql",
-            json={
-                "query": """
-                    query Queue($filter: DocumentFilter) {
-                      documents(filter: $filter) {
-                        totalCount
-                        nodes { id reviewAssignment { dueOn overdue assignee { id } } }
-                      }
-                    }
-                """,
-                "variables": {"filter": filters},
-            },
-            headers=env.accounting.headers,
-        )
-        payload = result.json()
-        assert "errors" not in payload, payload
-        data: dict[str, Any] = payload["data"]["documents"]
-        return data
-
-    data = await documents({"assignedToMe": True})
-    assert data["totalCount"] == 3
-    assert {row["id"] for row in data["nodes"]} == {str(document_id), str(refused), str(due_today)}
-    data = await documents({"assignedToMe": True, "reviewOverdue": True})
-    assert data["totalCount"] == 2
-    assert {row["id"] for row in data["nodes"]} == {str(document_id), str(refused)}
-    assert all(
-        row["reviewAssignment"]
-        == {
-            "assignee": {"id": str(env.accounting.id)},
-            "dueOn": deadline.isoformat(),
-            "overdue": True,
-        }
-        for row in data["nodes"]
-    )
-
-
-async def test_assignment_permissions_versions_and_reclassification(env: RestEnv) -> None:
-    document_id = await env.add_document()
-    endpoint = url(document_id, "assignment")
-    payload = {"version": 1, "assigneeId": str(env.accounting.id), "dueOn": "2026-12-01"}
-
-    hidden = await env.http.post(endpoint, json=payload, headers=env.trainee.headers)
-    assert hidden.status_code == 404
-    for bad_body in ({"dueOn": 0}, {"dueOn": "2026-12-01T00:00:00"}, {"version": True}):
-        invalid = await env.http.post(
-            endpoint, json={**payload, **bad_body}, headers=env.admin.headers
-        )
-        assert invalid.status_code == 422 and invalid.json()["code"] == "invalid_request"
-    other_department = await env.http.post(
-        endpoint, json={**payload, "assigneeId": str(env.trainee.id)}, headers=env.admin.headers
-    )
-    assert (other_department.status_code, other_department.json()["code"]) == (
-        422,
-        "invalid_review_assignee",
-    )
-    claim = await env.http.post(endpoint, json=payload, headers=env.accounting.headers)
-    assert claim.status_code == 200
-    stale = await env.http.post(endpoint, json=payload, headers=env.admin.headers)
-    assert stale.status_code == 409 and stale.json()["code"] == "document_version_conflict"
-    reassign = await env.http.post(
-        endpoint,
-        json={**payload, "version": 2, "assigneeId": str(env.admin.id)},
-        headers=env.admin.headers,
-    )
-    assert reassign.status_code == 200
-    blocked = await env.http.post(
-        endpoint, json={**payload, "version": 3}, headers=env.accounting.headers
-    )
-    assert blocked.status_code == 403
-    reclassified = await env.http.post(
-        url(document_id, "reclassify"),
-        json={"version": 3, "docType": "trainee_request"},
-        headers=env.admin.headers,
-    )
-    assert reclassified.status_code == 202
-    document = await env.document(document_id)
-    assert document.department is Department.TRAINEE_OFFICE
-    assert document.review_assignee_id is None
-    assert document.review_due_on and document.review_due_on.isoformat() == "2026-12-01"
-
-
-async def test_assignment_can_be_claimed_after_the_previous_owner_moves_department(
-    env: RestEnv,
-) -> None:
-    document_id = await env.add_document(review_assignee_id=env.accounting.id)
-    async with env.factory() as session, session.begin():
-        await session.execute(
-            update(User)
-            .where(User.id == env.accounting.id)
-            .values(department=Department.TRAINEE_OFFICE)
-        )
-        await session.execute(
-            update(User).where(User.id == env.trainee.id).values(department=Department.ACCOUNTING)
-        )
-    result = await env.http.post(
-        "/graphql",
-        json={
-            "query": """
-                query Task($id: ID!) {
-                  document(id: $id) { reviewAssignment { assignee { id } assigneeOptions { id } } }
-                }
-            """,
-            "variables": {"id": str(document_id)},
-        },
-        headers=env.trainee.headers,
-    )
-    assert result.json()["data"]["document"]["reviewAssignment"] == {
-        "assignee": None,
-        "assigneeOptions": [{"id": str(env.trainee.id)}],
-    }
-    claimed = await env.http.post(
-        url(document_id, "assignment"),
-        json={"version": 1, "assigneeId": str(env.trainee.id), "dueOn": None},
-        headers=env.trainee.headers,
-    )
-    assert claimed.status_code == 200, claimed.text
-
-
-async def test_review_history_keeps_changes_and_uses_document_scope(env: RestEnv) -> None:
-    document_id = await env.add_document()
-    assignment = await env.http.post(
-        url(document_id, "assignment"),
-        json={"version": 1, "assigneeId": str(env.accounting.id), "dueOn": "2026-12-10"},
-        headers=env.admin.headers,
-    )
-    assert assignment.status_code == 200, assignment.text
-    stale = await env.http.post(
-        url(document_id, "reject"),
-        json={"version": 1, "reason": "duplicate"},
-        headers=env.accounting.headers,
-    )
-    assert stale.status_code == 409, stale.text
-    approval = await env.http.post(
-        url(document_id, "approve"),
-        json={"version": 2, "data": invoice_input(invoice(total_gross="248.00"))},
-        headers=env.accounting.headers,
-    )
-    assert approval.status_code == 200, approval.text
-
-    async def history(headers: dict[str, str], before: int | None = None) -> list[dict[str, Any]]:
-        response = await env.http.post(
-            "/graphql",
-            json={
-                "query": """
-                    query History($id: ID!, $before: Int) {
-                      reviewHistory(documentId: $id, beforeVersion: $before) {
-                        entries { version actorName at action changes { path before after } }
-                      }
-                    }
-                """,
-                "variables": {"id": str(document_id), "before": before},
-            },
-            headers=headers,
-        )
-        payload = response.json()
-        assert "errors" not in payload, payload
-        entries: list[dict[str, Any]] = payload["data"]["reviewHistory"]["entries"]
-        return entries
-
-    approved, assigned = await history(env.accounting.headers)
-    assert (approved["action"], approved["version"]) == ("approve", 3)
-    assert approved["actorName"] and approved["at"]
-    assert {"path": "invoice.totalGross", "before": "246.00", "after": "248.00"} in approved[
-        "changes"
-    ]
-    assert (assigned["action"], assigned["version"]) == ("assign", 2)
-    assert {"path": "dueOn", "before": None, "after": "2026-12-10"} in assigned["changes"]
-    assert await history(env.accounting.headers, before=3) == [assigned]
-    assert await history(env.accounting.headers, before=0) == []
-    assert await history(env.trainee.headers) == []
-
-
-async def test_validate_compares_a_new_account_with_human_approvals(env: RestEnv) -> None:
-    current_account = "61109010140000071219812874"
-    previous_account = "62248980712084818733301700"
-    previous = invoice(
-        number="FV/PREVIOUS", payment={"bank_account": previous_account, "form": "6"}
-    )
-    await env.add_document(status=DocumentStatus.APPROVED, final=previous)
-    document_id = await env.add_document()
-
-    async def warnings(account: str) -> list[dict[str, Any]]:
-        proposed = invoice(payment={"bank_account": account, "form": "6"})
-        response = await env.http.post(
-            url(document_id, "validate"),
-            json={"data": invoice_input(proposed)},
-            headers=env.accounting.headers,
-        )
-        assert response.status_code == 200, response.text
-        payload = response.json()
-        findings = [
-            finding for finding in payload["findings"] if finding["code"] == "new_bank_account"
-        ]
-        account_state = next(
-            entry for entry in payload["fieldStates"] if entry["path"] == "payment.bankAccount"
-        )
-        assert account_state["state"] == ("rule_failed" if findings else "confirmed")
-        assert account_state["rule"] == ("new_bank_account" if findings else None)
-        return findings
-
-    [first] = await warnings(previous_account)
-    assert first["params"] == {"account": previous_account, "known_accounts": ""}
-    reviewed = await env.add_document(extracted=previous)
-    approval = await env.http.post(url(reviewed, "approve"), headers=env.accounting.headers)
-    assert approval.status_code == 200, approval.text
-    [different] = await warnings(current_account)
-    assert different["params"] == {"account": current_account, "known_accounts": previous_account}
-    assert await warnings(previous_account) == []
-
-
 # ------------------------------------------------------------------------- approve
 
 
@@ -322,6 +74,7 @@ async def test_approve_without_data_keeps_the_extracted_invoice(env: RestEnv) ->
         "id": str(document_id),
         "status": "APPROVED",
         "version": 4,
+        "assignmentVersion": 1,
         "department": "accounting",
         "resumedStage": None,
     }
@@ -363,10 +116,59 @@ async def test_invoice_export_download_checks_department_and_dates(
     assert response.headers["content-type"].startswith(media_type)
     assert f"invoices-2026-11-25-2026-11-25.{extension}" in response.headers["content-disposition"]
     assert str(included) in response.text and str(excluded) not in response.text
+    assert response.headers["x-export-skipped"] == "0"
     invalid = await env.http.get(
         endpoint, params=query | {"to": "2026-11-24"}, headers=env.accounting.headers
     )
     assert (invalid.status_code, invalid.json()["code"]) == (422, "invalid_date_range")
+
+
+def repeated_positions() -> dict[str, Any]:
+    """An invoice whose two lines both have position 1 (valid for the model)."""
+    line = {
+        "position": 1,
+        "name": "Szkolenie BHP",
+        "unit": "szt.",
+        "quantity": "1",
+        "unit_net_price": "100.00",
+        "net_value": "100.00",
+        "vat_rate": "23",
+    }
+    return invoice(lines=[line, {**line, "name": "Szkolenie PPOŻ"}])
+
+
+async def test_repeated_line_positions_are_a_failed_finding(env: RestEnv) -> None:
+    document_id = await env.add_document()
+    response = await env.http.post(
+        url(document_id, "validate"),
+        json={"data": invoice_input(repeated_positions())},
+        headers=env.accounting.headers,
+    )
+    assert response.status_code == 200, response.text
+    [positions] = [item for item in response.json()["findings"] if item["code"] == "line_positions"]
+    assert (positions["passed"], positions["kind"], positions["params"]) == (
+        False,
+        "not_sequential",
+        {"positions": "1,1"},
+    )
+
+
+@pytest.mark.parametrize(("extension", "skipped"), [("csv", "0"), ("xml", "1")])
+async def test_the_export_tells_how_many_invoices_it_left_out(
+    env: RestEnv, extension: str, skipped: str
+) -> None:
+    kept = await env.add_document(status=DocumentStatus.APPROVED, final=invoice())
+    # A person approved it anyway: the XML schema cannot hold repeated positions.
+    odd = await env.add_document(status=DocumentStatus.APPROVED, final=repeated_positions())
+    response = await env.http.get(
+        f"/api/exports/invoices.{extension}",
+        params={"from": "2026-11-25", "to": "2026-11-25"},
+        headers=env.accounting.headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["x-export-skipped"] == skipped
+    assert str(kept) in response.text
+    assert (str(odd) in response.text) is (skipped == "0")
 
 
 async def test_approve_without_a_body_and_without_version(env: RestEnv) -> None:
@@ -731,6 +533,7 @@ async def test_reject_from_needs_review_with_a_note(env: RestEnv) -> None:
         "id": str(document_id),
         "status": "REJECTED",
         "version": 3,
+        "assignmentVersion": 1,
         "department": "accounting",
         "resumedStage": None,
     }
@@ -834,6 +637,7 @@ async def test_retry_a_failed_document(env: RestEnv) -> None:
         "id": str(document_id),
         "status": "CLASSIFIED",
         "version": 5,
+        "assignmentVersion": 1,
         "department": "accounting",
         "resumedStage": "extract",
     }
@@ -868,6 +672,7 @@ async def test_admin_retries_a_stuck_document(env: RestEnv) -> None:
         "id": str(document_id),
         "status": "TEXT_READY",
         "version": 3,
+        "assignmentVersion": 1,
         "department": "accounting",
         "resumedStage": "classify",
     }
@@ -950,6 +755,7 @@ async def test_reclassify_moves_the_document_and_resumes_extraction(env: RestEnv
         "id": str(document_id),
         "status": "CLASSIFIED",
         "version": 3,
+        "assignmentVersion": 1,
         "department": "trainee_office",
         "resumedStage": "extract",
     }

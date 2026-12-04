@@ -17,7 +17,8 @@ import { ApiError } from '../api/errors';
 import { gqlRequest } from '../api/graphql';
 import type { DocumentEvent, InvoiceInput } from '../api/types';
 import { mockDb } from '../test/server';
-import { computeActions, correctedFields, type DocumentChange } from './db';
+import { FIXTURE_NEEDS_REVIEW, FIXTURE_TOTAL } from '../test/fixtureCounts';
+import { computeActions, correctedFields, sellerNameKey, SUPPLIER_CODES, type DocumentChange } from './db';
 import { ACCOUNTING_REVIEWER, ADMIN } from './fixtures';
 import * as disabled from './start.disabled';
 import { parse } from 'graphql';
@@ -84,12 +85,12 @@ function unknownNeedingReview() {
 }
 
 describe('lists', () => {
-  it('admins see all 14 fixtures, newest first, with counts per status', async () => {
+  it('admins see every fixture, newest first, with counts per status', async () => {
     mockDb.signInAs(ADMIN);
     const { documents } = await gqlRequest(LIST, {});
 
-    expect(documents.totalCount).toBe(14);
-    expect(documents.statusCounts.find((entry) => entry.status === 'NEEDS_REVIEW')?.count).toBe(4);
+    expect(documents.totalCount).toBe(FIXTURE_TOTAL);
+    expect(documents.statusCounts.find((entry) => entry.status === 'NEEDS_REVIEW')?.count).toBe(FIXTURE_NEEDS_REVIEW);
     expect(documents.nodes[0]?.file.filename).toBe('zapytanie-o-termin-kursu.eml');
   });
 
@@ -162,7 +163,7 @@ describe('actions', () => {
     mockDb.signInAs(ACCOUNTING_REVIEWER);
     const result = await approveDocument(INVOICE_NEEDS_REVIEW, { version: 5 });
 
-    expect(result).toEqual({ id: INVOICE_NEEDS_REVIEW, status: 'APPROVED', version: 6, department: 'accounting', resumedStage: null });
+    expect(result).toEqual({ id: INVOICE_NEEDS_REVIEW, status: 'APPROVED', version: 6, assignmentVersion: 1, department: 'accounting', resumedStage: null });
     const document = mockDb.find(INVOICE_NEEDS_REVIEW);
     expect(document?.final).toEqual(document?.extracted);
     expect(document?.review).toMatchObject({ decision: 'approved', reviewer: ACCOUNTING_REVIEWER, correctedFields: [] });
@@ -328,7 +329,10 @@ describe('contract 1.1: validate, final findings, stuck retry, duplicates, files
 
   it('the mock rules give the backend findings of every fixture', () => {
     for (const document of mockDb.all()) {
-      const rules = document.findings.filter((finding) => finding.stage === 'validate');
+      // The rules alone: the supplier-account finding comes from the account history, not the invoice.
+      const rules = document.findings.filter(
+        (finding) => finding.stage === 'validate' && !SUPPLIER_CODES.has(finding.code),
+      );
       if (document.extracted && 'number' in document.extracted && rules.length) {
         const { findings } = validateInvoice(document.extracted, { referenceDate: document.referenceDate });
         expect(findings, document.file.filename).toEqual(rules.map((finding) => Object.fromEntries(Object.entries(finding).filter(([key]) => key !== '__typename'))));
@@ -359,9 +363,9 @@ describe('contract 1.1: validate, final findings, stuck retry, duplicates, files
 
     const document = mockDb.find(INVOICE_NEEDS_REVIEW);
     expect(document?.status).toBe('APPROVED');
-    expect(document?.finalFindings).toEqual(validateResponse.findings.filter((finding) => finding.code !== 'new_bank_account'));
-    expect(document?.finalFieldStates.filter((entry) => entry.path !== 'payment.bankAccount'))
-      .toEqual(validateResponse.fieldStates.filter((entry) => entry.path !== 'payment.bankAccount'));
+    // The same result as `POST /validate` (the supplier's first account included: passed, informational).
+    expect(document?.finalFindings).toEqual(validateResponse.findings);
+    expect(document?.finalFieldStates).toEqual(validateResponse.fieldStates);
     expect(document?.finalFieldStates.find((entry) => entry.path === 'payment.bankAccount'))
       .toMatchObject({ state: 'confirmed', rule: null, findings: [] });
     // The pipeline's findings about `extracted` stay as they were.
@@ -476,5 +480,62 @@ describe('helpers', () => {
     expect(Object.keys(disabled).sort()).toEqual(Object.keys(enabled).sort());
     expect(disabled.mocksActive).toBe(false);
     expect(disabled.mockAccountHint).toBeNull();
+  });
+});
+
+describe('supplier history (trust on first use, review/bank_history.py)', () => {
+  const KOSIEC = INVOICE_NEEDS_REVIEW; // fixture 06: the seller has no approved invoice yet
+  const BUDZYN_ACCOUNT = '65098128657135216173113632'; // on fixture 01, approved automatically
+  const BUDZYN_NIP = '3779358054';
+
+  function corrected(change: (data: InvoiceInput) => void): InvoiceInput {
+    const data = structuredClone(validateRequest.data) as InvoiceInput;
+    change(data);
+    return data;
+  }
+  const supplier = (findings: readonly { code: string }[]) => findings.filter((finding) => SUPPLIER_CODES.has(finding.code));
+
+  it('a seller without approved invoices gets the passed note only', async () => {
+    mockDb.signInAs(ADMIN);
+    const result = await validateDocumentData(KOSIEC, { data: corrected(() => undefined) });
+    expect(supplier(result.findings)).toEqual([expect.objectContaining({ code: 'new_supplier_account', passed: true })]);
+  });
+
+  it("another seller's account fails at the account, next to the passed note", async () => {
+    mockDb.signInAs(ADMIN);
+    const result = await validateDocumentData(KOSIEC, { data: corrected((data) => { data.payment.bankAccount = BUDZYN_ACCOUNT; }) });
+    expect(supplier(result.findings)).toEqual([
+      expect.objectContaining({ code: 'new_supplier_account', passed: true }),
+      expect.objectContaining({ code: 'bank_account_other_seller', passed: false, field: 'payment.bankAccount', params: { account: BUDZYN_ACCOUNT, known_nips: BUDZYN_NIP } }),
+    ]);
+    expect(result.fieldStates.find((entry) => entry.path === 'payment.bankAccount')).toMatchObject({ state: 'rule_failed', rule: 'bank_account_other_seller' });
+  });
+
+  it("a known supplier's name under another NIP fails at the seller's NIP", async () => {
+    mockDb.signInAs(ADMIN);
+    const result = await validateDocumentData(KOSIEC, { data: corrected((data) => { data.seller.name = 'UBEZPIECZENIA BUDZYN spółka akcyjna'; }) });
+    expect(supplier(result.findings)).toContainEqual(
+      expect.objectContaining({ code: 'seller_name_other_nip', field: 'seller.nip', params: { name: 'UBEZPIECZENIA BUDZYN spółka akcyjna', known_nips: BUDZYN_NIP } }),
+    );
+  });
+
+  it("the seller's own account approved earlier (even automatically) gives no finding; another one is a change", async () => {
+    mockDb.signInAs(ADMIN);
+    const budzyn = '90f3bbaf-7dc6-5bd7-a45e-56d29ef32cb7'; // fixture 04, same seller as 01
+    const own = mockDb.find(budzyn)?.extracted;
+    if (!own || !('number' in own)) throw new Error('no invoice');
+    // The approve-with-corrections body of the same data: the request shape, no typename.
+    const data = Object.fromEntries(Object.entries(structuredClone(own)).filter(([key]) => key !== '__typename')) as unknown as InvoiceInput;
+    expect(supplier((await validateDocumentData(budzyn, { data })).findings)).toEqual([]);
+    data.payment.bankAccount = '61109010140000071219812874';
+    expect(supplier((await validateDocumentData(budzyn, { data })).findings)).toEqual([
+      expect.objectContaining({ code: 'bank_account_changed', params: { account: '61109010140000071219812874', known_accounts: BUDZYN_ACCOUNT } }),
+    ]);
+  });
+
+  it('compares names without case, diacritics, punctuation or the spelling of the legal form', () => {
+    expect(sellerNameKey('Biuro Kosiec Sp. z o.o.')).toBe(sellerNameKey('BIURO KOSIEC spółka z ograniczoną odpowiedzialnością'));
+    expect(sellerNameKey('Łódzka  Hurtownia, S.A.')).toBe(sellerNameKey('lodzka hurtownia spolka akcyjna'));
+    expect(sellerNameKey('Biuro Kosiec')).not.toBe(sellerNameKey('Biuro Kosiec Sp. z o.o.'));
   });
 });

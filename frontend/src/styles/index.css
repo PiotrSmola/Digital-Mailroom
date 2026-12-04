@@ -90,6 +90,16 @@
   }
 }
 
+/* From hidden to shown, for content that starts with `opacity: 0` (a delayed placeholder). */
+@keyframes dm-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes dm-fade-out {
   to {
     opacity: 0;

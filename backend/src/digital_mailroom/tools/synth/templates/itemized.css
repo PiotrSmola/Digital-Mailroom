@@ -1,0 +1,207 @@
+/* Layout "itemized": a letterhead, labelled item blocks and a transposed VAT summary.
+   Its own stylesheet (it does not build on basic.css). */
+
+table {
+  border-collapse: collapse;
+}
+
+th {
+  font-weight: bold;
+  text-align: left;
+}
+
+/* ---- seller letterhead */
+
+.letterhead {
+  padding-bottom: 3mm;
+  border-bottom: 2pt solid #5a3d1e;
+  text-align: center;
+}
+
+.letterhead-label {
+  font-size: 7pt;
+  text-transform: uppercase;
+  color: #7a6450;
+}
+
+.letterhead-name {
+  font-family: "DejaVu Serif";
+  font-size: 15pt;
+  font-weight: bold;
+  color: #3b2812;
+}
+
+.letterhead-address {
+  margin-top: 1mm;
+  font-size: 8.5pt;
+}
+
+.sep {
+  margin: 0 1.2mm;
+  color: #a08870;
+}
+
+/* ---- title and dates */
+
+.title {
+  margin: 5mm 0 1.5mm;
+  font-size: 14pt;
+  text-align: center;
+}
+
+.dates {
+  margin-bottom: 4mm;
+  text-align: center;
+  font-size: 8.5pt;
+}
+
+.date-item + .date-item {
+  margin-left: 5mm;
+}
+
+/* ---- buyer: one framed row */
+
+.buyer {
+  display: grid;
+  grid-template-columns: 22mm 1fr;
+  border: 0.8pt solid #5a3d1e;
+  margin-bottom: 5mm;
+}
+
+.buyer-label {
+  padding: 2mm;
+  background: #f1e9df;
+  font-weight: bold;
+}
+
+.buyer-body {
+  padding: 1.5mm 3mm;
+}
+
+.buyer-name {
+  font-weight: bold;
+}
+
+/* ---- line items as blocks */
+
+.items-heading {
+  margin-bottom: 1.5mm;
+  font-size: 8pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.6pt;
+  color: #5a3d1e;
+}
+
+.item {
+  padding: 1.6mm 0 1.8mm;
+  border-bottom: 0.5pt dashed #b9a58f;
+}
+
+.item-no {
+  display: inline-block;
+  min-width: 5mm;
+  font-weight: bold;
+}
+
+.item-name {
+  font-weight: bold;
+}
+
+.item-values {
+  margin: 0.6mm 0 0 6mm;
+  font-size: 8.5pt;
+}
+
+.item-value + .item-value {
+  margin-left: 4mm;
+}
+
+/* ---- VAT summary, a column per rate */
+
+.vat-grid {
+  margin: 5mm 0 0 auto;
+}
+
+.vat-grid th,
+.vat-grid td {
+  padding: 1mm 2.5mm;
+  border-bottom: 0.5pt solid #b9a58f;
+}
+
+.vat-grid thead th {
+  border-bottom: 1pt solid #5a3d1e;
+}
+
+.vat-grid tbody tr:last-child th,
+.vat-grid tbody tr:last-child td {
+  font-weight: bold;
+}
+
+/* ---- amount due: a framed box, amount and words inside */
+
+.due-box {
+  margin: 5mm 0 0 auto;
+  width: 105mm;
+  padding: 2mm 3mm;
+  border: 1.2pt solid #5a3d1e;
+}
+
+.due-line {
+  font-size: 11pt;
+}
+
+.due-amount {
+  font-weight: bold;
+}
+
+.due-words {
+  margin-top: 0.8mm;
+  font-size: 8pt;
+}
+
+/* ---- payment terms as running lines */
+
+.terms {
+  margin-top: 5mm;
+}
+
+.terms-heading {
+  font-size: 8pt;
+  font-weight: bold;
+  text-transform: uppercase;
+  color: #5a3d1e;
+}
+
+.terms-line {
+  margin: 0.8mm 0 0;
+}
+
+.exempt-note {
+  margin: 3mm 0 0;
+  font-size: 8.5pt;
+  font-style: italic;
+}
+
+/* ---- signatures: two framed stamp fields */
+
+.stamps {
+  width: 100%;
+  margin-top: 12mm;
+  table-layout: fixed;
+}
+
+.stamps th {
+  padding: 1mm 2mm;
+  font-size: 7.5pt;
+  font-weight: normal;
+  color: #5a3d1e;
+  border: 0.5pt solid #b9a58f;
+  border-bottom: none;
+}
+
+.stamps td {
+  height: 20mm;
+  border: 0.5pt solid #b9a58f;
+  border-top: none;
+}

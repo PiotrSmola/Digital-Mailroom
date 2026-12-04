@@ -4,7 +4,7 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
-import type { SCHEMA_ENUMS } from '../api/enums';
+import type { RecordCodeFamily, SCHEMA_ENUMS } from '../api/enums';
 import { isApiError } from '../api/errors';
 import type { Finding } from '../api/generated/schema';
 import { formatAmount, formatDate } from './format';
@@ -38,6 +38,21 @@ export function useEnumLabel(): <N extends EnumName>(name: N, value: EnumValue<N
 
 export function vatRateLabel(rate: string, language: Language = currentLanguage()): string {
   return hasContractKey(`vatRate.${rate}`) ? contractText(`vatRate.${rate}`, { lng: language }) : rate;
+}
+
+/**
+ * The label of a code inside trainee-request or e-mail data (`requestKind`, `category`,
+ * `urgency`), or the value as written when it is not one of the known codes (a rule then
+ * reports it).
+ */
+export function recordCodeLabel(family: RecordCodeFamily, value: string, language: Language = currentLanguage()): string {
+  const key = `recordCodes.${family}.${value}`;
+  return hasContractKey(key) ? contractText(key, { lng: language }) : value;
+}
+
+/** A value in the language's quotation marks: „…” in Polish, “…” in English. */
+export function quoted(text: string, language: Language = currentLanguage()): string {
+  return language === 'pl' ? `„${text}”` : `“${text}”`;
 }
 
 export function paymentFormLabel(form: string): string {
@@ -83,6 +98,40 @@ const AMOUNT_PARAMS = new Set(['value', 'expected', 'net', 'vat']);
 const DATE_PARAMS = new Set(['due_date', 'issue_date', 'payment_date', 'reference_date', 'request_date']);
 /** Codes whose `value`/`expected`/`net`/`vat` params are money amounts. */
 const AMOUNT_CODES = new Set(['line_net_value', 'rate_totals', 'totals']);
+/** Codes whose `allowed` param lists record codes, by the family they belong to. */
+const ALLOWED_FAMILY: Partial<Record<string, RecordCodeFamily>> = {
+  request_kind: 'requestKind',
+  email_category: 'emailCategory',
+  email_urgency: 'urgency',
+};
+
+/** Bank accounts in findings: an NRB (26 digits) in the groups it is printed in. */
+const ACCOUNT_PARAMS = new Set(['account', 'known_accounts', 'bank_account']);
+
+/** `61109010140000071219812874` -> `61 1090 1014 0000 0712 1981 2874`; anything else as it is. */
+export function groupedAccount(value: string): string {
+  if (!/^\d{26}$/.test(value)) return value;
+  return `${value.slice(0, 2)} ${value.slice(2).replace(/(\d{4})(?=\d)/g, '$1 ')}`;
+}
+
+/** NIPs in findings (`buyer_organization` also gives ours as `expected`). */
+const NIP_PARAMS = new Set(['nip', 'seller_nip', 'known_nips']);
+
+/** `1234563218` -> `123-456-32-18`, the usual written form; anything else as it is. */
+export function groupedNip(value: string): string {
+  const match = /^(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(value);
+  return match ? match.slice(1).join('-') : value;
+}
+
+/** A comma-separated list from the backend, spaced (`a,b` -> `a, b`), each item mapped. */
+function spacedList(raw: string, map: (item: string) => string = (item) => item): string {
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map(map)
+    .join(', ');
+}
 
 /**
  * `params` as they go into the sentence: amounts and dates formatted for the language,
@@ -91,6 +140,7 @@ const AMOUNT_CODES = new Set(['line_net_value', 'rate_totals', 'totals']);
  */
 export function formatFindingParams(finding: Pick<Finding, 'code' | 'params'>, language: Language): Record<string, string> {
   const out: Record<string, string> = {};
+  const family = ALLOWED_FAMILY[finding.code];
   for (const [key, raw] of Object.entries(finding.params)) {
     if (AMOUNT_CODES.has(finding.code) && AMOUNT_PARAMS.has(key)) {
       out[key] = formatAmount(raw, language);
@@ -100,8 +150,18 @@ export function formatFindingParams(finding: Pick<Finding, 'code' | 'params'>, l
       out[key] = vatRateLabel(raw, language);
     } else if (key === 'doc_type') {
       out[key] = hasContractKey(`enums.DocType.${raw}`) ? contractText(`enums.DocType.${raw}`, { lng: language }) : raw;
+    } else if (ACCOUNT_PARAMS.has(key)) {
+      out[key] = spacedList(raw, groupedAccount);
+    } else if (NIP_PARAMS.has(key) || (finding.code === 'buyer_organization' && key === 'expected')) {
+      out[key] = spacedList(raw, groupedNip);
+    } else if (key === 'allowed' && family) {
+      // The allowed codes as the labels the person sees at the field, each in quotes.
+      out[key] = spacedList(raw, (item) => quoted(recordCodeLabel(family, item, language), language));
+    } else if (['request_kind', 'category', 'urgency'].includes(key) && family) {
+      // The value outside the list, as written.
+      out[key] = quoted(raw, language);
     } else if (['positions', 'document_ids', 'allowed', 'enrolled', 'known_accounts'].includes(key)) {
-      out[key] = raw.split(',').map((item) => item.trim()).join(', ');
+      out[key] = spacedList(raw);
     } else {
       out[key] = raw;
     }
@@ -117,9 +177,6 @@ export function formatFindingParams(finding: Pick<Finding, 'code' | 'params'>, l
 export function findingMessage(finding: Pick<Finding, 'code' | 'kind' | 'params'>, language: Language = currentLanguage()): string {
   const params = formatFindingParams(finding, language);
   const lng = { lng: language };
-  if (finding.code === 'new_bank_account' && !finding.params.known_accounts) {
-    return contractText('findings.new_bank_account.first', { ...lng, ...params });
-  }
   if (finding.code === 'unsupported_variant') {
     const kind = finding.kind ?? finding.params.reason ?? '';
     const variant = hasContractKey(`enums.FindingKind.${kind}`)

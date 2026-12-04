@@ -1,6 +1,7 @@
 {
   "id": "0b8c4aff-1755-571b-afbf-a413d22621a7",
   "version": 5,
+  "assignmentVersion": 1,
   "status": "NEEDS_REVIEW",
   "docType": "invoice",
   "department": "accounting",
@@ -23,6 +24,7 @@
   "updatedAt": "2026-11-23T07:55:30.327Z",
   "referenceDate": "2026-11-23",
   "reviewAssignment": {
+    "pending": true,
     "assignee": null,
     "dueOn": null,
     "overdue": false,
@@ -227,6 +229,16 @@
       "field": null,
       "passed": true,
       "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "new_supplier_account",
+      "kind": null,
+      "field": "payment.bankAccount",
+      "passed": true,
+      "params": {
+        "account": "62248980712084818733301700"
+      },
       "stage": "validate"
     }
   ],
@@ -578,11 +590,11 @@
     },
     {
       "path": "payment.bankAccount",
-      "state": "confirmed",
-      "basis": "rule",
+      "state": "uncertain",
+      "basis": null,
       "start": null,
       "end": null,
-      "rule": "bank_account",
+      "rule": null,
       "findings": []
     },
     {

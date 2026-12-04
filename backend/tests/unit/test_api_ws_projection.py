@@ -80,6 +80,7 @@ def test_the_status_changed_example_of_the_contract() -> None:
         uuid.UUID("b8443dbf-8dfc-5252-ae74-b357d30d5f00"),
         status=DocumentStatus.APPROVED,
         version=5,
+        assignment_version=2,
         department="accounting",
         previous_department="accounting",
         uploaded_by=None,
@@ -93,6 +94,7 @@ def test_the_status_changed_example_of_the_contract() -> None:
         "department": "accounting",
         "at": "2026-11-23T09:41:07.172Z",
         "version": 5,
+        "assignmentVersion": 2,
     }
 
 
@@ -115,6 +117,7 @@ def test_projection_follows_the_scope_rule_for_every_combination(
         uuid.uuid4(),
         status=DocumentStatus.CLASSIFIED,
         version=4,
+        assignment_version=1,
         department=department,
         previous_department=previous,
         uploaded_by=uploaded_by,
@@ -132,6 +135,7 @@ def test_projection_follows_the_scope_rule_for_every_combination(
                 "id": str(event.document_id),
                 "at": "2026-11-23T09:41:07.172Z",
                 "version": 4,
+                "assignmentVersion": 1,
             }
         else:
             assert message is None, (user, department, previous, uploaded_by)
@@ -176,6 +180,7 @@ def test_builders_fill_every_field_and_round_trip() -> None:
         uuid.uuid4(),
         status=DocumentStatus.CLASSIFIED,
         version=3,
+        assignment_version=1,
         department=Department.TRAINEE_OFFICE,
         previous_department=None,
         uploaded_by=None,
@@ -193,6 +198,7 @@ def test_previous_department_is_stored_as_its_code() -> None:
         uuid.uuid4(),
         status=DocumentStatus.CLASSIFIED,
         version=2,
+        assignment_version=1,
         department="customer_service",
         previous_department=Department.ACCOUNTING,
         uploaded_by=None,
@@ -401,6 +407,7 @@ async def test_an_event_nobody_may_see_needs_no_user_lookup() -> None:
                 uuid.uuid4(),
                 status=DocumentStatus.APPROVED,
                 version=2,
+                assignment_version=1,
                 department="customer_service",
                 previous_department="customer_service",
                 uploaded_by=None,

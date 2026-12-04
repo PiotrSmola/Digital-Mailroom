@@ -39,6 +39,7 @@ from digital_mailroom.tools.synth.manifest import (
 from digital_mailroom.tools.synth.records import (
     DEFAULT_SEED,
     REFERENCE_DATE,
+    Defect,
     generate_invoice_records,
     sibling_numbers,
 )
@@ -431,7 +432,7 @@ def test_varied_layouts_are_reserved_by_split(
             "--seed",
             "7",
             "--count",
-            "8",
+            "11",
             "--out",
             str(tmp_path),
             "--trainee-requests",
@@ -443,7 +444,7 @@ def test_varied_layouts_are_reserved_by_split(
     entries = generate_dataset(options)
     pdfs = [entry for entry in entries if entry.form is DocForm.PDF]
     images = [entry for entry in entries if entry.form is DocForm.IMAGE]
-    assert len(pdfs) == len(images) == 8
+    assert len(pdfs) == len(images) == 11
     assert {entry.layout for entry in pdfs if entry.split is Split.DEV} == set(DEV_PDF_LAYOUTS)
     assert {entry.layout for entry in pdfs if entry.split is Split.TEST} == set(TEST_PDF_LAYOUTS)
     for pdf, image, source_pdf in zip(pdfs, images, image_pdfs, strict=True):
@@ -466,10 +467,9 @@ def test_evaluation_invoices_label_schema_valid_defects(tmp_path: Path) -> None:
         out=tmp_path, seed=7, count=15, forms=(DocForm.KSEF_XML,), invoice_defects=True
     )
     entries = generate_dataset(options)
-    assert {entry.defects for entry in entries if entry.defects} == {
-        ("totals",),
-        ("seller_nip",),
-        ("foreign_buyer_nip",),
-    }
-    assert sum(bool(entry.defects) for entry in entries) == 3
+    # One record in five of each split (the plan: `test_synth_defect_plan.py`).
+    labelled = [entry.defects for entry in entries if entry.defects]
+    assert labelled and all(len(defects) == 1 for defects in labelled)
+    assert {defect for (defect,) in labelled} <= {defect.value for defect in Defect}
+    assert len(labelled) == 3
     assert all(not validate_fa3((tmp_path / entry.path).read_bytes()) for entry in entries)

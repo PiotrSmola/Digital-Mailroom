@@ -61,7 +61,12 @@ from digital_mailroom.tools.synth.catalogue import LEGAL_FORMS
 from digital_mailroom.tools.synth.trainee_requests import KIND_LABELS, TraineeRequestDocument
 
 DEV_PDF_LAYOUTS: Final = ("basic", "ledger", "service")
-TEST_PDF_LAYOUTS: Final = ("date_grid", "party_columns")
+# Test split only. `date_grid` and `party_columns` were never shown to a model, but the
+# grounding rules were tuned on them; `itemized` was added after that and is never used
+# while developing the pipeline (see the generator README).
+HELD_OUT_PDF_LAYOUTS: Final = ("date_grid", "party_columns")
+UNSEEN_PDF_LAYOUTS: Final = ("itemized",)
+TEST_PDF_LAYOUTS: Final = HELD_OUT_PDF_LAYOUTS + UNSEEN_PDF_LAYOUTS
 PDF_LAYOUTS: Final = DEV_PDF_LAYOUTS + TEST_PDF_LAYOUTS
 
 _TEMPLATES_DIR: Final = Path(__file__).resolve().parent / "templates"

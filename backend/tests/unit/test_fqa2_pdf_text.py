@@ -9,6 +9,7 @@ from typing import Any
 import pypdfium2
 import pytest
 
+from digital_mailroom.domain.rules.bank_account import format_nrb
 from digital_mailroom.tools.synth import render_pdf
 from digital_mailroom.tools.synth.records import (
     Invoice,
@@ -448,3 +449,76 @@ def test_stylesheet_returns_the_file_byte_for_byte(template_copy: Path) -> None:
     css = "a { content: 'ąś {{ x }}'; }\n\n"
     (template_copy / "x.css").write_bytes(css.encode("utf-8"))
     assert stylesheet("x.css") == css
+
+
+# ------------------------------------------------ the never-seen layout "itemized"
+
+# Wording of the shared `_invoice.html.j2` blocks that `itemized` must not reuse.
+SHARED_WORDING = (
+    "Razem do zapłaty",
+    "Forma płatności",
+    "Termin płatności",
+    "Numer rachunku",
+    "Podstawa zwolnienia",
+    "Osoba upoważniona",
+    "Razem brutto",
+)
+
+
+def _itemized(invoice: Invoice) -> tuple[str, str]:
+    html = render_invoice_html(invoice, "itemized")
+    text = _flat(render_invoice_pdf(invoice, "itemized"))
+    assert "None" not in html
+    assert "None" not in text
+    return html, text
+
+
+def test_itemized_shares_no_invoice_block_with_the_development_layouts(
+    base: InvoiceRecord,
+) -> None:
+    template = (TEMPLATES_DIR / "invoice_itemized.html.j2").read_text(encoding="utf-8")
+    # Only the page skeleton: no shared invoice macros, no other layout to extend.
+    assert '{% extends "_base.html.j2" %}' in template
+    assert [tag for tag in ("{% import", "{% from", "{% include") if tag in template] == []
+    paid = _invoice(base, payment={"paid": True, "payment_date": "2026-11-20"})
+    for invoice in (_invoice(base), paid):
+        html, text = _itemized(invoice)
+        for output in (html, text):
+            assert [label for label in SHARED_WORDING if label in output] == []
+
+
+def test_itemized_states_the_terms_and_the_amount_due_in_its_own_words(
+    base: InvoiceRecord,
+) -> None:
+    _, text = _itemized(_invoice(base))
+    gross = render_pdf.format_amount(base.total_gross)
+    words = render_pdf.amount_in_words(base.total_gross)
+    due = base.payment.due_date.strftime("%d.%m.%Y")
+    assert f"Kwota do zapłaty: {gross} PLN Kwota słownie: {words}" in text
+    assert f"Sposób zapłaty: przelew; termin zapłaty {due}" in text
+    assert base.payment.bank_account is not None
+    assert f"Nr konta: {format_nrb(base.payment.bank_account)}" in text
+    assert "Wystawił(a) Odebrał(a)" in text
+
+
+def test_itemized_paid_invoice_shows_the_payment_date_and_nothing_left(
+    base: InvoiceRecord,
+) -> None:
+    _, text = _itemized(_invoice(base, payment={"paid": True, "payment_date": "2026-11-20"}))
+    gross = render_pdf.format_amount(base.total_gross)
+    assert "Sposób zapłaty: przelew; zapłacono dnia 20.11.2026" in text
+    assert f"Wartość brutto: {gross} PLN Kwota słownie:" in text
+    assert "Pozostało do zapłaty: 0,00 PLN" in text
+    assert "Kwota do zapłaty" not in text and "termin zapłaty" not in text
+
+
+def test_itemized_leaves_out_what_the_invoice_does_not_state(base: InvoiceRecord) -> None:
+    html, text = _itemized(_invoice(base, payment=NO_PAYMENT, exemption_basis=None))
+    for output in (html, text):
+        assert "Warunki płatności" not in output
+        assert "Nr konta" not in output
+        assert "zwolniona z VAT" not in output
+        assert MISSING_VALUE not in output
+    _, text = _itemized(_invoice(base, payment={"form": None, "bank_account": None}))
+    assert f"termin zapłaty {base.payment.due_date.strftime('%d.%m.%Y')}" in text
+    assert "Sposób zapłaty" not in text and "Nr konta" not in text

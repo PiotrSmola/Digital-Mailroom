@@ -110,7 +110,7 @@ from digital_mailroom.pipeline.contracts import (
     StageInterrupted,
     StageResult,
 )
-from digital_mailroom.review.bank_history import invoice_account_warning
+from digital_mailroom.review.bank_history import invoice_supplier_findings
 
 logger = get_logger(__name__)
 
@@ -311,11 +311,11 @@ class DatabaseLookups:
             raise LookupError(f"document {document_id} does not exist")
         return Approval(approved_at=row.approved_at, approved_by=row.email)
 
-    async def invoice_account_warning(
+    async def invoice_supplier_findings(
         self, invoice: Invoice, *, exclude: uuid.UUID
-    ) -> Finding | None:
+    ) -> Sequence[Finding]:
         async with self._session_factory() as session:
-            return await invoice_account_warning(session, invoice, exclude=exclude)
+            return await invoice_supplier_findings(session, invoice, exclude=exclude)
 
     async def trainee_enrolments(self, *, trainee_number: str) -> Sequence[TraineeEnrolment]:
         statement = (
@@ -357,6 +357,7 @@ class _Written:
     version: int
     department: Department | None
     uploaded_by: uuid.UUID | None
+    assignment_version: int
 
 
 class StageRunner:
@@ -682,13 +683,23 @@ class StageRunner:
                 Document.version == run.message.version,
             )
             .values(**values, version=Document.version + 1)
-            .returning(Document.version, Document.department, Document.uploaded_by)
+            .returning(
+                Document.version,
+                Document.department,
+                Document.uploaded_by,
+                Document.assignment_version,
+            )
             .execution_options(synchronize_session=False)
         )
         row = (await session.execute(statement)).one_or_none()
         if row is None:
             raise _StaleWrite
-        return _Written(version=row.version, department=row.department, uploaded_by=row.uploaded_by)
+        return _Written(
+            version=row.version,
+            department=row.department,
+            uploaded_by=row.uploaded_by,
+            assignment_version=row.assignment_version,
+        )
 
     @staticmethod
     def _event(run: _Run, status: DocumentStatus, written: _Written) -> DocumentEvent:
@@ -701,6 +712,7 @@ class StageRunner:
             department=written.department,
             previous_department=run.snapshot.department,
             uploaded_by=written.uploaded_by,
+            assignment_version=written.assignment_version,
         )
 
     async def _record_advance(self, run: _Run, result: Advance) -> dict[str, Any]:

@@ -161,6 +161,33 @@ final class ReceiveInvoiceTest extends TestCase
         $this->assertDatabaseCount('webhook_deliveries', 1);
     }
 
+    public function test_a_known_delivery_is_acknowledged_before_the_body_is_validated(): void
+    {
+        $deliveryId = (string) Str::uuid();
+        $payload = $this->examplePayload();
+        $first = $this->postWebhook($payload, deliveryId: $deliveryId)->assertCreated();
+
+        // A retry after the body rules changed: the delivery is booked, so no 422.
+        $payload['invoice']['totalGross'] = 4010.0;
+        $second = $this->postWebhook($payload, deliveryId: $deliveryId);
+
+        $second->assertOk()->assertExactJson(['status' => 'duplicate_delivery', 'invoiceId' => $first->json('invoiceId')]);
+        $this->assertSame('4010.00', Invoice::query()->sole()->total_gross);
+        $this->assertDatabaseCount('webhook_deliveries', 1);
+    }
+
+    public function test_a_known_delivery_still_needs_a_valid_signature(): void
+    {
+        $deliveryId = (string) Str::uuid();
+        $this->postWebhook($this->examplePayload(), deliveryId: $deliveryId)->assertCreated();
+
+        $body = $this->encode($this->examplePayload());
+        $timestamp = (string) now()->getTimestamp();
+        $this->postWebhook($body, ['X-Mailroom-Signature' => $this->sign($timestamp, $body, str_repeat('x', 48))], $deliveryId, (int) $timestamp)
+            ->assertUnauthorized()
+            ->assertExactJson(['code' => 'signature_invalid']);
+    }
+
     public function test_a_new_delivery_of_a_booked_document_is_recorded_but_not_booked_again(): void
     {
         $payload = $this->examplePayload();
@@ -189,6 +216,8 @@ final class ReceiveInvoiceTest extends TestCase
             'unknown VAT rate' => [fn (array $p) => data_set($p, 'invoice.lines.1.vatRate', '7'), 'invoice.lines[1].vatRate', 'enum'],
             'position as a string' => [fn (array $p) => data_set($p, 'invoice.lines.0.position', '1'), 'invoice.lines[0].position', 'integer'],
             'repeated position' => [fn (array $p) => data_set($p, 'invoice.lines.2.position', 1), 'invoice.lines[2].position', 'distinct'],
+            'more than 1000 lines' => [fn (array $p) => data_set($p, 'invoice.lines', array_map(fn (int $i) => [...$p['invoice']['lines'][0], 'position' => $i], range(1, 1001))), 'invoice.lines', 'max'],
+            'repeated rate total' => [fn (array $p) => data_set($p, 'invoice.rateTotals', [...$p['invoice']['rateTotals'], $p['invoice']['rateTotals'][0]]), 'invoice.rateTotals[1].rate', 'distinct'],
             'number with surrounding spaces' => [fn (array $p) => data_set($p, 'invoice.number', ' 013/09/26 '), 'invoice.number', 'regex'],
             'impossible date' => [fn (array $p) => data_set($p, 'invoice.issueDate', '2026-02-30'), 'invoice.issueDate', 'date_format'],
             'unknown event' => [fn (array $p) => data_set($p, 'event', 'invoice.rejected'), 'event', 'in'],

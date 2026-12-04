@@ -68,6 +68,8 @@ services:
       - ./compose.yaml:/repo/compose.yaml:ro
       - ./.env.example:/repo/.env.example:ro
       - ./docs/export-xml.xsd:/docs/export-xml.xsd:ro
+      # The webhook signature vector shared with the receiver's PHPUnit suite.
+      - ./accounting-mock/tests/Fixtures:/webhook-fixtures:ro
     environment:
       CONTRACT_DIR: /contract
       LOG_LEVEL: WARNING

@@ -41,8 +41,8 @@ from digital_mailroom.domain.types.trainee_request import TraineeRequest
 from digital_mailroom.log import get_logger
 from digital_mailroom.review.actions import available_actions
 from digital_mailroom.review.assignments import (
+    assignee_scope,
     can_edit_assignment,
-    eligible_assignees,
     review_pending,
     visible_assignee,
 )
@@ -555,6 +555,11 @@ class ReviewAssignmentNode:
         return visible_assignee(self.row, user)
 
     @strawberry.field
+    def pending(self) -> bool:
+        """The review is pending (`review.assignments.review_pending`)."""
+        return review_pending(self.row)
+
+    @strawberry.field
     async def assignee(self, info: GraphQLInfo) -> ReviewAssigneeNode | None:
         user = await self._owner(info)
         if user is None:
@@ -583,9 +588,8 @@ class ReviewAssignmentNode:
             return [
                 ReviewAssigneeNode(id=strawberry.ID(str(actor.id)), display_name=actor.display_name)
             ]
-        users: Sequence[User] = await info.context.db.scalars(
-            eligible_assignees(self.row, actor).order_by(User.display_name, User.id)
-        )
+        # Batched per department (or uploader): one statement for a whole page.
+        users = await info.context.loaders.assignee_options.load(assignee_scope(self.row))
         return [
             ReviewAssigneeNode(id=strawberry.ID(str(user.id)), display_name=user.display_name)
             for user in users
@@ -603,6 +607,10 @@ class DocumentNode:
     @strawberry.field
     def version(self) -> int:
         return self.row.version
+
+    @strawberry.field
+    def assignment_version(self) -> int:
+        return self.row.assignment_version
 
     @strawberry.field
     def status(self) -> enums.DocumentStatus:
@@ -747,8 +755,17 @@ class DocumentNode:
         return review_node(self.row)
 
     @strawberry.field
-    def available_actions(self, info: GraphQLInfo) -> list[enums.DocumentAction]:
-        actions = available_actions(self.row, info.context.user, now=info.context.now)
+    async def available_actions(self, info: GraphQLInfo) -> list[enums.DocumentAction]:
+        owner = None
+        if self.row.review_assignee_id is not None:
+            stored = await info.context.loaders.users.load(self.row.review_assignee_id)
+            owner = visible_assignee(self.row, stored)
+        actions = available_actions(
+            self.row,
+            info.context.user,
+            now=info.context.now,
+            assignee_id=owner.id if owner is not None else None,
+        )
         return [enums.DocumentAction(action.value) for action in actions]
 
 

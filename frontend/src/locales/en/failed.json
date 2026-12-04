@@ -48,14 +48,15 @@
     "llm_provider_not_configured": "Retry once an administrator turns automatic reading on.",
     "llm_provider_unavailable": "Retry when the service works again.",
     "llm_request_rejected": "A retry rarely helps (e.g. the document is too long for the model). Reject the document or report it to an administrator.",
-    "export_invalid_data": "No valid invoice data to export",
-    "no_exporter_for_type": "No exporter for this document type",
-    "webhook_timeout": "Delivery timed out",
-    "webhook_unreachable": "The receiver is unreachable",
-    "webhook_busy": "The receiver is busy",
-    "webhook_server_error": "Receiver server error",
-    "webhook_rejected": "Delivery rejected by the receiver",
-    "webhook_unexpected_status": "Unexpected receiver response",
+    "export_invalid_data": "A retry rarely helps: reject the document or report the problem to an administrator.",
+    "no_exporter_for_type": "This document type does not go to the accounting system. Reject the document or report the problem to an administrator.",
+    "webhook_timeout": "Retry in a moment; if it keeps happening, check the accounting system.",
+    "webhook_unreachable": "Retry in a moment; if it keeps happening, check the accounting system.",
+    "webhook_busy": "Retry in a moment; if it keeps happening, check the accounting system.",
+    "webhook_server_error": "Retry in a moment; if it keeps happening, check the accounting system.",
+    "webhook_rejected": "If the document offers “Correct and approve”, correct the data and approve again. Otherwise reject the document or report the problem to an administrator.",
+    "webhook_unexpected_status": "Report it to an administrator: the accounting system answers in an unexpected way. Retry once it is fixed.",
+    "webhook_unexpected_response": "Report it to an administrator: the accounting system answers in an unexpected way. Retry once it is fixed.",
     "invalid_stage_input": "Retry. If the error comes back, reject the document."
   }
 }

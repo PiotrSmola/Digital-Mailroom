@@ -13,7 +13,7 @@ import { Pagination } from '../../components/ui/Pagination';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/States';
 import { errorMessage } from '../../lib/codes';
 import { DocumentCards, DocumentTable, ListSkeleton } from './DocumentList';
-import { EMPTY_FILTERS, hasActiveFilters, PAGE_SIZE } from './filters';
+import { EMPTY_FILTERS, hasActiveFilters, PAGE_SIZE, reviewFilterOn } from './filters';
 import { FilterBar, StatusTabs } from './InboxFilters';
 import { DropOverlay, UploadDialog, useWindowFileDrop } from './upload/UploadDialog';
 import { UploadQueue } from './upload/uploadQueue';
@@ -154,22 +154,11 @@ export function InboxPage() {
         <StatusTabs
           value={filters.status}
           counts={data?.statusCounts ?? null}
+          pendingOnly={reviewFilterOn(filters)}
           onChange={(status) => {
             update({ status });
           }}
         />
-        <div role="group" aria-label={t('filters.reviewLabel')} className="flex flex-wrap gap-2">
-          <Button aria-pressed={filters.assignedToMe} variant={filters.assignedToMe ? 'primary' : 'secondary'} onClick={() => {
-            update({ assignedToMe: !filters.assignedToMe, status: null });
-          }}>
-            {t('filters.mine')}
-          </Button>
-          <Button aria-pressed={filters.reviewOverdue} variant={filters.reviewOverdue ? 'primary' : 'secondary'} onClick={() => {
-            update({ reviewOverdue: !filters.reviewOverdue, status: null });
-          }}>
-            {t('filters.overdue')}
-          </Button>
-        </div>
         <FilterBar filters={filters} update={update} showDepartment={showDepartment} />
       </div>
 

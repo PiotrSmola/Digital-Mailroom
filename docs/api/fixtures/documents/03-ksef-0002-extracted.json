@@ -1,6 +1,7 @@
 {
   "id": "b8443dbf-8dfc-5252-ae74-b357d30d5f00",
   "version": 4,
+  "assignmentVersion": 1,
   "status": "EXTRACTED",
   "docType": "invoice",
   "department": "accounting",

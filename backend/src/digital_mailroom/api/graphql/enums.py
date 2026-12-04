@@ -121,7 +121,10 @@ class FindingCode(StrEnum):
     seller_nip = "seller_nip"
     buyer_nip = "buyer_nip"
     bank_account = "bank_account"
-    new_bank_account = "new_bank_account"
+    bank_account_changed = "bank_account_changed"
+    new_supplier_account = "new_supplier_account"
+    bank_account_other_seller = "bank_account_other_seller"
+    seller_name_other_nip = "seller_name_other_nip"
     exemption_basis = "exemption_basis"
     # invoice rules (stage validate)
     buyer_organization = "buyer_organization"
@@ -226,6 +229,7 @@ class StageErrorCode(StrEnum):
     webhook_server_error = "webhook_server_error"
     webhook_rejected = "webhook_rejected"
     webhook_unexpected_status = "webhook_unexpected_status"
+    webhook_unexpected_response = "webhook_unexpected_response"
 
 
 @strawberry.enum(name="RejectionReason")
@@ -242,6 +246,15 @@ class RejectionReason(StrEnum):
 class DocumentAction(StrEnum):
     approve = "approve"
     approve_with_corrections = "approve_with_corrections"
+    reject = "reject"
+    retry = "retry"
+    reclassify = "reclassify"
+
+
+@strawberry.enum(name="ReviewAction")
+class ReviewAction(StrEnum):
+    assign = "assign"
+    approve = "approve"
     reject = "reject"
     retry = "retry"
     reclassify = "reclassify"

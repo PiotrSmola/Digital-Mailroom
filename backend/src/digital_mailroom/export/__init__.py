@@ -7,21 +7,27 @@
 - `export.schedule`: queueing a document for the pipeline stage `export` and recording
   its delivery attempts in the `exports` table.
 
-Only document types with an exporter go through the `export` stage (APPROVED ->
-EXPORTED); for every other type APPROVED is final.
+Which types are exported is a property of the type in the registry
+(`domain.registry.DocTypeSpec.exporter`; today only the invoice, through the webhook).
+Only those go through the `export` stage (APPROVED -> EXPORTED); for every other type
+APPROVED is final.
 """
 
 from typing import Final
 
 from digital_mailroom.domain.document import DocType
+from digital_mailroom.domain.registry import REGISTRY, spec_for
 
-# Document types the `export` stage delivers (the webhook carries invoices only).
-EXPORTABLE_TYPES: Final = frozenset({DocType.INVOICE})
+# Document types the `export` stage delivers, derived from the registry.
+EXPORTABLE_TYPES: Final = frozenset(
+    doc_type for doc_type, spec in REGISTRY.items() if spec.exporter is not None
+)
 
 
 def has_exporter(doc_type: DocType | None) -> bool:
     """Whether an APPROVED document of `doc_type` goes on to the `export` stage."""
-    return doc_type in EXPORTABLE_TYPES
+    spec = spec_for(doc_type)
+    return spec is not None and spec.exporter is not None
 
 
 __all__ = ["EXPORTABLE_TYPES", "has_exporter"]

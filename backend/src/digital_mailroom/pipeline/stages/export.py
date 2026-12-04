@@ -1,14 +1,18 @@
 """Stage `export`: deliver an approved invoice to the accounting system (APPROVED -> EXPORTED).
 
-One attempt per run: the signed webhook of `export.webhook` (contract docs/webhook.md)
-with the invoice as approved (`final`, else `extracted`). The answer decides:
+One attempt per run, by the exporter the registry gives the type
+(`domain.registry.DocTypeSpec.exporter`; the invoice: `Exporter.WEBHOOK`): the signed
+webhook of `export.webhook` (contract docs/webhook.md) with the invoice as approved
+(`final`, else `extracted`). The answer decides:
 
-- 2xx: `Advance(EXPORTED)`;
+- 2xx with a known `status` (`accepted`, `duplicate_delivery`, `duplicate_document`):
+  `Advance(EXPORTED)`;
 - a timeout, a connection error, 408/425/429 or 5xx: `Retry` (the runner re-queues it to
   `retry.5s`, `retry.30s`, `retry.120s`; a `Retry-After` on 429/503 can lengthen the
   wait); after the fourth failed attempt the document is FAILED with `failed_stage=export`;
-- any other 4xx (and 1xx/3xx): `Fail` at once, with the HTTP status and the receiver's
-  error code in the message. "Retry" in the panel sends the same delivery again.
+- any other 4xx (and 1xx/3xx, and a 2xx without a known `status`): `Fail` at once, with
+  the HTTP status and the receiver's error code in the message. "Retry" in the panel
+  sends the same delivery again.
 
 Every result carries the HTTP status (`http_status`, None without an answer); the runner
 records each attempt in `exports` in the same transaction as the stage run. The delivery
@@ -21,8 +25,8 @@ when and by whom the document was approved), which the body carries.
 from typing import Final
 
 from digital_mailroom.config import Settings
+from digital_mailroom.domain.registry import Exporter, spec_for
 from digital_mailroom.domain.status import DocumentStatus
-from digital_mailroom.export import has_exporter
 from digital_mailroom.export.data import InvalidInvoiceData, approved_data
 from digital_mailroom.export.schedule import delivery_id_for
 from digital_mailroom.export.webhook import (
@@ -43,7 +47,7 @@ from digital_mailroom.pipeline.contracts import (
 
 # Fail: the approved data is not a valid invoice (a bug or a hand-edited row).
 EXPORT_INVALID_DATA: Final = "export_invalid_data"
-# Fail: a document of a type without an exporter reached the stage (a bug).
+# Fail: a document of a type without an exporter this stage knows reached it (a bug).
 NO_EXPORTER_FOR_TYPE: Final = "no_exporter_for_type"
 
 
@@ -56,7 +60,8 @@ class ExportStage:
         return cls(WebhookSender.from_settings(settings))
 
     async def __call__(self, ctx: StageContext, document: DocumentSnapshot) -> StageResult:
-        if not has_exporter(document.doc_type):
+        spec = spec_for(document.doc_type)
+        if spec is None or spec.exporter is not Exporter.WEBHOOK:
             shown = document.doc_type.value if document.doc_type else "none"
             return Fail(NO_EXPORTER_FOR_TYPE, f"no exporter for document type {shown}")
         try:

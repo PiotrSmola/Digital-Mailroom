@@ -10,26 +10,37 @@ and review the diff like code.
 
 import copy
 import csv
+import dataclasses
 import io
 import os
 import uuid
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 from lxml import etree
+from structlog.testing import capture_logs
 
 from digital_mailroom.domain.types.invoice import Invoice
 from digital_mailroom.export.csv import COLUMNS, neutralise, render_csv
 from digital_mailroom.export.data import (
     ExportedInvoice,
     InvalidInvoiceData,
+    InvoiceExport,
     approved_data,
     build_export,
+    rfc3339,
 )
-from digital_mailroom.export.xml import NAMESPACE, export_xml, render_xml, xml_text
+from digital_mailroom.export.xml import (
+    NAMESPACE,
+    export_xml,
+    render_xml,
+    schema_checked,
+    schema_problem,
+    xml_text,
+)
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "export"
 GOLDEN_CSV = FIXTURES / "invoices.csv"
@@ -226,7 +237,7 @@ def test_csv_has_one_row_per_invoice_in_receipt_order() -> None:
     assert b["approved_by"] == "accounting@wektra.example"
     assert (b["net_8"], b["vat_8"]) == ("-12.00", "-0.96")
     assert a["approved_by"] == ""
-    assert a["approved_at"] == "2026-03-16T09:00:00+00:00"
+    assert a["approved_at"] == "2026-03-16T09:00:00.000Z"
     assert a["received_date"] == "2026-03-16"
     assert a["issue_date"] == "2026-03-12"
     assert (a["net_23"], a["vat_23"], a["net_zw"]) == ("450.00", "103.50", "1000.00")
@@ -352,7 +363,7 @@ def test_xml_content_and_order() -> None:
     ]
     a = root.xpath("e:invoice[@document-id=$id]", namespaces=ns, id=str(DOC_A))[0]
     assert a.get("received-date") == "2026-03-16"
-    assert a.get("approved-at") == "2026-03-16T09:00:00+00:00"
+    assert a.get("approved-at") == "2026-03-16T09:00:00.000Z"
     assert a.get("approved-by") is None
     assert a.findtext("e:seller/e:address_line1", namespaces=ns) == "ul. Głogowska 12"
     assert a.xpath("e:lines/e:line/e:position/text()", namespaces=ns) == ["1", "2"]
@@ -385,6 +396,100 @@ def test_xml_replaces_characters_xml_cannot_hold() -> None:
 def test_xml_refuses_an_empty_range() -> None:
     with pytest.raises(ValueError, match="empty date range"):
         render_xml([], date_from=date(2026, 4, 1), date_to=date(2026, 3, 1))
+
+
+def _repeated_positions(document_id: uuid.UUID) -> ExportedInvoice:
+    """An invoice `Invoice` accepts but the schema refuses: line positions 1, 1."""
+    lines = invoice_data()["lines"]
+    lines[1]["position"] = 1
+    return exported(document_id, lines=lines)
+
+
+def test_schema_problem_names_repeated_line_positions() -> None:
+    assert schema_problem(exported(DOC_A).invoice) is None
+    assert schema_problem(_repeated_positions(DOC_A).invoice) == "repeated line positions: 1"
+
+
+@needs_xsd
+def test_an_invoice_that_would_break_the_schema_is_left_out_and_logged() -> None:
+    assert XSD_PATH is not None
+    schema = etree.XMLSchema(etree.parse(str(XSD_PATH)))
+    broken = _repeated_positions(uuid.UUID("00000000-0000-4000-8000-0000000000dd"))
+    # Skipped earlier, by `load_approved_invoices` (its data is not an invoice).
+    not_an_invoice = uuid.UUID("00000000-0000-4000-8000-0000000000ee")
+    invoices = [*sample_invoices(), broken]
+
+    with capture_logs() as logs:
+        root = etree.fromstring(render_xml(invoices, **RANGE))
+    schema.assertValid(root)
+    assert root.xpath("e:invoice/@document-id", namespaces={"e": NAMESPACE}) == [
+        str(DOC_B),
+        str(DOC_A),
+        str(DOC_C),
+    ]
+
+    export = InvoiceExport(
+        date_from=RANGE["date_from"],
+        date_to=RANGE["date_to"],
+        invoices=tuple(invoices),
+        skipped=(not_an_invoice,),
+    )
+    with capture_logs() as more_logs:
+        checked = schema_checked(export)
+    assert checked.skipped == (not_an_invoice, broken.document_id)
+    assert [item.document_id for item in checked.invoices] == [DOC_A, DOC_B, DOC_C]
+    assert export_xml(export) == render_xml(sample_invoices(), **RANGE)
+    for captured in (logs, more_logs):
+        assert {
+            "event": "export_invoice_skipped",
+            "document_id": str(broken.document_id),
+            "format": "xml",
+            "reason": "repeated line positions: 1",
+            "log_level": "warning",
+        } in captured
+
+
+@needs_xsd
+def test_the_xsd_does_refuse_repeated_line_positions() -> None:
+    # The reason the exporter leaves such an invoice out (UniqueLinePosition).
+    assert XSD_PATH is not None
+    schema = etree.XMLSchema(etree.parse(str(XSD_PATH)))
+    root = etree.fromstring(render_xml([exported(DOC_A)], **RANGE))
+    positions = root.findall(f".//{{{NAMESPACE}}}position")
+    positions[1].text = positions[0].text
+    assert not schema.validate(root)
+
+
+def test_a_document_twice_in_the_input_is_written_once() -> None:
+    root = etree.fromstring(render_xml([exported(DOC_A), exported(DOC_A)], **RANGE))
+    assert root.xpath("e:invoice/@document-id", namespaces={"e": NAMESPACE}) == [str(DOC_A)]
+
+
+@needs_xsd
+def test_the_exporter_knows_every_identity_constraint_of_the_schema() -> None:
+    # A new xs:unique or xs:key in the XSD needs a matching check in `export.xml`
+    # (`schema_problem` or the document check); this test points at it.
+    assert XSD_PATH is not None
+    xs = {"xs": "http://www.w3.org/2001/XMLSchema"}
+    tree = etree.parse(str(XSD_PATH))
+    names = {
+        node.get("name")
+        for node in tree.xpath("//xs:unique | //xs:key | //xs:keyref", namespaces=xs)
+    }
+    assert names == {"UniqueDocument", "UniqueLinePosition"}
+
+
+def test_every_export_uses_one_timestamp_format() -> None:
+    moment = datetime(2026, 3, 16, 10, 0, 0, 123456, tzinfo=timezone(timedelta(hours=1)))
+    item = dataclasses.replace(exported(DOC_A), approved_at=moment)
+    expected = "2026-03-16T09:00:00.123Z"
+    assert rfc3339(moment) == expected
+    row = dict(zip(COLUMNS, _csv_rows(render_csv([item]))[1], strict=True))
+    assert row["approved_at"] == expected
+    root = etree.fromstring(render_xml([item], **RANGE))
+    assert root.find(f"{{{NAMESPACE}}}invoice").get("approved-at") == expected
+    with pytest.raises(ValueError, match="time-zone aware"):
+        rfc3339(datetime(2026, 3, 16, 9))
 
 
 # ----------------------------------------------------------------- determinism, data

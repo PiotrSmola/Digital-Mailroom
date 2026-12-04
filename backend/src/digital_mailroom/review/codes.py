@@ -24,6 +24,16 @@ class RejectionReason(StrEnum):
     OTHER = "other"  # needs a note
 
 
+class ReviewAction(StrEnum):
+    """A human action in the review journal (`review_changes.action`, GraphQL `ReviewAction`)."""
+
+    ASSIGN = "assign"
+    APPROVE = "approve"
+    REJECT = "reject"
+    RETRY = "retry"
+    RECLASSIFY = "reclassify"
+
+
 class ReviewDecision(StrEnum):
     """GraphQL `Review.decision`."""
 

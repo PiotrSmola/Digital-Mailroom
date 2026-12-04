@@ -112,6 +112,14 @@ within 15 minutes, `POST /api/auth/login` and `/api/auth/token` answer
 | `RECEIVED`, `TEXT_READY`, `CLASSIFIED`, `EXTRACTED` with `updatedAt` more than 15 minutes ago ("stuck"), **admin only** | `retry` (queues the stage for the status again) |
 | anything else | none |
 
+**Assignments gate the actions.** While a review is pending (the first rows with
+`NEEDS_REVIEW`, and the `FAILED` rows) and assigned to a reviewer, every other reviewer
+gets no `approve`, `approve_with_corrections`, `reject`, `retry` or `reclassify`, and the
+endpoints refuse them with `403 review_assigned_elsewhere`. The assignee and admins act
+as the table says; an unassigned review is open to everyone in scope. An assignee who can
+no longer see the document (role or department changed) does not count: the review is
+then unassigned. `POST /validate` writes nothing and is not gated.
+
 `document_data_required` applies to invoices only: approving another known type without
 data is the normal case until stage 6. `retry` on a processing status that is not stuck
 (or by a reviewer) is `409 document_not_stuck`; on any other status that is not FAILED
@@ -122,9 +130,26 @@ data is the normal case until stage 6. `retry` on a processing status that is no
 `POST /api/documents/{id}/assignment` saves the assignee and optional deadline for documents
 awaiting review, including invoices whose export the receiver refused with HTTP 422.
 An administrator can assign any user with access to the document. A reviewer can take an
-unassigned review and manage their own. The assignment uses the document version and is
-broadcast with its next `document.status_changed` event. Moving a document to another
-department clears the assignee and retains the deadline.
+unassigned review, change the due date of their own, or release it (`assigneeId: null`).
+A reviewer cannot assign someone else (`422 invalid_review_assignee`), cannot touch a
+review assigned to another user, and cannot set only a due date on an unassigned review
+(`403 forbidden` for both).
+
+The assignment has its own optimistic-concurrency counter, `Document.assignmentVersion`,
+sent as `assignmentVersion` (`409 assignment_version_conflict` with
+`details.assignmentVersion` when it moved on). A change bumps `assignmentVersion` only:
+`version` and `updatedAt` stay, so assigning never conflicts with a decision another
+person is sending. It is announced with `document.status_changed` carrying the unchanged
+status (`events.md`). Sending the current assignee and due date again changes nothing:
+no write, no event, no journal entry. Reclassifying into another department clears both
+the assignee and the due date (and bumps `assignmentVersion`).
+
+`Document.reviewAssignment` is set for a pending review and for the saved assignment of
+a finished one. `reviewAssignment.pending` tells them apart: true exactly while the review
+is pending (`NEEDS_REVIEW`, or `FAILED` with an export refused with HTTP 422), the same
+condition as the `assignedToMe` filter and the action gate. A saved assignment
+(`pending: false`) gates nothing and is never overdue; the inbox and the detail use the
+same field.
 
 The inbox can filter for reviews assigned to the caller (`assignedToMe`), overdue reviews
 (`reviewOverdue`), or both. A review becomes overdue on the day after its deadline in
@@ -132,16 +157,54 @@ Europe/Warsaw. Finished documents remain visible in the general inbox.
 
 ## Review history and supplier accounts
 
-`reviewHistory(documentId, beforeVersion)` lists successful human actions in descending
-document version order. Use `nextBeforeVersion` to request older entries. Each entry
-records the actor and the before/after values of the edited fields. The journal starts
-when this feature is installed. It follows the document's current access scope.
+`reviewHistory(documentId, beforeSequence)` lists successful human actions, newest first,
+in pages of 20. Entries are numbered per document (`sequence` 1, 2, ...); pass a page's
+`nextBeforeSequence` as `beforeSequence` for older entries. `version` is the document's
+version after the action (an assignment leaves it unchanged). Each entry records the
+actor, the action (`ReviewAction`) and the before/after values of the fields it changed,
+as strings (`null` when absent; booleans `true`/`false`). The journal starts when this
+feature is installed. It follows the document's current access scope.
 
-For a valid invoice account, validation checks the supplier's NIP against earlier
-human-approved invoices in `APPROVED` or `EXPORTED` status. An unconfirmed account,
-including the first account for a supplier, generates `new_bank_account` and sends the
-invoice to review. The warning gives the invoice account and the previously confirmed
-accounts. A reviewer can approve the data and confirm the account for future invoices.
+`changes[].path` per action (camelCase, like every path at the API):
+
+| `action` | Paths |
+|---|---|
+| `assign` | `assignee.id`, `assignee.displayName`, `dueOn` |
+| `approve` | `status`, `invoice.<path>` for every invoice leaf that changed (`invoice.payment.dueDate`, `invoice.lines[0].netValue`; only for invoices) |
+| `reject` | `status`, `reason` (a `RejectionReason`), `note` |
+| `retry` | `status`, `stage` (the resumed stage) |
+| `reclassify` | `status`, `docType`, `department`; `assignee.id`, `assignee.displayName` and `dueOn` when the move to another department cleared them |
+
+The assignee is always two paths, its id and its display name at the time, so two users
+with the same name stay distinguishable (`assignee.id` changes). Values of `status`,
+`docType`, `department`, `reason` and `stage` are the backend codes.
+
+For an invoice with a valid seller NIP, validation compares the seller and its account
+with the earlier approved invoices (`APPROVED` or `EXPORTED`, automatically or by a
+person: trust on first use; the first invoice of a seller establishes its accounts):
+
+- the seller has approved invoices with accounts and this account is not among them:
+  `bank_account_changed`, a failed finding that sends the invoice to review (a changed
+  account is the classic invoice fraud). `params`: `account`, `known_accounts`
+  (comma-separated);
+- the seller has none yet: `new_supplier_account`, a passed, informational finding that
+  does not block automatic approval. `params`: `account`;
+- the account is on approved invoices of another NIP: `bank_account_other_seller`
+  (failed, `payment.bankAccount`). `params`: `account`, `known_nips` (comma-separated);
+- the seller's name is the name of approved invoices of another NIP:
+  `seller_name_other_nip` (failed, `seller.nip`; a known supplier impersonated under a
+  new NIP). Names are compared normalised: case, diacritics, punctuation, whitespace and
+  the spellings of a Polish legal form ("Sp. z o.o." = "spółka z ograniczoną
+  odpowiedzialnością"). `params`: `name`, `known_nips` (comma-separated);
+- the account is one of the seller's: no account finding.
+
+Known gap: the history is what was approved before the invoice was validated. Two first
+invoices of a new seller with different accounts validated at the same moment both pass
+with `new_supplier_account`; the next invoice with either account is then compared with
+both.
+
+Approving with corrections stores the same findings in `finalFindings` as
+`POST /validate` shows.
 
 ## Naming and data conventions
 
@@ -164,9 +227,11 @@ accounts. A reviewer can approve the data and confirm the account for future inv
 - **Amounts** are decimal strings (`"1234.50"`), never JSON numbers; dates `YYYY-MM-DD`;
   instants RFC 3339 UTC with milliseconds (`2026-11-23T10:41:07.212Z`). Business dates
   (received day, reference date, export and stats ranges) are Europe/Warsaw days.
-- **Versions.** Every document has `version`; it grows with every change. REST actions
-  take the version the user saw (`409 document_version_conflict` if it moved on);
-  WebSocket events carry the new version so stale events can be ignored.
+- **Versions.** Every document has `version`; it grows with every change of status,
+  data or decision. REST actions take the version the user saw
+  (`409 document_version_conflict` if it moved on). The review assignment has its own
+  counter, `assignmentVersion` (above). WebSocket events carry both, so stale events
+  can be ignored: compare (`version`, `assignmentVersion`) as a pair.
 - **Data**: `extracted` is what extraction read; `final` what was approved (a copy of
   `extracted` for automatic approvals). `DocumentData` is a union (only `Invoice` in v1)
   so stage 6 can add trainee requests and e-mails without breaking queries.
@@ -221,7 +286,10 @@ with `Intl` before interpolating.
 | `buyer_nip` | `checksum` | `buyer.nip` | `nip` | validate |
 | `bank_account` | `missing` | `payment.bankAccount` | (none) | validate |
 | `bank_account` | `checksum` | `payment.bankAccount` | `bank_account` | validate |
-| `new_bank_account` | (none) | `payment.bankAccount` | `account`, `known_accounts` | validate |
+| `bank_account_changed` | (none) | `payment.bankAccount` | `account`, `known_accounts` (comma-separated) | validate |
+| `new_supplier_account` (passed) | (none) | `payment.bankAccount` | `account` | validate |
+| `bank_account_other_seller` | (none) | `payment.bankAccount` | `account`, `known_nips` (comma-separated) | validate |
+| `seller_name_other_nip` | (none) | `seller.nip` | `name`, `known_nips` (comma-separated) | validate |
 | `exemption_basis` | `missing` | `exemptionBasis` | (none) | validate |
 | `exemption_basis` | `unexpected` | `exemptionBasis` | `exemption_basis` | validate |
 | `buyer_organization` | `not_organization` | `buyer.nip` | `nip`, `expected` | validate |
@@ -286,6 +354,7 @@ a session gets HTTP 401 `{"code": "not_authenticated"}` before GraphQL runs.
 | `invalid_credentials` | 401 | login, token | wrong e-mail or password (never says which) |
 | `too_many_requests` | 429 | login, token | too many failed attempts; `retryAfter` (seconds; also the `Retry-After` header) |
 | `forbidden` | 403 | exports, assignment | action outside the caller's role or assignment |
+| `review_assigned_elsewhere` | 403 | approve, reject, retry, reclassify | the pending review is assigned to another reviewer |
 | `origin_not_allowed` | 403 | every POST | cross-site request |
 | `not_found` | 404 | unknown route | |
 | `method_not_allowed` | 405 | known route, wrong method | |
@@ -300,7 +369,7 @@ a session gets HTTP 401 `{"code": "not_authenticated"}` before GraphQL runs.
 | `document_not_found` | 404 | `/api/documents/{id}/...` | missing, malformed id, or outside scope |
 | `page_not_found` | 404 | page preview | no such page |
 | `document_version_conflict` | 409 | actions | `status`, `version` now |
-| `document_not_reviewable` | 409 | approve, validate | action unavailable for the current `status` |
+| `document_not_reviewable` | 409 | approve, validate, assignment | action unavailable for the current `status` (an assignment needs a pending review) |
 | `document_not_rejectable` | 409 | reject | not NEEDS_REVIEW or FAILED; `status` |
 | `document_not_retryable` | 409 | retry | neither FAILED nor a processing status; `status` |
 | `document_not_stuck` | 409 | retry | a processing status, but `updatedAt` is less than 15 minutes old or the caller is not an admin; `status` |
@@ -310,7 +379,8 @@ a session gets HTTP 401 `{"code": "not_authenticated"}` before GraphQL runs.
 | `document_data_required` | 422 | approve | an invoice without `data` and with nothing extracted (other types are approved without data) |
 | `document_data_not_supported` | 422 | approve, validate | `data` for a type without a schema in v1 |
 | `note_required` | 422 | reject | reason `other` without a note |
-| `invalid_review_assignee` | 422 | assignment | the selected user is unavailable for this review |
+| `invalid_review_assignee` | 422 | assignment | the selected user is unavailable for this review, or a reviewer chose someone else |
+| `assignment_version_conflict` | 409 | assignment | `assignmentVersion` now |
 | `invalid_cursor` | GraphQL | `page.after` | cursor not from this query |
 | `invalid_date_range` | 422 / GraphQL | exports, `stats` | `from` after `to`, or over 366 days |
 
@@ -322,7 +392,8 @@ them before sending.
 The panel's translation test reads every code family from these files: `ErrorCode`
 (`openapi.yaml`) and the enums of `schema.graphql` (`DocumentStatus`, `Stage`,
 `StageOutcome`, `DocType`, `Department`, `ContentKind`, `FieldState`, `UserRole`,
-`FindingCode`, `FindingKind`, `StageErrorCode`, `RejectionReason`, `DocumentAction`),
+`FindingCode`, `FindingKind`, `StageErrorCode`, `RejectionReason`, `DocumentAction`,
+`ReviewAction`),
 and fails when `pl` or `en` lacks one.
 
 ## Approving with corrections: why the whole invoice

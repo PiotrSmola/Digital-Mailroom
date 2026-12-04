@@ -284,8 +284,8 @@ class ValidateStage:
                 ocr=document.content_kind is ContentKind.IMAGE,
                 require_printed_payment=True,
             )
-        if warning := await ctx.lookups.invoice_account_warning(invoice, exclude=document.id):
-            rules.append(warning)
+        # The seller and its account against the approved invoices (`review.bank_history`).
+        rules.extend(await ctx.lookups.invoice_supplier_findings(invoice, exclude=document.id))
         fields = field_state_findings(extracted, rules, from_xml=from_xml, groundings=groundings)
         findings = (*rules, *fields)
         if all(finding.passed for finding in findings):

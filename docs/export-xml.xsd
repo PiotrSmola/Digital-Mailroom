@@ -2,7 +2,10 @@
 <!--
   REST invoice export, version 1. Each invoice was received during the inclusive range
   and is approved or exported. Invoice data is in snake_case and optional values are
-  omitted when absent. Timestamps are ISO 8601 with a timezone.
+  omitted when absent. Timestamps (`approved-at`) are RFC 3339 in UTC with milliseconds,
+  e.g. 2026-03-16T09:00:00.000Z, as in the CSV and the webhook. An invoice that would
+  break this schema (for example repeated line positions) is left out of the file and
+  logged by the exporter.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            xmlns="urn:digital-mailroom:export:invoices:1"

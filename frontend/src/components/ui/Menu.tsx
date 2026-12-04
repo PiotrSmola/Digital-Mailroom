@@ -4,7 +4,14 @@ import type { ComponentPropsWithRef } from 'react';
 
 import { cn } from './cn';
 
-export const Menu = DropdownMenu.Root;
+/**
+ * A drop-down menu, not modal: a modal one hides the rest of the page from assistive
+ * technology (`aria-hidden` on #root) while focus can still reach it, which axe reports as
+ * `aria-hidden-focus`. Arrow keys, typeahead, Escape and focus return work the same.
+ */
+export function Menu({ modal = false, ...props }: ComponentPropsWithRef<typeof DropdownMenu.Root>) {
+  return <DropdownMenu.Root modal={modal} {...props} />;
+}
 export const MenuTrigger = DropdownMenu.Trigger;
 
 export function MenuContent({ className, sideOffset = 6, align = 'end', ...props }: ComponentPropsWithRef<typeof DropdownMenu.Content>) {

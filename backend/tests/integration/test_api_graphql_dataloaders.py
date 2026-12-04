@@ -5,6 +5,7 @@ from typing import Final
 
 from test_api_graphql_support import BASE_TIME, GqlEnv, field_state_row, gql_env
 
+from digital_mailroom.db.models import Department
 from digital_mailroom.domain.document import FieldState
 from digital_mailroom.domain.status import DocumentStatus, Stage
 
@@ -76,3 +77,51 @@ async def test_statement_count_is_independent_of_the_number_of_documents(
     # The user (auth), one page per list (2), totalCount, statusCounts, and one batch per
     # nested kind (users, findings, stage runs; the second list's runs may be one more).
     assert len(large) <= 9, large
+
+
+ASSIGNMENTS: Final = """
+query {
+  documents(page: { first: 100 }) {
+    nodes { id availableActions reviewAssignment { assignee { id } assigneeOptions { id } } }
+  }
+}
+"""
+
+
+async def add_pending_reviews(env: GqlEnv, count: int) -> None:
+    for index in range(count):
+        department = Department.ACCOUNTING if index % 2 else Department.TRAINEE_OFFICE
+        await env.add_document(
+            department=department,
+            review_assignee_id=env.accounting.id if index % 3 == 0 else None,
+        )
+    # A document without a department: its options are its uploader (and admins).
+    await env.add_document(department=None, doc_type=None, uploaded_by=env.accounting.id)
+
+
+async def test_assignee_options_are_batched(gql_env: GqlEnv) -> None:
+    await add_pending_reviews(gql_env, 2)
+    with gql_env.count_statements() as small:
+        data = await gql_env.query(gql_env.admin, ASSIGNMENTS)
+    assert all(node["reviewAssignment"]["assigneeOptions"] for node in data["documents"]["nodes"])
+
+    await add_pending_reviews(gql_env, 30)
+    with gql_env.count_statements() as large:
+        data = await gql_env.query(gql_env.admin, ASSIGNMENTS)
+
+    assert len(data["documents"]["nodes"]) == 34
+    assert len(large) == len(small), large
+    options = {
+        tuple(option["id"] for option in node["reviewAssignment"]["assigneeOptions"])
+        for node in data["documents"]["nodes"]
+    }
+    admin, accounting, trainee = (
+        str(gql_env.admin.id),
+        str(gql_env.accounting.id),
+        str(gql_env.trainee_office.id),
+    )
+    # Per department (or uploader), admins included, in the order of display names.
+    assert {frozenset(ids) for ids in options} == {
+        frozenset({admin, accounting}),
+        frozenset({admin, trainee}),
+    }

@@ -8,21 +8,26 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
 from digital_mailroom.domain.types.invoice import Invoice
+from digital_mailroom.export.data import rfc3339
 from digital_mailroom.export.schedule import DELIVERY_NAMESPACE, delivery_id_for
 from digital_mailroom.export.webhook import (
+    DELIVERED_STATUSES,
     WEBHOOK_BUSY,
     WEBHOOK_REJECTED,
     WEBHOOK_SERVER_ERROR,
     WEBHOOK_TIMEOUT,
+    WEBHOOK_UNEXPECTED_RESPONSE,
     WEBHOOK_UNEXPECTED_STATUS,
     WEBHOOK_UNREACHABLE,
     DeliveryOutcome,
@@ -33,7 +38,6 @@ from digital_mailroom.export.webhook import (
     encode_body,
     parse_retry_after,
     receiver_code,
-    rfc3339,
     sign,
 )
 
@@ -252,11 +256,58 @@ def test_signature_matches_the_contract_formula() -> None:
 
 
 def test_signature_of_a_known_vector() -> None:
-    # Independent vector: printf '%s' '1700000000.{}' | openssl dgst -sha256 -hmac 'key'
+    # Computed outside Python: printf '%s' '1700000000.{}' | openssl dgst -sha256 -hmac key
     assert sign("key", "1700000000", b"{}") == (
-        "sha256=" + hmac.new(b"key", b"1700000000.{}", hashlib.sha256).hexdigest()
+        "sha256=9d713ed406bb7076d4123f0dc2c39d2df5c654ed4b0cd56b52c8b4c940bd63ae"
     )
     assert len(sign("key", "1", b"")) == len("sha256=") + 64
+
+
+# The vector shared with the receiver's PHPUnit suite (accounting-mock/tests/Fixtures): the
+# sender must produce exactly this body and signature, and the receiver must accept them.
+# compose.test.yaml mounts it at /webhook-fixtures; a checkout has it next to backend/.
+SHARED_VECTOR_CANDIDATES = (
+    Path(os.environ.get("WEBHOOK_FIXTURES", "/webhook-fixtures")) / "webhook-signature-v1.json",
+    Path(__file__).resolve().parents[3]
+    / "accounting-mock"
+    / "tests"
+    / "Fixtures"
+    / "webhook-signature-v1.json",
+)
+SHARED_VECTOR = next((path for path in SHARED_VECTOR_CANDIDATES if path.is_file()), None)
+
+
+@pytest.mark.skipif(SHARED_VECTOR is None, reason="the shared webhook fixture is not mounted")
+async def test_the_sender_produces_the_vector_shared_with_the_receiver() -> None:
+    assert SHARED_VECTOR is not None
+    vector = json.loads(SHARED_VECTOR.read_text(encoding="utf-8"))
+    given = vector["delivery"]
+    shared = WebhookDelivery(
+        document_id=uuid.UUID(given["documentId"]),
+        delivery_id=uuid.UUID(given["deliveryId"]),
+        received_at=datetime.fromisoformat(given["receivedAt"]),
+        approved_at=datetime.fromisoformat(given["approvedAt"]),
+        approved_by=given["approvedBy"],
+        invoice=Invoice.model_validate(given["invoice"]),
+    )
+    recorder = Recorder(httpx.Response(201, json={"status": "accepted", "invoiceId": 1}))
+    client = WebhookSender(
+        url=URL,
+        secret=vector["secret"],
+        timeout=5,
+        transport=recorder.transport(),
+        clock=lambda: int(vector["timestamp"]),
+    )
+
+    assert (await client.send(shared)).outcome is DeliveryOutcome.DELIVERED
+    [request] = recorder.requests
+    assert request.content == vector["body"].encode("utf-8")
+    assert request.headers["x-mailroom-timestamp"] == vector["timestamp"]
+    assert request.headers["x-mailroom-delivery"] == vector["deliveryId"]
+    assert request.headers["x-mailroom-signature"] == vector["signature"]
+    body = vector["body"].encode("utf-8")
+    assert sign(vector["secret"], vector["timestamp"], body) == vector["signature"]
+    assert expected_signature(vector["timestamp"], body, vector["secret"]) == vector["signature"]
 
 
 async def test_request_headers_and_signature() -> None:
@@ -307,11 +358,49 @@ def test_delivery_id_is_stable_and_per_document() -> None:
 # ------------------------------------------------------------------ classification
 
 
-@pytest.mark.parametrize("status", [200, 201, 202, 204, 299])
-def test_any_2xx_is_delivered(status: int) -> None:
-    result = classify_response(status, {}, b"")
+@pytest.mark.parametrize("status", [200, 201, 202, 299])
+@pytest.mark.parametrize("answer", ["accepted", "duplicate_delivery", "duplicate_document"])
+def test_a_2xx_with_a_known_status_is_delivered(status: int, answer: str) -> None:
+    body = json.dumps({"status": answer, "invoiceId": 12}).encode()
+    result = classify_response(status, {}, body)
     assert result.outcome is DeliveryOutcome.DELIVERED
     assert (result.http_status, result.error_code) == (status, None)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "shown"),
+    [
+        (200, b"", "no known status"),
+        (204, b"", "no known status"),
+        (200, b"<html>OK</html>", "no known status"),
+        (200, b'{"invoiceId": 12}', "no known status"),
+        (200, b'["accepted"]', "no known status"),
+        (200, b'{"status": "ACCEPTED"}', "no known status"),
+        (201, b'{"status": "queued"}', "status queued"),
+        (200, b'{"status": "rejected", "secret": "x"}', "status rejected"),
+    ],
+)
+def test_a_2xx_without_a_known_status_is_a_permanent_misconfiguration(
+    status: int, body: bytes, shown: str
+) -> None:
+    result = classify_response(status, {}, body)
+    assert result.outcome is DeliveryOutcome.REJECTED
+    assert (result.http_status, result.error_code) == (status, WEBHOOK_UNEXPECTED_RESPONSE)
+    assert result.message == f"unexpected answer from the receiver: HTTP {status} with {shown}"
+
+
+def test_the_delivered_statuses_are_those_of_the_contract() -> None:
+    assert frozenset({"accepted", "duplicate_delivery", "duplicate_document"}) == (
+        DELIVERED_STATUSES
+    )
+
+
+async def test_a_2xx_answer_body_decides_over_the_network() -> None:
+    recorder = Recorder(httpx.Response(200, text="Welcome to nginx!"))
+    result = await sender(recorder.transport()).send(delivery())
+    assert result.outcome is DeliveryOutcome.REJECTED
+    assert result.error_code == WEBHOOK_UNEXPECTED_RESPONSE
+    assert result.http_status == 200
 
 
 @pytest.mark.parametrize(

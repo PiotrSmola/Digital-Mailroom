@@ -76,3 +76,12 @@ export function renderWithProviders(ui: ReactNode, { user = ADMIN, queryClient =
 export function findPageHeading(name: string | RegExp): Promise<HTMLElement> {
   return screen.findByRole('heading', { level: 1, name });
 }
+
+/**
+ * Waits for a notification (toast) titled `title`. Its title is a <div>; the same words
+ * elsewhere (an entry of the review journal says "Approved the document" too) do not match.
+ */
+export function findToast(title: string | RegExp): Promise<HTMLElement> {
+  // Radix may repeat it in its announcer for a moment: the first match is the notification.
+  return screen.findAllByText(title, { selector: 'div' }).then(([first, ...rest]) => first ?? rest[0] ?? Promise.reject(new Error('no toast')));
+}

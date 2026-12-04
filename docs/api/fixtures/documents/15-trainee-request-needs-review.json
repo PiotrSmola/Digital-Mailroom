@@ -1,0 +1,230 @@
+{
+  "id": "9f5bd7c8-b157-598e-9878-1903948df7c0",
+  "version": 5,
+  "assignmentVersion": 2,
+  "status": "NEEDS_REVIEW",
+  "docType": "trainee_request",
+  "department": "trainee_office",
+  "contentKind": "text",
+  "file": {
+    "filename": "trainee_request-pdf-0002.pdf",
+    "contentType": "application/pdf",
+    "sizeBytes": 28200,
+    "sha256": "28d5204e93b306da73d27599a28be98504423c1e95865dbcdad440388f549bb5",
+    "url": "/api/documents/9f5bd7c8-b157-598e-9878-1903948df7c0/file",
+    "downloadUrl": "/api/documents/9f5bd7c8-b157-598e-9878-1903948df7c0/file?download=1"
+  },
+  "pages": [
+    {
+      "number": 1,
+      "url": "/api/documents/9f5bd7c8-b157-598e-9878-1903948df7c0/pages/1.png"
+    }
+  ],
+  "receivedAt": "2026-11-23T08:14:20.000Z",
+  "updatedAt": "2026-11-23T08:14:28.987Z",
+  "referenceDate": "2026-11-23",
+  "reviewAssignment": {
+    "pending": true,
+    "assignee": {
+      "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+      "displayName": "Tomasz Lewandowski"
+    },
+    "dueOn": "2026-11-20",
+    "overdue": true,
+    "assigneeOptions": [
+      {
+        "id": "742f33f6-fee6-5642-b3bd-1fe10793855f",
+        "displayName": "Tomasz Lewandowski"
+      }
+    ]
+  },
+  "uploadedBy": null,
+  "summary": {
+    "reference": "K205418",
+    "counterpartyName": "Justyna Majewska",
+    "counterpartyNip": null,
+    "totalGross": null,
+    "currency": null,
+    "issueDate": "2026-10-22"
+  },
+  "extracted": {
+    "__typename": "TraineeRequest",
+    "fullName": "Justyna Majewska",
+    "traineeNumber": "K205418",
+    "courseCode": "KAD-410",
+    "requestKind": "date_change",
+    "justification": "Od przyszłego miesiąca pracuję na zmiany. Proszę o przeniesienie z grupy weekendowej do grupy popołudniowej w dni robocze.",
+    "requestDate": "2026-10-22"
+  },
+  "final": null,
+  "findings": [
+    {
+      "code": "trainee_registry",
+      "kind": "not_enrolled",
+      "field": "courseCode",
+      "passed": false,
+      "params": {
+        "trainee_number": "K205418",
+        "course_code": "KAD-410",
+        "enrolled": "KSI-400"
+      },
+      "stage": "validate"
+    },
+    {
+      "code": "trainee_number_format",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "request_kind",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    },
+    {
+      "code": "request_date",
+      "kind": null,
+      "field": null,
+      "passed": true,
+      "params": {},
+      "stage": "validate"
+    }
+  ],
+  "fieldStates": [
+    {
+      "path": "fullName",
+      "state": "confirmed",
+      "basis": "source_text",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "traineeNumber",
+      "state": "confirmed",
+      "basis": "source_text",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "courseCode",
+      "state": "rule_failed",
+      "basis": "rule",
+      "start": null,
+      "end": null,
+      "rule": "trainee_registry",
+      "findings": [
+        {
+          "code": "trainee_registry",
+          "kind": "not_enrolled",
+          "field": "courseCode",
+          "passed": false,
+          "params": {
+            "trainee_number": "K205418",
+            "course_code": "KAD-410",
+            "enrolled": "KSI-400"
+          },
+          "stage": "validate"
+        }
+      ]
+    },
+    {
+      "path": "requestKind",
+      "state": "model_judgement",
+      "basis": null,
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "justification",
+      "state": "confirmed",
+      "basis": "source_text",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    },
+    {
+      "path": "requestDate",
+      "state": "confirmed",
+      "basis": "source_text",
+      "start": null,
+      "end": null,
+      "rule": null,
+      "findings": []
+    }
+  ],
+  "finalFindings": [],
+  "finalFieldStates": [],
+  "stageRuns": [
+    {
+      "id": "4146",
+      "stage": "text",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T08:14:20.015Z",
+      "finishedAt": "2026-11-23T08:14:20.211Z",
+      "durationMs": 196,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "1f967f91-2be9-56de-a61e-3fb440865292"
+    },
+    {
+      "id": "4147",
+      "stage": "classify",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T08:14:20.226Z",
+      "finishedAt": "2026-11-23T08:14:22.436Z",
+      "durationMs": 2210,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "1f967f91-2be9-56de-a61e-3fb440865292"
+    },
+    {
+      "id": "4148",
+      "stage": "extract",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T08:14:22.451Z",
+      "finishedAt": "2026-11-23T08:14:28.931Z",
+      "durationMs": 6480,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": "google/gemma-4-12b-qat",
+      "correlationId": "1f967f91-2be9-56de-a61e-3fb440865292"
+    },
+    {
+      "id": "4149",
+      "stage": "validate",
+      "attempt": 1,
+      "outcome": "ok",
+      "startedAt": "2026-11-23T08:14:28.946Z",
+      "finishedAt": "2026-11-23T08:14:28.987Z",
+      "durationMs": 41,
+      "errorCode": null,
+      "errorMessage": null,
+      "model": null,
+      "correlationId": "1f967f91-2be9-56de-a61e-3fb440865292"
+    }
+  ],
+  "failure": null,
+  "review": null,
+  "availableActions": [
+    "approve",
+    "reject",
+    "reclassify"
+  ]
+}

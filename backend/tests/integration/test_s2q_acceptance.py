@@ -28,7 +28,6 @@ from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
 from fastapi import FastAPI
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_bank_history_support import seed_reviewed_example_accounts
 
 from digital_mailroom.api.app import create_app
 from digital_mailroom.config import Settings
@@ -381,7 +380,6 @@ async def empty_stack(
 
 @pytest.fixture
 async def stack(empty_stack: Stack) -> Stack:
-    await seed_reviewed_example_accounts(empty_stack.factory, EXAMPLES_DIR)
     return empty_stack
 
 

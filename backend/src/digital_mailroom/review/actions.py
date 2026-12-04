@@ -10,7 +10,13 @@ and its messages commit or roll back as one.
 
 Order of the checks, as the contract lists them: the document must exist and be in the
 caller's scope (`document_not_found` otherwise, like a missing one), then the version the
-person acted on (`document_version_conflict`), then the status, then the type and data.
+person acted on (`document_version_conflict`), then the review assignment (a pending
+review assigned to another reviewer: `review_assigned_elsewhere`), then the status, then
+the type and data.
+
+The review assignment (`assign_review`) is the exception to the version rule: it has its
+own counter, `assignment_version`, and leaves `version` and `updated_at` alone, so an
+assignment never invalidates a decision someone is about to send.
 
     async with session_factory() as session:
         outcome = await approve(session, user, document_id, expected_version=3)
@@ -23,7 +29,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from digital_mailroom.api.auth import CurrentUser
@@ -31,6 +37,8 @@ from digital_mailroom.api.scope import can_see, scope_documents
 from digital_mailroom.db.models import (
     Department,
     Document,
+    Export,
+    ExportStatus,
     User,
     ValidationResult,
     invoice_number,
@@ -47,17 +55,19 @@ from digital_mailroom.pipeline.actions import PROCESSING_STATUSES
 from digital_mailroom.pipeline.contracts import Finding
 from digital_mailroom.pipeline.stages.classify import DEPARTMENTS
 from digital_mailroom.review.assignments import (
+    assigned_elsewhere,
     can_correct_export,
     can_edit_assignment,
     eligible_assignees,
     review_pending,
     visible_assignee,
 )
-from digital_mailroom.review.bank_history import invoice_account_warning
-from digital_mailroom.review.codes import DocumentAction, RejectionReason
+from digital_mailroom.review.bank_history import invoice_supplier_findings
+from digital_mailroom.review.codes import DocumentAction, RejectionReason, ReviewAction
 from digital_mailroom.review.data import parse_invoice_input
 from digital_mailroom.review.errors import (
     AssignmentForbidden,
+    AssignmentVersionConflict,
     DocumentDataNotSupported,
     DocumentDataRequired,
     DocumentNotFound,
@@ -70,9 +80,10 @@ from digital_mailroom.review.errors import (
     DocumentVersionConflict,
     InvalidReviewAssignee,
     NoteRequired,
+    ReviewAssignedElsewhere,
 )
 from digital_mailroom.review.findings import ResultView, final_findings, result_view
-from digital_mailroom.review.journal import record_review_change
+from digital_mailroom.review.journal import assignee_value, record_review_change
 
 # A document in a processing status unchanged for longer than this lost its stage
 # message (e.g. a broker outage); an admin may queue its stage again.
@@ -87,6 +98,7 @@ class ActionOutcome:
     document_id: uuid.UUID
     status: DocumentStatus
     version: int
+    assignment_version: int
     department: Department | None
     resumed_stage: Stage | None  # the stage queued by retry or reclassify
 
@@ -105,14 +117,20 @@ def is_stuck(document: Document, *, now: datetime | None = None) -> bool:
 
 
 def available_actions(
-    document: Document, user: CurrentUser, *, now: datetime | None = None
+    document: Document,
+    user: CurrentUser,
+    *,
+    now: datetime | None = None,
+    assignee_id: uuid.UUID | None = None,
 ) -> list[DocumentAction]:
     """What `user` may do with `document` now (GraphQL `Document.availableActions`).
 
     Exactly the calls the actions below accept (`docs/api/README.md`, "Roles and
-    department scope"), in `DocumentAction` order; empty outside the user's scope.
+    department scope"), in `DocumentAction` order; empty outside the user's scope and
+    for a pending review assigned to someone else. `assignee_id` is the visible assignee
+    (`review.assignments.visible_assignee`), None when unassigned.
     """
-    if not can_see(document, user):
+    if not can_see(document, user) or assigned_elsewhere(document, user, assignee_id):
         return []
     status = document.status
     actions: set[DocumentAction] = set()
@@ -170,6 +188,21 @@ def _check_version(document: Document, expected: int | None) -> None:
         raise DocumentVersionConflict(document.status, document.version)
 
 
+async def _stored_assignee(session: AsyncSession, document: Document) -> User | None:
+    if document.review_assignee_id is None:
+        return None
+    return await session.get(User, document.review_assignee_id)
+
+
+async def _check_assignment(session: AsyncSession, document: Document, user: CurrentUser) -> None:
+    """`ReviewAssignedElsewhere` when a pending review is another reviewer's."""
+    if user.is_admin or document.review_assignee_id in (None, user.id):
+        return
+    owner = visible_assignee(document, await _stored_assignee(session, document))
+    if assigned_elsewhere(document, user, owner.id if owner is not None else None):
+        raise ReviewAssignedElsewhere()
+
+
 def _check_reviewable(document: Document, *, correcting: bool = False) -> DocType:
     """The known document type when review or export correction is allowed."""
     if correcting and can_correct_export(document):
@@ -223,6 +256,15 @@ async def _rule_results(
     return [*rules, *states]
 
 
+async def _corrected_rule_results(
+    session: AsyncSession, document: Document, invoice: Invoice
+) -> list[Finding]:
+    """The rules of the validate stage on corrected data, the supplier-account check
+    included: what `validate` shows and `approve` stores."""
+    supplier = await invoice_supplier_findings(session, invoice, exclude=document.id)
+    return await _rule_results(session, document, invoice, additional_findings=supplier)
+
+
 def _corrected_invoice(doc_type: DocType, data: Mapping[str, Any]) -> Invoice:
     if doc_type is not DocType.INVOICE:
         raise DocumentDataNotSupported()
@@ -237,20 +279,23 @@ async def assign_review(
     user: CurrentUser,
     document_id: uuid.UUID | str,
     *,
-    expected_version: int,
+    expected_assignment_version: int,
     assignee_id: uuid.UUID | None,
     due_on: date | None,
 ) -> ActionOutcome:
-    """Change the pending review assignment under the same lock as review decisions."""
+    """Change the pending review's assignee and due date under the document's row lock.
+
+    Guarded by `assignment_version` (`AssignmentVersionConflict`), which it bumps; the
+    document's `version` and `updated_at` stay. Sends `document.status_changed` with the
+    unchanged status and writes a journal entry. The current assignee and due date sent
+    again change nothing: no write, no event, no entry.
+    """
     document = await load_document(session, user, document_id, lock=True)
-    _check_version(document, expected_version)
+    if expected_assignment_version != document.assignment_version:
+        raise AssignmentVersionConflict(document.assignment_version)
     if not review_pending(document):
         raise DocumentNotReviewable(document.status)
-    stored_owner = (
-        await session.get(User, document.review_assignee_id)
-        if document.review_assignee_id is not None
-        else None
-    )
+    stored_owner = await _stored_assignee(session, document)
     owner = visible_assignee(document, stored_owner)
     owner_id = owner.id if owner is not None else None
     if not can_edit_assignment(document, user, owner_id) or (
@@ -268,24 +313,43 @@ async def assign_review(
         )
         if assignee is None:
             raise InvalidReviewAssignee()
-    row = await _guarded_update(
-        session, document, review_assignee_id=assignee_id, review_due_on=due_on
+    if assignee_id == document.review_assignee_id and due_on == document.review_due_on:
+        return _outcome(document, document.status, _written(document))
+    row = (
+        await session.execute(
+            update(Document)
+            .where(
+                Document.id == document.id,
+                Document.assignment_version == document.assignment_version,
+            )
+            .values(
+                review_assignee_id=assignee_id,
+                review_due_on=due_on,
+                assignment_version=Document.assignment_version + 1,
+                updated_at=Document.updated_at,  # not a change of the document itself
+            )
+            .returning(*_RETURNED)
+            .execution_options(synchronize_session=False)
+        )
+    ).one_or_none()
+    if row is None:  # pragma: no cover (the row lock rules it out)
+        raise AssignmentVersionConflict(document.assignment_version)
+    written = _Written(
+        version=row.version,
+        department=row.department,
+        uploaded_by=row.uploaded_by,
+        assignment_version=row.assignment_version,
     )
-    previous_name = stored_owner.display_name if stored_owner is not None else None
-    next_name = assignee.display_name if assignee is not None else None
-    if document.review_assignee_id != assignee_id and previous_name == next_name:
-        previous_name = f"{previous_name} ({document.review_assignee_id})"
-        next_name = f"{next_name} ({assignee_id})"
-    record_review_change(
+    await record_review_change(
         session,
         document,
         user,
-        row.version,
-        "assign",
-        before={"assignee": previous_name, "due_on": document.review_due_on},
-        after={"assignee": next_name, "due_on": due_on},
+        written.version,
+        ReviewAction.ASSIGN,
+        before={"assignee": assignee_value(stored_owner), "due_on": document.review_due_on},
+        after={"assignee": assignee_value(assignee), "due_on": due_on},
     )
-    return await _announce(session, document, document.status, row)
+    return await _announce(session, document, document.status, written)
 
 
 async def validate(
@@ -298,10 +362,7 @@ async def validate(
     document = await load_document(session, user, document_id)
     doc_type = _check_reviewable(document, correcting=True)
     invoice = _corrected_invoice(doc_type, data)
-    warning = await invoice_account_warning(session, invoice, exclude=document.id)
-    findings = await _rule_results(
-        session, document, invoice, additional_findings=(warning,) if warning is not None else ()
-    )
+    findings = await _corrected_rule_results(session, document, invoice)
     return result_view((finding, Stage.VALIDATE) for finding in findings)
 
 
@@ -319,12 +380,15 @@ async def approve(
     Without `data`: an invoice keeps its extracted data (`final` = `extracted`;
     `DocumentDataRequired` when nothing was extracted), another known type is approved
     with `final` = None. With `data` (invoices only): it becomes `final` and the
-    validate-stage rules re-run on it are stored as findings with target `final`
-    (replacing earlier ones). Failed findings never block the approval.
+    validate-stage rules re-run on it (with the supplier-account check, exactly what
+    `validate` shows) are stored as findings with target `final` (replacing earlier
+    ones). Failed findings never block the approval. A corrected invoice whose export
+    was refused goes back to `export`; its `exports` row starts over as `pending`.
     """
     moment = now or _utc_now()
     document = await load_document(session, user, document_id, lock=True)
     _check_version(document, expected_version)
+    await _check_assignment(session, document, user)
     doc_type = _check_reviewable(document, correcting=data is not None)
 
     final: dict[str, Any] | None
@@ -332,7 +396,7 @@ async def approve(
     if data is not None:
         invoice = _corrected_invoice(doc_type, data)
         final = invoice.model_dump(mode="json")
-        final_rows = await _rule_results(session, document, invoice)
+        final_rows = await _corrected_rule_results(session, document, invoice)
     elif doc_type is DocType.INVOICE:
         if document.extracted is None:
             raise DocumentDataRequired()
@@ -376,15 +440,28 @@ async def approve(
             for finding in final_rows
         )
         await session.flush()
+    if document.status is DocumentStatus.FAILED:
+        # The refused export (and its error) belongs to the data before the correction.
+        await session.execute(
+            update(Export)
+            .where(Export.document_id == document.id, Export.status != ExportStatus.DELIVERED)
+            .values(
+                status=ExportStatus.PENDING,
+                http_status=None,
+                last_error_code=None,
+                last_error=None,
+                updated_at=func.now(),
+            )
+        )
     await enqueue_export_after_approval(
         session, document_id=document.id, doc_type=doc_type, version=row.version
     )
-    record_review_change(
+    await record_review_change(
         session,
         document,
         user,
         row.version,
-        "approve",
+        ReviewAction.APPROVE,
         before={
             "status": document.status,
             "invoice": (document.final or document.extracted)
@@ -417,6 +494,7 @@ async def reject(
     moment = now or _utc_now()
     document = await load_document(session, user, document_id, lock=True)
     _check_version(document, expected_version)
+    await _check_assignment(session, document, user)
     status = DocumentStatus.REJECTED
     if document.status not in REJECTABLE_STATUSES or not can_transition(document.status, status):
         raise DocumentNotRejectable(document.status)
@@ -430,12 +508,12 @@ async def reject(
         rejection_reason=reason.value,
         review_note=cleaned or None,
     )
-    record_review_change(
+    await record_review_change(
         session,
         document,
         user,
         row.version,
-        "reject",
+        ReviewAction.REJECT,
         before={
             "status": document.status,
             "reason": document.rejection_reason,
@@ -463,6 +541,7 @@ async def retry(
     moment = now or _utc_now()
     document = await load_document(session, user, document_id, lock=True)
     _check_version(document, expected_version)
+    await _check_assignment(session, document, user)
     try:
         if document.status is DocumentStatus.FAILED:
             resumed = await pipeline_actions.retry_document(
@@ -483,22 +562,16 @@ async def retry(
         raise DocumentNotStuck(document.status) from None
     except pipeline_actions.DocumentNotRetryableError:
         raise DocumentNotRetryable(document.status) from None
-    record_review_change(
+    await record_review_change(
         session,
         document,
         user,
         resumed.version,
-        "retry",
+        ReviewAction.RETRY,
         before={"status": document.status},
         after={"status": resumed.status, "stage": resumed.stage},
     )
-    return ActionOutcome(
-        document_id=document.id,
-        status=resumed.status,
-        version=resumed.version,
-        department=resumed.department,
-        resumed_stage=resumed.stage,
-    )
+    return _resumed_outcome(resumed)
 
 
 async def reclassify(
@@ -513,11 +586,13 @@ async def reclassify(
 
     The department follows from the type; the extracted and approved data and every
     finding from classification on are cleared (`pipeline.actions.reclassify_document`).
+    A move to another department clears the review assignee and the due date too.
     """
     if doc_type is DocType.UNKNOWN:
         raise ValueError("a document cannot be reclassified as unknown")
     document = await load_document(session, user, document_id, lock=True)
     _check_version(document, expected_version)
+    await _check_assignment(session, document, user)
     if document.status is not DocumentStatus.NEEDS_REVIEW:
         raise DocumentNotReclassifiable(document.status)
     try:
@@ -535,25 +610,19 @@ async def reclassify(
         "doc_type": document.doc_type,
         "department": document.department,
     }
-    if document.department != resumed.department and document.review_assignee_id is not None:
-        owner = await session.get(User, document.review_assignee_id)
-        before["assignee"] = owner.display_name if owner is not None else None
-    record_review_change(
+    if document.department != resumed.department:  # the move cleared the assignment
+        before["assignee"] = assignee_value(await _stored_assignee(session, document))
+        before["due_on"] = document.review_due_on
+    await record_review_change(
         session,
         document,
         user,
         resumed.version,
-        "reclassify",
+        ReviewAction.RECLASSIFY,
         before=before,
         after={"status": resumed.status, "doc_type": doc_type, "department": resumed.department},
     )
-    return ActionOutcome(
-        document_id=document.id,
-        status=resumed.status,
-        version=resumed.version,
-        department=resumed.department,
-        resumed_stage=resumed.stage,
-    )
+    return _resumed_outcome(resumed)
 
 
 # -------------------------------------------------------------------------- writing
@@ -564,6 +633,26 @@ class _Written:
     version: int
     department: Department | None
     uploaded_by: uuid.UUID | None
+    assignment_version: int
+
+
+# What every guarded update returns (the outcome and the event need all of it).
+_RETURNED = (
+    Document.version,
+    Document.department,
+    Document.uploaded_by,
+    Document.assignment_version,
+)
+
+
+def _written(document: Document) -> _Written:
+    """The document as it is (an action that wrote nothing)."""
+    return _Written(
+        version=document.version,
+        department=document.department,
+        uploaded_by=document.uploaded_by,
+        assignment_version=document.assignment_version,
+    )
 
 
 async def _guarded_update(session: AsyncSession, document: Document, **values: Any) -> _Written:
@@ -581,19 +670,46 @@ async def _guarded_update(session: AsyncSession, document: Document, **values: A
                 Document.version == document.version,
             )
             .values(**values, version=Document.version + 1)
-            .returning(Document.version, Document.department, Document.uploaded_by)
+            .returning(*_RETURNED)
             .execution_options(synchronize_session=False)
         )
     ).one_or_none()
     if row is None:  # pragma: no cover (the row lock rules it out)
         raise DocumentVersionConflict(document.status, document.version)
-    return _Written(version=row.version, department=row.department, uploaded_by=row.uploaded_by)
+    return _Written(
+        version=row.version,
+        department=row.department,
+        uploaded_by=row.uploaded_by,
+        assignment_version=row.assignment_version,
+    )
+
+
+def _outcome(document: Document, status: DocumentStatus, row: _Written) -> ActionOutcome:
+    return ActionOutcome(
+        document_id=document.id,
+        status=status,
+        version=row.version,
+        assignment_version=row.assignment_version,
+        department=row.department,
+        resumed_stage=None,
+    )
+
+
+def _resumed_outcome(resumed: pipeline_actions.ProcessingResumed) -> ActionOutcome:
+    return ActionOutcome(
+        document_id=resumed.document_id,
+        status=resumed.status,
+        version=resumed.version,
+        assignment_version=resumed.assignment_version,
+        department=resumed.department,
+        resumed_stage=resumed.stage,
+    )
 
 
 async def _announce(
     session: AsyncSession, document: Document, status: DocumentStatus, row: _Written
 ) -> ActionOutcome:
-    """Queue the status event for the new version."""
+    """Queue the status event for the new version (or the new assignment version)."""
     await enqueue_event(
         session,
         status_changed(
@@ -603,12 +719,7 @@ async def _announce(
             department=row.department,
             previous_department=document.department,
             uploaded_by=row.uploaded_by,
+            assignment_version=row.assignment_version,
         ),
     )
-    return ActionOutcome(
-        document_id=document.id,
-        status=status,
-        version=row.version,
-        department=row.department,
-        resumed_stage=None,
-    )
+    return _outcome(document, status, row)

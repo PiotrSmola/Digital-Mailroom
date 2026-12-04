@@ -79,6 +79,8 @@ __all__ = [
     "CENT",
     "CURRENCY",
     "DEFAULT_SEED",
+    "DEFECT_RULES",
+    "HISTORY_DEFECTS",
     "ISSUE_WINDOW_DAYS",
     "MAX_DUE_DAYS",
     "MPP_THRESHOLD",
@@ -105,7 +107,9 @@ __all__ = [
     "round_money",
     "sibling_numbers",
     "vat_for",
+    "with_defect",
     "with_number",
+    "with_seller_of",
 ]
 
 # Fixed inputs of the reproducible data set. Rules and evaluation use the same fixed
@@ -151,11 +155,29 @@ class Defect(StrEnum):
     FOREIGN_BUYER_NIP = "foreign_buyer_nip"
     # Issue date after the reference date.
     FUTURE_ISSUE_DATE = "future_issue_date"
+    # The seller of an earlier invoice a person approved, with another bank account.
+    BANK_ACCOUNT_CHANGED = "bank_account_changed"
 
 
 _CHECK_CODES: Final = frozenset(check.value for check in ConsistencyCheck)
 if _CHECK_CODES - {defect.value for defect in Defect}:
     raise RuntimeError("every ConsistencyCheck code must be a Defect")
+
+# The validation rule (finding `code`) each defect breaks. A consistency defect breaks
+# the check of the same name; the others break an invoice rule (`domain/rules/invoice.py`)
+# or the account history check (`pipeline.contracts.BANK_ACCOUNT_CHANGED`).
+DEFECT_RULES: Final[dict[Defect, str]] = {
+    **{Defect(code): code for code in sorted(_CHECK_CODES)},
+    Defect.DUPLICATE_NUMBER: "duplicate",
+    Defect.FOREIGN_BUYER_NIP: "buyer_organization",
+    Defect.FUTURE_ISSUE_DATE: "issue_date",
+    Defect.BANK_ACCOUNT_CHANGED: "bank_account_changed",
+}
+if set(DEFECT_RULES) != set(Defect):
+    raise RuntimeError("every Defect must name the rule it breaks")
+
+# Defects that only show against an earlier invoice of the same seller (its anchor).
+HISTORY_DEFECTS: Final = frozenset({Defect.DUPLICATE_NUMBER, Defect.BANK_ACCOUNT_CHANGED})
 
 
 # ------------------------------------------------------------------------ the record
@@ -255,29 +277,83 @@ def with_number(record: InvoiceRecord, number: str) -> InvoiceRecord:
     return InvoiceRecord.model_validate({**record.model_dump(), "number": number})
 
 
-def with_evaluation_defect(record: InvoiceRecord, seed: int, index: int) -> InvoiceRecord:
-    """Add one of three schema-valid defects to roughly one record in five."""
-    first = seed % 5
-    if index % 5 != first:
-        return record
-    variant = (index // 5 + seed) % 3
+def with_seller_of(record: InvoiceRecord, anchor: InvoiceRecord) -> InvoiceRecord:
+    """The record sent by the seller of `anchor`, paid to the same bank account: a
+    returning supplier whose account a person already approved."""
     data = record.model_dump()
-    if variant == 0:
+    data["seller"] = anchor.seller.model_dump()
+    data["payment"]["bank_account"] = anchor.payment.bank_account
+    return InvoiceRecord.model_validate(data)
+
+
+def with_defect(
+    record: InvoiceRecord,
+    defect: Defect,
+    *,
+    seed: int,
+    index: int,
+    reference_date: date,
+    anchor: InvoiceRecord | None = None,
+) -> InvoiceRecord:
+    """The record with one schema-valid defect that breaks exactly `DEFECT_RULES[defect]`.
+
+    `anchor` is an earlier, clean invoice (one a person approved) and is required by the
+    `HISTORY_DEFECTS`: `duplicate_number` re-sends the anchor's number, dates and payment
+    terms from the anchor's seller with other lines; `bank_account_changed` comes from the
+    anchor's seller with another valid account. Randomness comes from `(seed, index)`.
+    """
+    if (anchor is None) == (defect in HISTORY_DEFECTS):
+        raise ValueError(
+            f"defect {defect.value} {'needs' if anchor is None else 'takes no'} anchor"
+        )
+    rng = random.Random(f"invoice-defect:{defect.value}:{seed}:{index}")
+    data = record.model_dump()
+    if defect is Defect.TOTALS:
         data["total_gross"] = record.total_gross + Decimal("1.00")
-        defect = Defect.TOTALS
-    elif variant == 1:
+    elif defect is Defect.SELLER_NIP:
         nip = record.seller.nip
         data["seller"]["nip"] = nip[:-1] + str((int(nip[-1]) + 1) % 10)
-        defect = Defect.SELLER_NIP
-    else:
-        rng = random.Random(f"invoice-foreign-buyer:{seed}:{index}")
+    elif defect is Defect.FOREIGN_BUYER_NIP:
         nip = generate_nip(rng)
         while nip in (record.seller.nip, ORGANIZATION_NIP):
             nip = generate_nip(rng)
         data["buyer"]["nip"] = nip
-        defect = Defect.FOREIGN_BUYER_NIP
+    elif defect is Defect.FUTURE_ISSUE_DATE:
+        shift = reference_date + timedelta(days=rng.randint(1, 14)) - record.issue_date
+        issue_date = record.issue_date + shift
+        data["number"] = _renumbered(record.number, record.issue_date, issue_date)
+        data["issue_date"] = issue_date
+        data["sale_date"] = record.sale_date + shift
+        data["payment"]["due_date"] = record.payment.due_date + shift
+    elif defect is Defect.DUE_DATE:
+        data["payment"]["due_date"] = record.issue_date - timedelta(days=rng.randint(1, 10))
+    elif defect is Defect.DUPLICATE_NUMBER and anchor is not None:
+        data["seller"] = anchor.seller.model_dump()
+        data["number"] = anchor.number
+        data["issue_date"] = anchor.issue_date
+        data["sale_date"] = anchor.sale_date
+        data["place_of_issue"] = anchor.place_of_issue
+        data["payment"] = anchor.payment.model_dump()
+    elif defect is Defect.BANK_ACCOUNT_CHANGED and anchor is not None:
+        data["seller"] = anchor.seller.model_dump()
+        account = record.payment.bank_account
+        while account is None or account == anchor.payment.bank_account:
+            account = generate_nrb(rng)
+        data["payment"]["bank_account"] = account
+    else:
+        raise ValueError(f"defect {defect.value} is not generated for evaluation")
     data["defects"] = (defect,)
     return InvoiceRecord.model_validate(data)
+
+
+def _renumbered(number: str, old: date, new: date) -> str:
+    """`number` in its catalogue style for another issue date (the running number kept);
+    a number in no style is kept as it is."""
+    for style in NUMBER_STYLES:
+        match = _style_pattern(style, old).fullmatch(number)
+        if match is not None:
+            return _format_number(style, int(match.group("seq")), new)
+    return number
 
 
 def sibling_numbers(record: Invoice, count: int, *, used: Collection[str] = ()) -> tuple[str, ...]:

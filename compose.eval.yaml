@@ -1,14 +1,29 @@
-# Start only migrate, relay and workers with this overlay in a fresh project.
-# See backend/src/digital_mailroom/tools/eval/README.md for the command.
+# Start only migrate, relay and the workers with this overlay in a fresh project
+# (worker-io brings the project's own accounting-mock as the export receiver).
+# See backend/src/digital_mailroom/tools/eval/README.md for the commands.
+#
+# The pipeline's provider is EVAL_LLM_PROVIDER (default `fake`: the provider answers from
+# the mounted manifest), not the LLM_PROVIDER of `.env`, so an evaluation never picks up
+# the model settings of the main stack by accident. For a model in Docker add
+# compose.eval.ollama.yaml.
 services:
   worker-io:
     environment:
-      # Keep this evaluation project isolated from configured webhook destinations.
-      WEBHOOK_URL: http://127.0.0.1:9/
+      LLM_PROVIDER: ${EVAL_LLM_PROVIDER:-fake}
+      # Approved invoices are exported to this project's own accounting mock, never to a
+      # configured destination. A delivered export keeps the invoice approved (EXPORTED);
+      # a failing one would turn it FAILED after the retries and take it out of the
+      # seller's account history in the middle of the run.
+      WEBHOOK_URL: http://accounting-mock:8080/api/invoices
+    depends_on:
+      accounting-mock:
+        condition: service_healthy
     volumes:
       - ./datasets/${EVAL_DATASET_DIR:-generated}:/datasets/examples:ro
 
   worker-llm:
+    environment:
+      LLM_PROVIDER: ${EVAL_LLM_PROVIDER:-fake}
     volumes:
       - ./datasets/${EVAL_DATASET_DIR:-generated}:/datasets/examples:ro
 
@@ -17,9 +32,10 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       DATA_DIR: /data
-      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      LLM_PROVIDER: ${EVAL_LLM_PROVIDER:-fake}
       LMSTUDIO_BASE_URL: ${LMSTUDIO_BASE_URL:-http://host.docker.internal:1234/v1}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX-32768}
       LLM_VISION_MODEL: ${LLM_VISION_MODEL:-google/gemma-4-12b-qat}
       LLM_API_KEY: ${LLM_API_KEY:-not-needed}
       LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-240}

@@ -5,36 +5,48 @@
     "loading": "Wczytywanie zmian…",
     "retry": "Wczytaj ponownie",
     "more": "Pokaż starsze zmiany",
-    "before": "Przed",
-    "after": "Po",
-    "emptyValue": "Brak wartości",
-    "actions": {
-      "assign": "Zmieniono przypisanie lub termin",
-      "approve": "Zatwierdzenie dokumentu",
-      "reject": "Odrzucenie dokumentu",
-      "retry": "Ponowiono przetwarzanie",
-      "reclassify": "Zmiana typu dokumentu",
-      "other": "Zapisano zmianę"
-    },
+    "changedTo": "zmieniono na",
+    "emptyValue": "brak wartości",
     "fields": {
-      "status": "Status", "docType": "Typ dokumentu", "department": "Dział",
-      "assignee": "Osoba prowadząca", "dueOn": "Termin weryfikacji",
-      "reason": "Powód odrzucenia", "note": "Notatka", "stage": "Etap"
-    }
+      "status": "Status",
+      "docType": "Typ dokumentu",
+      "department": "Dział",
+      "assignee": "Osoba prowadząca",
+      "dueOn": "Termin weryfikacji",
+      "reason": "Powód odrzucenia",
+      "note": "Uzasadnienie",
+      "stage": "Etap"
+    },
+    "noAssignee": "brak",
+    "noDueDate": "brak terminu"
   },
   "assignment": {
     "title": "Przypisanie sprawy",
     "assignee": "Osoba prowadząca",
+    "you": "{{name}} (Ty)",
     "dueOn": "Termin weryfikacji",
-    "unassigned": "Nieprzypisana",
+    "dueOnOptional": "Termin weryfikacji (opcjonalny)",
+    "unassigned": "Brak",
     "noDueDate": "Brak terminu",
     "overdue": "Po terminie",
-    "edit": "Zmień przypisanie lub termin",
-    "take": "Przejmij sprawę",
-    "save": "Zapisz przypisanie",
+    "assign": "Przypisz sprawę",
+    "edit": "Zmień przypisanie",
+    "takeSelf": "Przypisz do mnie",
+    "takeWithDate": "Przypisz z terminem",
+    "setDate": "Ustaw termin",
+    "changeDate": "Zmień termin",
+    "release": "Zwolnij sprawę",
+    "save": "Zapisz",
     "cancel": "Anuluj",
-    "saved": "Zapisano przypisanie i termin",
-    "changed": "Przypisanie zmieniło się w trakcie edycji."
+    "editorLabel": "Zmiana przypisania",
+    "heldBy": "Sprawę prowadzi {{name}}. Decyzję może podjąć ta osoba albo administrator.",
+    "changed": "Przypisanie zmieniło się w trakcie edycji.",
+    "toast": {
+      "saved": "Zapisano przypisanie",
+      "taken": "Sprawa jest przypisana do Ciebie",
+      "released": "Zwolniono sprawę"
+    },
+    "nobody": "Bez osoby prowadzącej"
   },
   "record": {
     "fullName": "Imię i nazwisko",
@@ -106,7 +118,9 @@
     "body": "Poprawiasz wersję {{base}}, a aktualna to {{version}}. Twoje poprawki są nadal w formularzu, ale serwer nie przyjmie ich dla starej wersji. Wczytaj aktualną wersję i wprowadź poprawki ponownie.",
     "load": "Wczytaj aktualną wersję",
     "lostTitle": "Dokumentu nie można już poprawiać",
-    "lostBody": "Jego status zmienił się w trakcie poprawiania, więc poprawek nie zapisano. Widok pokazuje aktualny stan dokumentu."
+    "lostBody": "Jego status zmienił się w trakcie poprawiania, więc poprawek nie zapisano. Widok pokazuje aktualny stan dokumentu.",
+    "takenOverTitle": "Sprawę prowadzi teraz ktoś inny",
+    "takenOverBody": "Twoich poprawek nie zapisano. Decyzję w tej sprawie podejmie osoba prowadząca albo administrator."
   },
   "tabs": {
     "label": "Widok dokumentu",
@@ -330,12 +344,13 @@
     "department": "Trafi do działu: {{department}}",
     "required": "Wybierz typ dokumentu.",
     "leavesScope": "Dokument trafi do działu „{{department}}” i zniknie z Twojej skrzynki.",
-    "confirm": "Zmień typ"
+    "confirm": "Zmień typ",
+    "clearsAssignment": "Przypisanie i termin weryfikacji zostaną usunięte: sprawa trafi do innego działu."
   },
   "data": {
     "failed": "Danych nie odczytano, bo przetwarzanie zatrzymało się wcześniej. Po ponowieniu pojawią się tutaj.",
     "unknownType": "Typu dokumentu nie rozpoznano automatycznie, więc nie odczytano danych. Wybierz typ, a dane zostaną odczytane.",
-    "noSchema": "Dla tego typu dokumentu panel nie pokazuje jeszcze danych. Możesz go zatwierdzić albo odrzucić.",
+    "notRead": "Nie odczytano danych z tego dokumentu. Sprawdź jego treść w podglądzie, a potem zatwierdź go albo odrzuć.",
     "rejected": "Dokument odrzucono bez odczytanych danych.",
     "notYet": "Dane pojawią się po ich odczytaniu."
   }

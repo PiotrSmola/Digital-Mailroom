@@ -8,6 +8,7 @@ from openai import APIError, AsyncOpenAI
 
 from digital_mailroom.config import Settings
 from digital_mailroom.domain.status import DocumentStatus, Stage
+from digital_mailroom.extraction import source_parts
 from digital_mailroom.llm.images import page_images
 from digital_mailroom.llm.openai_compatible import ProviderConfig, image_part
 from digital_mailroom.pipeline.contracts import (
@@ -62,8 +63,13 @@ async def compare_image_evidence(
         raise RuntimeError(f"model transcription failed ({type(error).__name__})") from None
     if not answer.choices or answer.choices[0].finish_reason == "length":
         raise RuntimeError("model transcription did not finish")
-    transcript = clean_text(answer.choices[0].message.content or "") or None
-    combined = "\n\n".join(text for text in (snapshot.source_text, transcript) if text) or None
+    transcript = (
+        source_parts.without_markers(clean_text(answer.choices[0].message.content or "")).strip()
+        or None
+    )
+    # After its own OCR marker when the source text is marked (a partly scanned PDF):
+    # never part of a text-layer part, read exactly.
+    combined = source_parts.with_ocr_part(snapshot.source_text, transcript)
     stage = ValidateStage()
     context = StageContext(Stage.VALIDATE, 1, uuid.uuid4(), settings, lookups)
     approvals: dict[str, bool] = {}
